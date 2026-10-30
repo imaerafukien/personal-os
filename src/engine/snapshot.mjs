@@ -65,6 +65,7 @@ export function reduceStationSnapshot({
       sessionsScanned: retrospectData.sessionsScanned || 0,
       humanSessionsCount: retrospectData.humanSessionsCount || 0,
       errorCount: retrospectData.errorCount || 0,
+      recentErrors: (retrospectData.recentErrors || []).slice(0, 5),
       signals: (retrospectData.signals || []).slice(0, 10),
     },
     sync: {
@@ -76,14 +77,18 @@ export function reduceStationSnapshot({
   };
 }
 
-function formatGitStatusLabel(git) {
-  if (!git.exists) return 'Not cloned';
+function formatGitStatusLabel(git, github) {
+  if (!git.exists) {
+    if (github && github.repoExists === false) return 'Repo not created';
+    return 'Not cloned';
+  }
   if (git.error) return 'Git error';
   if (git.isClean) return 'Clean';
   return `${git.uncommittedCount} uncommitted`;
 }
 
 function formatGitHubPrLabel(github) {
+  if (github.repoExists === false) return 'Repo not created';
   if (github.error) return 'Offline / uncreated';
   const count = Array.isArray(github.openPullRequests) ? github.openPullRequests.length : 0;
   return String(count);
@@ -105,7 +110,7 @@ export function renderBriefingMarkdown(snapshot) {
   lines.push('  AutoPromote --> Snapshot');
   lines.push('  Snapshot --> Sous["sous (Chief of Staff & Maintainer)"]');
   for (const d of snapshot.domains) {
-    const cleanLabel = formatGitStatusLabel(d.git);
+    const cleanLabel = formatGitStatusLabel(d.git, d.github);
     lines.push(`  Sous --> ${d.domainId}["${d.domainId}: ${d.name} (${cleanLabel})"]`);
   }
   lines.push('```');
@@ -116,7 +121,7 @@ export function renderBriefingMarkdown(snapshot) {
   lines.push('| Domain | Project | Model | Branch | Git Status | Open PRs | Linear Items |');
   lines.push('|---|---|---|---|---|---|---|');
   for (const d of snapshot.domains) {
-    const gitLabel = formatGitStatusLabel(d.git);
+    const gitLabel = formatGitStatusLabel(d.git, d.github);
     const prLabel = formatGitHubPrLabel(d.github);
     const branch = d.git.branch || 'n/a';
     lines.push(
@@ -154,6 +159,13 @@ export function renderBriefingMarkdown(snapshot) {
     lines.push('');
     for (const sig of retro.signals.slice(0, 6)) {
       lines.push(`- **[${sig.kinds.join(', ')}]** (session \`${sig.conversationId.slice(0, 8)}\`): ${sig.excerpt}`);
+    }
+  }
+  if (Array.isArray(retro.recentErrors) && retro.recentErrors.length > 0) {
+    lines.push('');
+    lines.push('### Recent Step Errors');
+    for (const err of retro.recentErrors.slice(0, 5)) {
+      lines.push(`- (session \`${err.conversationId.slice(0, 8)}\` step ${err.stepIndex}): ${err.error}`);
     }
   }
   lines.push('');

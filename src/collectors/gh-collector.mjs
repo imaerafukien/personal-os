@@ -48,16 +48,20 @@ export function collectGitHubStatus(domainConfig, execFn = defaultExecFn) {
 
     return {
       domainId: id,
+      repoExists: true,
       openPullRequests,
       openIssues,
       error: null,
     };
   } catch (error) {
+    const message = error.message || String(error);
+    const isMissingRepo = /Could not resolve to a Repository/i.test(message);
     return {
       domainId: id,
+      repoExists: isMissingRepo ? false : null,
       openPullRequests: [],
       openIssues: [],
-      error: error.message || String(error),
+      error: message,
     };
   }
 }

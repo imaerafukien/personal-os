@@ -61,7 +61,7 @@ export const DOMAIN_REGISTRY = Object.freeze({
     repoOwner: 'imaerafukien',
     repoName: 'expense-tracker',
     localPath: path.posix.join(PROJECTS_ROOT, 'expense-tracker'),
-    requiredSkills: Object.freeze(['tdd', 'code-review', 'gemini-api-dev']),
+    requiredSkills: Object.freeze(['tdd', 'code-review', 'outcome-review', 'gemini-api-dev']),
   }),
   GAME: Object.freeze({
     id: 'GAME',
@@ -115,9 +115,9 @@ export const LINEAR_BASELINE_ISSUES = Object.freeze([
     status: 'In Progress',
     statusType: 'started',
     domainId: 'OS',
-    projectId: 'e81154a4-2b98-4ec4-892e-bc71afcf5f5c',
+    projectId: null,
     url: 'https://linear.app/agentic-akaera/issue/AGE-5/os-bootstrap-personal-os-mise-cli-sous-chief-of-staff-and-self',
-    gitBranchName: 'marvenpmanzano/age-5-os-bootstrap-personal-os-mise-cli-sous-chief-of-staff-and',
+    gitBranchName: 'marvenpmanzano/age-5-bootstrap-personal-os',
   }),
   Object.freeze({
     id: 'AGE-6',

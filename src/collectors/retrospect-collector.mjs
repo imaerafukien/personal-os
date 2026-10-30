@@ -3,14 +3,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { SIGNAL_KINDS } from '../domain/registry.mjs';
 
-const DEFAULT_BRAIN_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+const DEFAULT_BRAIN_DIRS = Object.freeze([
+  path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
+  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
+]);
 
 const SIGNAL_PATTERNS = Object.freeze({
-  CORRECTION: /\b(to clarify|i don't want|do not|don't|instead of|wrong|fix|oops|not a maintainer|stop)\b/i,
+  CORRECTION: /\b(to clarify|i don't want|do not|don't|instead of|wrong|fix|not a maintainer|stop)\b/i,
   PREFERENCE: /\b(i want|i prefer|i'm expecting|expecting|my ux|always|never|heavily tied|proactive|lean into)\b/i,
   FRICTION: /\b(hard to|inconvenience|inconveniences|annoying|frustrating|slow|broken|failed|tedious|manual)\b/i,
   RECOMMENDATION: /\b(add more agents|retrospect|recommend|recommendations|improve|suggest|could we|should be)\b/i,
 });
+
+const IGNORED_PROMPT_PREFIXES = Object.freeze([
+  /^Station ready \(\d+ domains,/i,
+  /^oops,?\s*please continue\.?$/i,
+]);
 
 export function stripPromptEnvelopes(rawContent) {
   if (!rawContent || typeof rawContent !== 'string') return '';
@@ -75,8 +83,31 @@ function readTranscriptLines(sessionDir) {
   return steps;
 }
 
+export function isIgnoredUserPrompt(cleanText) {
+  if (!cleanText || typeof cleanText !== 'string') return true;
+  const trimmed = cleanText.trim();
+  if (trimmed.length < 16) return true;
+  return IGNORED_PROMPT_PREFIXES.some((pattern) => pattern.test(trimmed));
+}
+
+function extractStepErrorSummary(step) {
+  if (!step || step.status !== 'ERROR') return null;
+  if (typeof step.error === 'string' && step.error.trim()) {
+    return step.error.trim().replace(/\s+/g, ' ').slice(0, 240);
+  }
+  if (typeof step.content === 'string' && step.content.trim()) {
+    return step.content.trim().replace(/\s+/g, ' ').slice(0, 240);
+  }
+  if (Array.isArray(step.tool_calls) && step.tool_calls.length > 0) {
+    const names = step.tool_calls.map((tc) => tc.name || tc.tool_name || 'tool').join(', ');
+    return `Tool call error in: ${names}`;
+  }
+  return `Step ${step.step_index ?? '?'} (${step.type || 'UNKNOWN'}) status=ERROR`;
+}
+
 export function collectSessionRetrospect({
-  brainDir = DEFAULT_BRAIN_DIR,
+  brainDir = null,
+  brainDirs = null,
   conversationId = null,
   maxSessions = 15,
 } = {}) {
@@ -87,11 +118,19 @@ export function collectSessionRetrospect({
     RECOMMENDATION: [],
   };
 
-  if (!fs.existsSync(brainDir)) {
+  const targetBrainDirs = Array.isArray(brainDirs)
+    ? brainDirs
+    : brainDir
+      ? [brainDir]
+      : DEFAULT_BRAIN_DIRS;
+
+  const existingBrainDirs = targetBrainDirs.filter((dir) => dir && fs.existsSync(dir));
+  if (existingBrainDirs.length === 0) {
     return {
       sessionsScanned: 0,
       humanSessionsCount: 0,
       errorCount: 0,
+      recentErrors: [],
       signals: [],
       signalsByKind,
     };
@@ -99,21 +138,27 @@ export function collectSessionRetrospect({
 
   let candidateDirs = [];
   if (conversationId) {
-    const specificDir = path.join(brainDir, conversationId);
-    if (fs.existsSync(specificDir)) {
-      candidateDirs = [{ id: conversationId, dirPath: specificDir, mtimeMs: Date.now() }];
+    for (const dir of existingBrainDirs) {
+      const specificDir = path.join(dir, conversationId);
+      if (fs.existsSync(specificDir)) {
+        candidateDirs.push({ id: conversationId, dirPath: specificDir, mtimeMs: Date.now() });
+      }
     }
   } else {
-    const entries = fs.readdirSync(brainDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const dirPath = path.join(brainDir, entry.name);
-      const compactPath = path.join(dirPath, '.system_generated', 'logs', 'transcript.jsonl');
-      if (!fs.existsSync(compactPath)) continue;
-      try {
-        const stat = fs.statSync(compactPath);
-        candidateDirs.push({ id: entry.name, dirPath, mtimeMs: stat.mtimeMs });
-      } catch {}
+    const seenSessionIds = new Set();
+    for (const dir of existingBrainDirs) {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory() || seenSessionIds.has(entry.name)) continue;
+        const dirPath = path.join(dir, entry.name);
+        const compactPath = path.join(dirPath, '.system_generated', 'logs', 'transcript.jsonl');
+        if (!fs.existsSync(compactPath)) continue;
+        try {
+          const stat = fs.statSync(compactPath);
+          seenSessionIds.add(entry.name);
+          candidateDirs.push({ id: entry.name, dirPath, mtimeMs: stat.mtimeMs });
+        } catch {}
+      }
     }
     candidateDirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
     candidateDirs = candidateDirs.slice(0, maxSessions);
@@ -121,6 +166,7 @@ export function collectSessionRetrospect({
 
   let humanSessionsCount = 0;
   let errorCount = 0;
+  const recentErrors = [];
   const signals = [];
   const seenExcerpts = new Set();
 
@@ -128,10 +174,20 @@ export function collectSessionRetrospect({
     const steps = readTranscriptLines(session.dirPath);
     let hasHumanInput = false;
     let sessionErrors = 0;
+    const sessionErrorRecords = [];
 
     for (const step of steps) {
       if (step.status === 'ERROR') {
         sessionErrors += 1;
+        const summary = extractStepErrorSummary(step);
+        if (summary && sessionErrorRecords.length < 5) {
+          sessionErrorRecords.push({
+            conversationId: session.id,
+            stepIndex: step.step_index ?? 0,
+            createdAt: step.created_at || null,
+            error: summary,
+          });
+        }
       }
 
       const isUserTurn = step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT';
@@ -141,10 +197,12 @@ export function collectSessionRetrospect({
       if (!cleanText) continue;
 
       hasHumanInput = true;
+      if (isIgnoredUserPrompt(cleanText)) continue;
+
       const matchedKinds = classifyUserSignal(cleanText);
       if (matchedKinds.length === 0) continue;
 
-      const excerpt = cleanText.replace(/\s+/g, ' ').slice(0, 240);
+      const excerpt = cleanText.replace(/\s+/g, ' ').slice(0, 600);
       const dedupeKey = `${matchedKinds.join(',')}:${excerpt}`;
       if (seenExcerpts.has(dedupeKey)) continue;
       seenExcerpts.add(dedupeKey);
@@ -168,6 +226,11 @@ export function collectSessionRetrospect({
     if (hasHumanInput) {
       humanSessionsCount += 1;
       errorCount += sessionErrors;
+      for (const rec of sessionErrorRecords) {
+        if (recentErrors.length < 10) {
+          recentErrors.push(rec);
+        }
+      }
     }
   }
 
@@ -175,6 +238,7 @@ export function collectSessionRetrospect({
     sessionsScanned: candidateDirs.length,
     humanSessionsCount,
     errorCount,
+    recentErrors,
     signals,
     signalsByKind,
   };

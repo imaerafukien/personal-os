@@ -65,6 +65,39 @@ describe('Domain and Worker Registry Invariants', () => {
     for (const expectedId of ['AGE-5', 'AGE-6', 'AGE-7', 'AGE-8', 'AGE-9', 'AGE-10']) {
       assert.equal(ids.includes(expectedId), true);
     }
+    const age5 = LINEAR_BASELINE_ISSUES.find((i) => i.id === 'AGE-5');
+    assert.equal(age5.domainId, 'OS');
+    assert.equal(age5.projectId, null);
+    assert.equal(DOMAIN_REGISTRY.EXP.requiredSkills.includes('outcome-review'), true);
+  });
+
+  it('ships valid custom agent definitions and outcome-review skill in repository', () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    for (const agentId of Object.keys(WORKER_REGISTRY)) {
+      const agentPath = path.join(repoRoot, 'agents', `${agentId}.md`);
+      assert.equal(fs.existsSync(agentPath), true, `Missing agent file: ${agentId}.md`);
+      const content = fs.readFileSync(agentPath, 'utf8');
+      assert.equal(content.includes(`name: ${agentId}`), true);
+      assert.equal(content.includes(`model: ${WORKER_REGISTRY[agentId].modelTier}`), true);
+      assert.equal(content.includes('subagent: true'), true);
+      assert.equal(content.includes('inheritCustomizations: true'), true);
+      assert.equal(content.includes('inheritMcp: true'), true);
+      assert.equal(content.includes('tools:'), true);
+      assert.equal(content.includes('# Agent System Instructions'), true);
+    }
+
+    const sousContent = fs.readFileSync(path.join(repoRoot, 'agents', 'sous.md'), 'utf8');
+    assert.equal(sousContent.includes('mainAgent: true'), true);
+    assert.equal(sousContent.includes('- run_command'), true);
+    assert.equal(sousContent.includes('- write_file'), true);
+    assert.equal(sousContent.includes('- edit_file'), true);
+    assert.equal(sousContent.includes('- invoke_subagent'), true);
+
+    assert.equal(fs.existsSync(path.join(repoRoot, 'skills', 'outcome-review', 'SKILL.md')), true);
+    assert.equal(
+      fs.existsSync(path.join(repoRoot, 'skills', 'outcome-review', 'references', 'lenses.md')),
+      true
+    );
   });
 });
 
@@ -207,7 +240,22 @@ describe('Session Retrospect Collector', () => {
         source: 'MODEL',
         type: 'PLANNER_RESPONSE',
         status: 'ERROR',
-        content: 'tool failed',
+        content: 'tool failed: file does not exist',
+      }),
+      JSON.stringify({
+        step_index: 2,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: '2026-10-31T04:01:00Z',
+        content: '<USER_REQUEST>\noops, please continue\n</USER_REQUEST>',
+      }),
+      JSON.stringify({
+        step_index: 3,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: '2026-10-31T04:02:00Z',
+        content:
+          '<USER_REQUEST>\nStation ready (4 domains, 6 Linear issues, 0 pending proposals). Read .state/briefing.md and .state/station.json first, then present the executive station summary.\n</USER_REQUEST>',
       }),
     ];
 
@@ -217,6 +265,8 @@ describe('Session Retrospect Collector', () => {
     assert.equal(res.sessionsScanned, 1);
     assert.equal(res.humanSessionsCount, 1);
     assert.equal(res.errorCount, 1);
+    assert.equal(res.recentErrors.length, 1);
+    assert.equal(res.recentErrors[0].error.includes('file does not exist'), true);
     assert.equal(res.signals.length, 1);
     assert.equal(res.signals[0].excerpt.includes('<USER_REQUEST>'), false);
     assert.deepEqual(res.signals[0].kinds, [
@@ -461,6 +511,16 @@ describe('Pure Engine Snapshot and Dry-Run Invariants', () => {
     assert.equal(markdown.includes('Offline / uncreated'), true);
     assert.equal(markdown.includes('## Proactive Retrospective Signals'), true);
     assert.equal(markdown.includes('Add retrospect worker'), true);
+
+    const uncreatedSnapshot = reduceStationSnapshot({
+      timestamp: '2026-10-31T00:00:00.000Z',
+      domains: [DOMAIN_REGISTRY.GAME],
+      gitStatuses: [{ domainId: 'GAME', exists: false, branch: null, isClean: false, uncommittedCount: 0, error: 'Directory not found' }],
+      githubStatuses: [{ domainId: 'GAME', repoExists: false, openPullRequests: [], openIssues: [], error: 'Could not resolve to a Repository' }],
+      linearIssues: { issues: [], byDomain: {}, totalIssues: 0 },
+    });
+    const uncreatedMd = renderBriefingMarkdown(uncreatedSnapshot);
+    assert.equal(uncreatedMd.includes('Repo not created'), true);
 
     const prompt = buildSousPrompt(snapshot, 'C:/repo/.state/briefing.md');
     assert.equal(prompt.includes('C:/repo/.state/briefing.md'), true);
