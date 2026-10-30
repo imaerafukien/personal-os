@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DOMAIN_REGISTRY, LINEAR_BASELINE_ISSUES, getDomainConfig } from './domain/registry.mjs';
+import {
+  DOMAIN_REGISTRY,
+  WORKER_REGISTRY,
+  PROPOSAL_KINDS,
+  SIGNAL_KINDS,
+  LINEAR_BASELINE_ISSUES,
+  getDomainConfig,
+} from './domain/registry.mjs';
 import { syncAssetsToGlobal } from './sync/asset-syncer.mjs';
 import { collectGitStatus } from './collectors/git-collector.mjs';
 import { collectGitHubStatus } from './collectors/gh-collector.mjs';
@@ -11,12 +18,20 @@ import {
   writeWorkerReport,
   ingestWorkerReports,
 } from './collectors/report-collector.mjs';
-import { promoteProposal } from './sync/promoter.mjs';
+import {
+  stripPromptEnvelopes,
+  classifyUserSignal,
+  collectSessionRetrospect,
+} from './collectors/retrospect-collector.mjs';
+import { promoteProposal, autoPromotePendingProposals } from './sync/promoter.mjs';
 import { reduceStationSnapshot, renderBriefingMarkdown } from './engine/snapshot.mjs';
 import { buildSousPrompt, launchSousSession } from './engine/launcher.mjs';
 
 export {
   DOMAIN_REGISTRY,
+  WORKER_REGISTRY,
+  PROPOSAL_KINDS,
+  SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
   getDomainConfig,
   syncAssetsToGlobal,
@@ -27,7 +42,11 @@ export {
   validateProposalTarget,
   writeWorkerReport,
   ingestWorkerReports,
+  stripPromptEnvelopes,
+  classifyUserSignal,
+  collectSessionRetrospect,
   promoteProposal,
+  autoPromotePendingProposals,
   reduceStationSnapshot,
   renderBriefingMarkdown,
   buildSousPrompt,
@@ -46,9 +65,25 @@ export function buildStationSnapshot({
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
   globalConfigDir,
+  brainDir,
   dryRun = false,
+  autoPromote = true,
   execFn,
+  verifyFn,
 } = {}) {
+  let autoPromoted = [];
+  if (!dryRun && autoPromote) {
+    const autoResult = autoPromotePendingProposals({
+      repoRoot,
+      stateDir,
+      globalConfigDir,
+      dryRun: false,
+      verifyFn,
+      execFn,
+    });
+    autoPromoted = autoResult.promoted;
+  }
+
   const syncResult = syncAssetsToGlobal({
     repoRoot,
     globalConfigDir,
@@ -61,6 +96,7 @@ export function buildStationSnapshot({
   const githubStatuses = domains.map((d) => collectGitHubStatus(d, execFn));
   const linearIssues = collectLinearStatus({ stateDir });
   const reportData = ingestWorkerReports(stateDir);
+  const retrospectData = collectSessionRetrospect({ brainDir });
 
   const snapshot = reduceStationSnapshot({
     timestamp: new Date().toISOString(),
@@ -69,10 +105,16 @@ export function buildStationSnapshot({
     githubStatuses,
     linearIssues,
     reportData,
+    retrospectData,
+    autoPromoted,
     syncResult,
   });
 
   if (!dryRun) {
+    writeFileAtomically(
+      path.join(stateDir, 'retrospect.json'),
+      JSON.stringify(retrospectData, null, 2)
+    );
     writeFileAtomically(
       path.join(stateDir, 'station.json'),
       JSON.stringify(snapshot, null, 2)

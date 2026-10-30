@@ -5,6 +5,14 @@ export function reduceStationSnapshot({
   githubStatuses = [],
   linearIssues = { issues: [], byDomain: {} },
   reportData = { reports: [], pendingProposals: [] },
+  retrospectData = {
+    sessionsScanned: 0,
+    humanSessionsCount: 0,
+    errorCount: 0,
+    signals: [],
+    signalsByKind: {},
+  },
+  autoPromoted = [],
   syncResult = { changed: false, copiedFiles: [], unchangedFiles: [] },
 }) {
   const gitMap = new Map(gitStatuses.map((s) => [s.domainId, s]));
@@ -51,7 +59,14 @@ export function reduceStationSnapshot({
     osIssues,
     totalLinearIssues: linearIssues.totalIssues || (linearIssues.issues ? linearIssues.issues.length : 0),
     pendingProposals: reportData.pendingProposals || [],
+    autoPromoted,
     recentReportsCount: (reportData.reports || []).length,
+    retrospect: {
+      sessionsScanned: retrospectData.sessionsScanned || 0,
+      humanSessionsCount: retrospectData.humanSessionsCount || 0,
+      errorCount: retrospectData.errorCount || 0,
+      signals: (retrospectData.signals || []).slice(0, 10),
+    },
     sync: {
       changed: syncResult.changed,
       copiedCount: syncResult.copiedFiles.length,
@@ -84,8 +99,11 @@ export function renderBriefingMarkdown(snapshot) {
 
   lines.push('```mermaid');
   lines.push('graph TD');
-  lines.push('  Mise["mise (Station Prep)"] --> Snapshot[".state/station.json"]');
-  lines.push('  Snapshot --> Sous["sous (Chief of Staff)"]');
+  lines.push('  Mise["mise (Station Prep)"] --> Retro["retrospect (Session Miner)"]');
+  lines.push('  Mise --> AutoPromote["Proactive Auto-Maintainer"]');
+  lines.push('  Retro --> Snapshot[".state/station.json"]');
+  lines.push('  AutoPromote --> Snapshot');
+  lines.push('  Snapshot --> Sous["sous (Chief of Staff & Maintainer)"]');
   for (const d of snapshot.domains) {
     const cleanLabel = formatGitStatusLabel(d.git);
     lines.push(`  Sous --> ${d.domainId}["${d.domainId}: ${d.name} (${cleanLabel})"]`);
@@ -126,21 +144,39 @@ export function renderBriefingMarkdown(snapshot) {
     lines.push('');
   }
 
-  lines.push('## Worker Self-Healing Proposals');
+  lines.push('## Proactive Retrospective Signals');
   lines.push('');
+  const retro = snapshot.retrospect || { sessionsScanned: 0, humanSessionsCount: 0, errorCount: 0, signals: [] };
+  lines.push(
+    `- Sessions scanned: ${retro.sessionsScanned}, Human sessions: ${retro.humanSessionsCount}, Step errors detected: ${retro.errorCount}`
+  );
+  if (Array.isArray(retro.signals) && retro.signals.length > 0) {
+    lines.push('');
+    for (const sig of retro.signals.slice(0, 6)) {
+      lines.push(`- **[${sig.kinds.join(', ')}]** (session \`${sig.conversationId.slice(0, 8)}\`): ${sig.excerpt}`);
+    }
+  }
+  lines.push('');
+
+  lines.push('## Proactive Maintainer Actions');
+  lines.push('');
+  const autoPromoted = snapshot.autoPromoted || [];
+  if (autoPromoted.length > 0) {
+    lines.push('Upgrades auto-applied during station preparation:');
+    for (const item of autoPromoted) {
+      lines.push(`- **${item.kind}** \`${item.target}\`: ${item.title} (\`${item.proposalId}\`)`);
+    }
+    lines.push('');
+  }
+
   if (snapshot.pendingProposals.length === 0) {
-    lines.push('No pending proposals. Domain rules and skills are aligned.');
+    lines.push('No unapplied proposals remaining. Workspace rules, skills, agents, and code are aligned.');
   } else {
     lines.push('| Proposal ID | Worker | Domain | Kind | Title | Target File |');
     lines.push('|---|---|---|---|---|---|');
     for (const p of snapshot.pendingProposals) {
       lines.push(`| \`${p.id}\` | ${p.workerId} | ${p.domainId} | ${p.kind} | ${p.title} | \`${p.target}\` |`);
     }
-    lines.push('');
-    lines.push('To promote a proposal into git-tracked rules or skills, run:');
-    lines.push('```bash');
-    lines.push('mise promote --id <proposal-id>');
-    lines.push('```');
   }
   lines.push('');
 

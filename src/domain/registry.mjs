@@ -7,6 +7,48 @@ const PROJECTS_ROOT = path.posix.join(
   'projects'
 );
 
+export const PROPOSAL_KINDS = Object.freeze(['rule', 'skill', 'agent', 'code']);
+
+export const SIGNAL_KINDS = Object.freeze([
+  'CORRECTION',
+  'PREFERENCE',
+  'FRICTION',
+  'RECOMMENDATION',
+]);
+
+export const WORKER_REGISTRY = Object.freeze({
+  sous: Object.freeze({
+    id: 'sous',
+    role: 'Chief of Staff and Proactive Maintainer',
+    modelTier: 'pro',
+    isBackground: false,
+  }),
+  'pro-coder': Object.freeze({
+    id: 'pro-coder',
+    role: 'Deep Engineering, Architecture, and Code Upgrades',
+    modelTier: 'pro',
+    isBackground: true,
+  }),
+  'flash-scanner': Object.freeze({
+    id: 'flash-scanner',
+    role: 'Repository Triage, Backlog Hygiene, and Receipt Scanning',
+    modelTier: 'flash',
+    isBackground: true,
+  }),
+  'self-healer': Object.freeze({
+    id: 'self-healer',
+    role: 'Failure Audits, Tool Friction Detection, and Guardrail Proposals',
+    modelTier: 'flash',
+    isBackground: true,
+  }),
+  retrospect: Object.freeze({
+    id: 'retrospect',
+    role: 'Session Transcript Mining, Preference Distillation, and OS Evolution',
+    modelTier: 'flash',
+    isBackground: true,
+  }),
+});
+
 export const DOMAIN_REGISTRY = Object.freeze({
   EXP: Object.freeze({
     id: 'EXP',

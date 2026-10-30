@@ -1,58 +1,69 @@
 ---
 name: self-healing-loop
-description: "Detect operational friction, emit isolated worker report proposals, and promote them into git-backed rules and skills."
+description: "Detect operational friction, emit isolated worker report proposals, and proactively promote them into git-backed rules, skills, agents, and code."
 disable-model-invocation: true
 ---
 
-# Self-Healing Promotion Loop
+# Self-Healing and Proactive Maintenance Loop
 
-This skill teaches worker agents how to capture runtime friction, write structured proposal reports, and promote changes into version-controlled rules and skills.
+This skill teaches worker agents how to capture friction, write structured proposal reports, and proactively upgrade the workspace across all four proposal kinds.
 
 ```mermaid
 flowchart TD
-    A["Encounter Error or Human Correction"] --> B["Identify Root Cause"]
-    B --> C{"Determine Asset Type"}
-    C -->|"Constraint or Invariant"| D["Target: rules/*.md"]
-    C -->|"Operational Procedure"| E["Target: skills/*/SKILL.md"]
-    D --> F["Run mise report"]
-    E --> F
-    F --> G["JSON Envelope in .state/reports/<worker-id>/"]
-    G --> H["sous Reviews with Operator"]
-    H -->|"Approved"| I["Run mise promote --id"]
-    I --> J["Write Asset + Archive Report + Optional PR"]
+    Trigger["Signal: Error or Transcript Feedback"] --> WorkerSelect{"Select Worker"}
+    WorkerSelect -->|Runtime Failure or Bug| Healer["self-healer"]
+    WorkerSelect -->|Operator Friction or Request| Retro["retrospect"]
+    Healer --> Formulate["Formulate Proposal\nkind: rule, skill, agent, code"]
+    Retro --> Formulate
+    Formulate --> Emit["Run mise report\nWrites .state/reports/<worker-id>/*.json"]
+    Emit --> SousReview["mise & sous Startup"]
+    SousReview --> KindCheck{"Check Kind"}
+    KindCheck -->|rule, skill, agent| AutoPromote["Auto-Promote via mise"]
+    KindCheck -->|code| TestVerify["Run node --test"]
+    TestVerify -->|Pass| CodePromote["Promote via mise promote"]
+    TestVerify -->|Fail| Rollback["Rollback Target & Mark FAILED_VERIFICATION"]
+    AutoPromote --> Sync["mise sync"]
+    CodePromote --> Sync
+    Sync --> Inform["Inform Operator in Briefing"]
 ```
 
-## Guidelines for Self-Healing
+## User Journey
+The operator focuses exclusively on executive decisions. When an agent runs into an error or when the operator corrects an agent, the background workers notice immediately. The `self-healer` worker analyzes runtime failures. The `retrospect` worker analyzes session transcripts. They submit isolated proposals. The `mise` station engine and `sous` agent auto-promote safe rules, skills, and agents, verify and promote code fixes, and sync configuration assets. The workspace continuously self-heals without human toil.
 
-### 1. Recognize When to Propose
-Emit a self-healing proposal when:
-- A command fails due to undocumented dependencies or environment differences.
-- The human operator corrects agent behavior two or more times on the same topic.
-- A library update changes an API signature or behavioral invariant.
+## Proposal Kinds
 
-### 2. Choose Rule vs. Skill
-- **Rule (`rules/<name>.md`)**: Use when establishing workspace-wide boundaries, coding conventions, or invariants that every agent must obey.
-- **Skill (`skills/<name>/SKILL.md`)**: Use when documenting a multi-step procedure, tool usage pattern, or workflow.
+| Kind | Target Path | Verification Gate |
+| :--- | :--- | :--- |
+| `rule` | `rules/*.md` | Path validation, auto-promoted on startup |
+| `skill` | `skills/*/SKILL.md` | Path validation, auto-promoted on startup |
+| `agent` | `agents/*.md` | Path validation, auto-promoted on startup |
+| `code` | `src/**/*.mjs`, `bin/*.mjs` | Automated execution of `node --test` with rollback |
 
-### 3. Draft the Proposal Report
-Execute the report command using `node bin/mise.mjs report`:
+## Step-by-Step Procedure
+
+### 1. Identify the Improvement
+Select the proposal kind that addresses the root issue:
+- Choose `rule` for workspace constraints and invariants.
+- Choose `skill` for procedures and workflows.
+- Choose `agent` for role boundaries and new background workers.
+- Choose `code` for upgrades or bug fixes in `mise`.
+
+### 2. Submit an Isolated Report
+Execute `node bin/mise.mjs report`:
 ```bash
 node bin/mise.mjs report \
-  --worker self-healer \
-  --domain EXP \
-  --kind rule \
-  --title "Guard currency rounding precision" \
-  --target "rules/currency-rounding.md" \
-  --content "# Currency Rounding Guard\n\nAlways round currency values to two decimal places using integer cents before persisting." \
-  --why "Observed floating point cent drift during multi-party split bill calculations."
+  --worker retrospect \
+  --domain BIZ \
+  --kind skill \
+  --title "Add automated calendar check workflow" \
+  --target "skills/calendar-sync/SKILL.md" \
+  --content "---\nname: calendar-sync\ndescription: Sync calendar.\n---\n\n# Calendar Sync\n\nProcedure..." \
+  --why "Operator requested calendar synchronization support during session log 882b."
 ```
 
-### 4. Promotion and Verification
-During the interactive session:
-1. `sous` detects the report during station preparation.
-2. `sous` presents the proposal to the human operator.
-3. Upon approval, execute:
-   ```bash
-   node bin/mise.mjs promote --id <proposal-id>
-   ```
-4. Verify that the report moved to `.state/archive/<worker-id>/<report-id>.json`.
+### 3. Proactive Promotion
+The `mise` engine and `sous` agent handle promotion automatically:
+1. Identify pending proposals in `.state/reports/`.
+2. Auto-promote `rule`, `skill`, and `agent` proposals during `mise` station preparation.
+3. For `code` proposals, execute `node bin/mise.mjs promote --all` or `node bin/mise.mjs promote --id <proposal-id>`, which runs `node --test test/mise.test.mjs` and rolls back the file if any test fails.
+4. Synchronize all updated assets to `~/.gemini/config/` and summarize the applied upgrades in the operator briefing.

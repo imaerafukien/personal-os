@@ -1,60 +1,67 @@
 ---
 name: mise-station
-description: "Prepare workstation state, sync assets to global config, submit worker reports, and promote self-healing proposals."
+description: "Prepare workstation state, mine session retrospectives, sync assets to global config, submit worker reports, and promote self-healing proposals."
 disable-model-invocation: true
 ---
 
 # Station Preparation Skill (`mise`)
 
-This skill teaches agents how to prepare workstation state, synchronize configuration assets, submit worker reports, and promote self-healing proposals.
+This skill teaches agents how to prepare workstation state, run retrospectives, synchronize configuration assets, submit worker reports, and promote proposals across four kinds.
 
 ```mermaid
 flowchart TD
-    subgraph Preparation ["Station Prep"]
-        A["mise --status"] --> B["Read Briefing stdout"]
+    subgraph Station Preparation
+        A["mise --status"] --> B["Auto-promote + Generate .state/station.json & briefing.md"]
         C["mise sync"] --> D["Sync rules, agents, skills to ~/.gemini/config/"]
+        E["mise retrospect"] --> F["Analyze transcripts & write .state/retrospect.json"]
     end
-    subgraph Execution ["Worker Reporting"]
-        E["mise report"] --> F["Write isolated envelope in .state/reports/"]
+    subgraph Worker Operations
+        G["mise report"] --> H["Write envelope to .state/reports/"]
     end
-    subgraph Promotion ["Governance"]
-        G["mise promote --id"] --> H["Write Asset + Archive Report + Optional PR"]
+    subgraph Autonomous Promotion
+        I["mise promote --all"] --> J["Verify tests + Write target + Sync + Archive"]
     end
 ```
 
 ## Commands and Usage
 
 ### 1. Check Station Status
-Run a non-interactive station check to view repository health, open pull requests, and Linear issues:
+Run a non-interactive station check to auto-promote safe proposals, mine recent session transcripts, inspect repository health, and render the briefing:
 ```bash
 node bin/mise.mjs --status
 ```
-The command builds the station snapshot, writes `.state/station.json` and `.state/briefing.md`, prints the briefing to standard output, and exits with code 0.
 
-### 2. Synchronize Assets
+### 2. Run Session Retrospective
+Mine recent Antigravity transcripts and operator feedback logs:
+```bash
+node bin/mise.mjs retrospect
+```
+The command parses transcript logs from `~/.gemini/antigravity/brain/`, extracts human corrections, preferences, friction points, and recommendations, and updates `.state/retrospect.json`.
+
+### 3. Synchronize Assets
 Synchronize local rules, agents, and skills to `~/.gemini/config/`:
 ```bash
 node bin/mise.mjs sync
 ```
-The syncer compares SHA-256 hashes of source and destination files. It writes updates through atomic temporary file renames.
 
-### 3. Submit a Worker Report
-Background workers submit isolated reports without mutating shared state:
+### 4. Submit a Worker Report
+Background workers submit isolated reports without mutating shared state. The command accepts four proposal kinds: `rule`, `skill`, `agent`, and `code`.
+
 ```bash
 node bin/mise.mjs report \
-  --worker pro-coder \
+  --worker retrospect \
   --domain EXP \
-  --kind rule \
-  --title "Guard currency rounding" \
-  --target "rules/currency-rounding.md" \
-  --content "# Currency Rule" \
-  --why "Satisfies precision invariant for AGE-6."
+  --kind agent \
+  --title "Add receipt auditor worker" \
+  --target "agents/receipt-auditor.md" \
+  --content "---\nname: receipt-auditor\ndescription: Audit receipt totals.\nis_background: true\n---\n# Receipt Auditor" \
+  --why "Operator requested dedicated receipt auditing."
 ```
-The report saves to `.state/reports/<worker-id>/<report-id>.json`.
 
-### 4. Promote a Proposal
-Promote an approved self-healing proposal into git-backed assets:
+### 5. Promote Proposals
+Promote a single proposal or all pending proposals:
 ```bash
 node bin/mise.mjs promote --id <proposal-id>
+node bin/mise.mjs promote --all
 ```
-The promotion workflow writes the proposal content to the specified target path and moves the report to `.state/archive/`.
+For `code` proposals, `mise` runs `node --test test/mise.test.mjs` and rolls back the change automatically if any test fails.

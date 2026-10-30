@@ -1,12 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { PROPOSAL_KINDS } from '../domain/registry.mjs';
 
 const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const SAFE_RULE_TARGET = /^rules\/[a-zA-Z0-9_-]+\.md$/;
 const SAFE_SKILL_TARGET = /^skills\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_./-]+$/;
+const SAFE_AGENT_TARGET = /^agents\/[a-zA-Z0-9_-]+\.md$/;
+const SAFE_CODE_TARGET = /^(src\/[a-zA-Z0-9_./-]+\.mjs|bin\/[a-zA-Z0-9_-]+\.mjs)$/;
 
 export function validateProposalTarget(kind, target) {
+  if (!PROPOSAL_KINDS.includes(kind)) {
+    throw new Error(`Proposal kind must be one of ${PROPOSAL_KINDS.join(', ')}: ${kind}`);
+  }
   if (!target || typeof target !== 'string') {
     throw new Error('Proposal target must be a non-empty string');
   }
@@ -19,6 +25,12 @@ export function validateProposalTarget(kind, target) {
   }
   if (kind === 'skill' && !SAFE_SKILL_TARGET.test(normalized)) {
     throw new Error(`Skill proposal target must match skills/<name>/<file>: ${target}`);
+  }
+  if (kind === 'agent' && !SAFE_AGENT_TARGET.test(normalized)) {
+    throw new Error(`Agent proposal target must match agents/<name>.md: ${target}`);
+  }
+  if (kind === 'code' && !SAFE_CODE_TARGET.test(normalized)) {
+    throw new Error(`Code proposal target must match src/**/*.mjs or bin/*.mjs: ${target}`);
   }
   return normalized;
 }
@@ -54,8 +66,10 @@ export function writeWorkerReport({
   const tempPath = `${filePath}.${randomSuffix}.tmp`;
 
   const validatedProposals = proposals.map((prop, index) => {
-    if (!prop.kind || !['rule', 'skill'].includes(prop.kind)) {
-      throw new Error(`Proposal at index ${index} must have kind 'rule' or 'skill'`);
+    if (!prop.kind || !PROPOSAL_KINDS.includes(prop.kind)) {
+      throw new Error(
+        `Proposal at index ${index} must have kind in ${PROPOSAL_KINDS.join(', ')}`
+      );
     }
     if (!prop.title || typeof prop.title !== 'string') {
       throw new Error(`Proposal at index ${index} must have a valid title`);
@@ -73,6 +87,7 @@ export function writeWorkerReport({
       target: normalizedTarget,
       content: prop.content,
       why: prop.why || '',
+      autoApply: Boolean(prop.autoApply ?? prop.kind !== 'code'),
       state: 'PENDING',
     };
   });

@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { ingestWorkerReports, validateProposalTarget } from '../collectors/report-collector.mjs';
+import { syncAssetsToGlobal } from './asset-syncer.mjs';
 
 function defaultExecFn(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -13,6 +14,19 @@ function defaultExecFn(command, args, options = {}) {
   });
 }
 
+function defaultVerifyFn(repoRoot, execFn = defaultExecFn) {
+  execFn(process.execPath, ['--test', 'test/mise.test.mjs'], {
+    cwd: repoRoot,
+    timeout: 15000,
+  });
+}
+
+function writeJsonAtomically(filePath, data) {
+  const tempPath = `${filePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
 export function promoteProposal({
   repoRoot = process.cwd(),
   stateDir = path.join(process.cwd(), '.state'),
@@ -20,7 +34,9 @@ export function promoteProposal({
   ticketId = 'age-5',
   dryRun = false,
   createBranchAndPr = false,
+  verifyTests = null,
   execFn = defaultExecFn,
+  verifyFn = null,
 }) {
   if (!proposalId) {
     throw new Error('proposalId is required');
@@ -51,10 +67,46 @@ export function promoteProposal({
     };
   }
 
+  const hadPreviousTarget = fs.existsSync(resolvedTarget);
+  const previousContent = hadPreviousTarget ? fs.readFileSync(resolvedTarget, 'utf8') : null;
+
   fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
   const tempTarget = `${resolvedTarget}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tempTarget, proposal.content, 'utf8');
   fs.renameSync(tempTarget, resolvedTarget);
+
+  const shouldVerify = verifyTests !== null ? Boolean(verifyTests) : proposal.kind === 'code' || Boolean(verifyFn);
+  if (shouldVerify) {
+    const runner = verifyFn || (() => defaultVerifyFn(normalizedRepoRoot, execFn));
+    try {
+      runner(normalizedRepoRoot);
+    } catch (verifyErr) {
+      if (hadPreviousTarget) {
+        fs.writeFileSync(resolvedTarget, previousContent, 'utf8');
+      } else if (fs.existsSync(resolvedTarget)) {
+        fs.unlinkSync(resolvedTarget);
+      }
+
+      const rawReport = fs.readFileSync(proposal.reportFilePath, 'utf8');
+      const reportData = JSON.parse(rawReport);
+      for (const item of reportData.proposals) {
+        if (item.id === proposalId) {
+          item.state = 'FAILED_VERIFICATION';
+          item.verificationError = verifyErr.message || String(verifyErr);
+          item.failedAt = new Date().toISOString();
+        }
+      }
+      writeJsonAtomically(proposal.reportFilePath, reportData);
+
+      return {
+        promoted: false,
+        rolledBack: true,
+        proposalId,
+        targetPath: resolvedTarget,
+        error: verifyErr.message || String(verifyErr),
+      };
+    }
+  }
 
   const rawReport = fs.readFileSync(proposal.reportFilePath, 'utf8');
   const reportData = JSON.parse(rawReport);
@@ -75,15 +127,11 @@ export function promoteProposal({
     const reportFileName = path.basename(proposal.reportFilePath);
     const archiveFilePath = path.join(archiveWorkerDir, reportFileName);
 
-    const tempArchive = `${archiveFilePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tempArchive, JSON.stringify(reportData, null, 2), 'utf8');
-    fs.renameSync(tempArchive, archiveFilePath);
+    writeJsonAtomically(archiveFilePath, reportData);
     fs.unlinkSync(proposal.reportFilePath);
     archivedTo = archiveFilePath;
   } else {
-    const tempInPlace = `${proposal.reportFilePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tempInPlace, JSON.stringify(reportData, null, 2), 'utf8');
-    fs.renameSync(tempInPlace, proposal.reportFilePath);
+    writeJsonAtomically(proposal.reportFilePath, reportData);
   }
 
   let branchCreated = null;
@@ -105,11 +153,65 @@ export function promoteProposal({
 
   return {
     promoted: true,
+    rolledBack: false,
     dryRun: false,
     proposalId,
+    kind: proposal.kind,
+    title: proposal.title,
+    target: normalizedTarget,
     targetPath: resolvedTarget,
     archivedTo,
     allResolved,
     branchCreated,
   };
+}
+
+export function autoPromotePendingProposals({
+  repoRoot = process.cwd(),
+  stateDir = path.join(repoRoot, '.state'),
+  globalConfigDir,
+  dryRun = false,
+  includeCode = false,
+  verifyFn = null,
+  execFn = defaultExecFn,
+} = {}) {
+  if (dryRun) {
+    return { promoted: [], failed: [], synced: null };
+  }
+
+  const { pendingProposals } = ingestWorkerReports(stateDir);
+  const promoted = [];
+  const failed = [];
+
+  for (const proposal of pendingProposals) {
+    const isSafeConfig = ['rule', 'skill', 'agent'].includes(proposal.kind);
+    const isEligible = isSafeConfig || includeCode || Boolean(proposal.autoApply);
+    if (!isEligible) continue;
+
+    const result = promoteProposal({
+      repoRoot,
+      stateDir,
+      proposalId: proposal.id,
+      dryRun: false,
+      verifyFn,
+      execFn,
+    });
+
+    if (result.promoted) {
+      promoted.push(result);
+    } else {
+      failed.push(result);
+    }
+  }
+
+  let synced = null;
+  if (promoted.length > 0) {
+    synced = syncAssetsToGlobal({
+      repoRoot,
+      globalConfigDir,
+      dryRun: false,
+    });
+  }
+
+  return { promoted, failed, synced };
 }

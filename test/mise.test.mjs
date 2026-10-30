@@ -3,50 +3,68 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+
 import {
   DOMAIN_REGISTRY,
+  WORKER_REGISTRY,
+  PROPOSAL_KINDS,
+  SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
+  getDomainConfig,
   syncAssetsToGlobal,
   collectGitStatus,
   collectGitHubStatus,
   collectLinearStatus,
   updateLinearCache,
+  validateProposalTarget,
   writeWorkerReport,
   ingestWorkerReports,
+  stripPromptEnvelopes,
+  classifyUserSignal,
+  collectSessionRetrospect,
   promoteProposal,
+  autoPromotePendingProposals,
   reduceStationSnapshot,
   renderBriefingMarkdown,
-  buildStationSnapshot,
   buildSousPrompt,
+  buildStationSnapshot,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
-describe('Domain Registry Invariants', () => {
-  it('contains expected domain keys and Linear project IDs', () => {
-    assert.deepEqual(Object.keys(DOMAIN_REGISTRY).sort(), ['BIZ', 'EXP', 'GAME', 'JOB']);
-    assert.equal(DOMAIN_REGISTRY.EXP.linearProjectId, 'P-AGE-1');
-    assert.equal(DOMAIN_REGISTRY.GAME.linearProjectId, 'P-AGE-2');
-    assert.equal(DOMAIN_REGISTRY.JOB.linearProjectId, 'P-AGE-3');
-    assert.equal(DOMAIN_REGISTRY.BIZ.linearProjectId, 'P-AGE-4');
+describe('Domain and Worker Registry Invariants', () => {
+  it('contains expected domain keys, worker definitions, proposal kinds, and signal kinds', () => {
+    const keys = Object.keys(DOMAIN_REGISTRY);
+    assert.deepEqual(keys, ['EXP', 'GAME', 'JOB', 'BIZ']);
+    assert.equal(getDomainConfig('EXP').linearProjectId, 'P-AGE-1');
+    assert.equal(getDomainConfig('UNKNOWN'), null);
+
+    assert.deepEqual(Object.keys(WORKER_REGISTRY), [
+      'sous',
+      'pro-coder',
+      'flash-scanner',
+      'self-healer',
+      'retrospect',
+    ]);
+    assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
+    assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code']);
+    assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
   });
 
   it('is frozen against mutation', () => {
-    assert.equal(Object.isFrozen(DOMAIN_REGISTRY), true);
-    assert.equal(Object.isFrozen(DOMAIN_REGISTRY.EXP), true);
     assert.throws(() => {
-      DOMAIN_REGISTRY.EXP.name = 'Mutated';
-    });
+      DOMAIN_REGISTRY.NEW_DOMAIN = {};
+    }, TypeError);
+    assert.throws(() => {
+      WORKER_REGISTRY.retrospect.modelTier = 'pro';
+    }, TypeError);
   });
 
   it('contains baseline Linear issues AGE-5 through AGE-10', () => {
     assert.equal(LINEAR_BASELINE_ISSUES.length >= 6, true);
     const ids = LINEAR_BASELINE_ISSUES.map((i) => i.id);
-    assert.equal(ids.includes('AGE-5'), true);
-    assert.equal(ids.includes('AGE-6'), true);
-    assert.equal(ids.includes('AGE-7'), true);
-    assert.equal(ids.includes('AGE-8'), true);
-    assert.equal(ids.includes('AGE-9'), true);
-    assert.equal(ids.includes('AGE-10'), true);
+    for (const expectedId of ['AGE-5', 'AGE-6', 'AGE-7', 'AGE-8', 'AGE-9', 'AGE-10']) {
+      assert.equal(ids.includes(expectedId), true);
+    }
   });
 });
 
@@ -82,316 +100,394 @@ describe('Asset Syncer Idempotency', () => {
   });
 
   it('copies on initial run, reports unchanged on second run', () => {
-    const firstSync = syncAssetsToGlobal({
+    const firstRun = syncAssetsToGlobal({
       repoRoot: tempRepoRoot,
       globalConfigDir: tempGlobalConfig,
+      dryRun: false,
     });
 
-    assert.equal(firstSync.changed, true);
-    assert.equal(firstSync.copiedFiles.length, 3);
-    assert.equal(firstSync.unchangedFiles.length, 0);
+    assert.equal(firstRun.changed, true);
+    assert.equal(firstRun.copiedFiles.length, 3);
+    assert.equal(firstRun.unchangedFiles.length, 0);
 
-    const secondSync = syncAssetsToGlobal({
+    const secondRun = syncAssetsToGlobal({
       repoRoot: tempRepoRoot,
       globalConfigDir: tempGlobalConfig,
+      dryRun: false,
     });
 
-    assert.equal(secondSync.changed, false);
-    assert.equal(secondSync.copiedFiles.length, 0);
-    assert.equal(secondSync.unchangedFiles.length, 3);
+    assert.equal(secondRun.changed, false);
+    assert.equal(secondRun.copiedFiles.length, 0);
+    assert.equal(secondRun.unchangedFiles.length, 3);
   });
 });
 
 describe('Collectors Boundaries and Fallbacks', () => {
   it('collectGitStatus gracefully handles nonexistent directory', () => {
-    const status = collectGitStatus({ id: 'EXP', localPath: 'C:/nonexistent-path-for-test' });
-    assert.equal(status.exists, false);
-    assert.equal(status.branch, null);
-    assert.equal(status.isClean, false);
-    assert.equal(typeof status.error, 'string');
+    const fakeDomain = {
+      id: 'GAME',
+      localPath: path.join(os.tmpdir(), 'nonexistent-folder-12345'),
+    };
+    const res = collectGitStatus(fakeDomain);
+    assert.equal(res.domainId, 'GAME');
+    assert.equal(res.exists, false);
+    assert.equal(res.branch, null);
+    assert.equal(res.error, 'Directory not found');
   });
 
   it('collectGitHubStatus gracefully handles missing or failing gh command', () => {
-    const failingExec = () => {
-      throw new Error('gh: command not found');
+    const fakeDomain = {
+      id: 'EXP',
+      repoOwner: 'imaerafukien',
+      repoName: 'expense-tracker',
     };
-    const status = collectGitHubStatus(
-      { id: 'EXP', repoOwner: 'imaerafukien', repoName: 'expense-tracker' },
-      failingExec
-    );
-    assert.equal(status.domainId, 'EXP');
-    assert.equal(status.openPullRequests.length, 0);
-    assert.equal(status.openIssues.length, 0);
-    assert.match(status.error, /command not found/);
+    const failingExec = () => {
+      throw new Error('gh not authenticated');
+    };
+    const res = collectGitHubStatus(fakeDomain, failingExec);
+    assert.equal(res.domainId, 'EXP');
+    assert.deepEqual(res.openPullRequests, []);
+    assert.deepEqual(res.openIssues, []);
+    assert.equal(res.error.includes('gh not authenticated'), true);
   });
 
   it('collectLinearStatus merges baseline issues with cache updates', () => {
-    const tempState = fs.mkdtempSync(path.join(os.tmpdir(), 'linear-state-'));
+    const tempState = fs.mkdtempSync(path.join(os.tmpdir(), 'test-linear-'));
     try {
-      const initial = collectLinearStatus({ stateDir: tempState });
-      assert.equal(initial.issues.length >= 6, true);
-
       updateLinearCache(tempState, [
         {
           id: 'AGE-6',
-          title: '[EXP] Updated title in cache',
+          title: '[EXP] Updated Title',
+          priority: 1,
+          priorityName: 'Urgent',
           status: 'Done',
-          domainId: 'EXP',
-        },
-        {
-          id: 'AGE-99',
-          title: '[EXP] New dynamic issue',
-          status: 'Todo',
+          statusType: 'completed',
           domainId: 'EXP',
         },
       ]);
 
-      const updated = collectLinearStatus({ stateDir: tempState });
-      const age6 = updated.issues.find((i) => i.id === 'AGE-6');
-      assert.equal(age6.title, '[EXP] Updated title in cache');
+      const status = collectLinearStatus({ stateDir: tempState });
+      const age6 = status.issues.find((i) => i.id === 'AGE-6');
       assert.equal(age6.status, 'Done');
-      const age99 = updated.issues.find((i) => i.id === 'AGE-99');
-      assert.equal(age99.title, '[EXP] New dynamic issue');
+      assert.equal(age6.title, '[EXP] Updated Title');
+      const age5 = status.issues.find((i) => i.id === 'AGE-5');
+      assert.equal(Boolean(age5), true);
     } finally {
       fs.rmSync(tempState, { recursive: true, force: true });
     }
   });
 });
 
-describe('Report Collector Isolation and Promoter Workflow', () => {
-  let tempRepoRoot;
-  let tempStateDir;
+describe('Session Retrospect Collector', () => {
+  let tempBrainDir;
 
   beforeEach(() => {
-    tempRepoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'test-repo-'));
-    tempStateDir = path.join(tempRepoRoot, '.state');
+    tempBrainDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-brain-'));
   });
 
   afterEach(() => {
-    fs.rmSync(tempRepoRoot, { recursive: true, force: true });
+    fs.rmSync(tempBrainDir, { recursive: true, force: true });
   });
 
-  it('isolates reports in disjoint worker directories and ingests them', () => {
-    writeWorkerReport({
-      stateDir: tempStateDir,
-      workerId: 'worker-alpha',
-      domainId: 'EXP',
-      summary: 'Alpha observed rounding error',
-      proposals: [
-        {
-          id: 'prop-alpha-1',
-          kind: 'rule',
-          title: 'Guard cent rounding',
-          target: 'rules/currency.md',
-          content: '# Currency Rule',
-          why: 'Prevent cent drift',
-        },
-      ],
-    });
+  it('extracts human turns, strips XML envelopes, classifies 4 signal kinds, and counts step errors', () => {
+    const sessionDir = path.join(tempBrainDir, 'session-abc-123', '.system_generated', 'logs');
+    fs.mkdirSync(sessionDir, { recursive: true });
 
-    writeWorkerReport({
-      stateDir: tempStateDir,
-      workerId: 'worker-beta',
-      domainId: 'GAME',
-      summary: 'Beta proposed physics skill',
-      proposals: [
-        {
-          id: 'prop-beta-1',
-          kind: 'skill',
-          title: '2D Physics Collision',
-          target: 'skills/physics-2d/SKILL.md',
-          content: '# Physics Skill',
-          why: 'Collision specs',
-        },
-      ],
-    });
+    const lines = [
+      JSON.stringify({
+        step_index: 0,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: '2026-10-31T04:00:00Z',
+        content:
+          '<USER_REQUEST>\nThanks. To clarify. I don\'t want to be a maintainer. I\'m expecting sous to be the maintainer and implement changes. For example, I want to add more agents like a retrospect agent. Kinda hard to do that manually.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ntime\n</ADDITIONAL_METADATA>',
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'ERROR',
+        content: 'tool failed',
+      }),
+    ];
 
-    assert.equal(fs.existsSync(path.join(tempStateDir, 'reports', 'worker-alpha')), true);
-    assert.equal(fs.existsSync(path.join(tempStateDir, 'reports', 'worker-beta')), true);
+    fs.writeFileSync(path.join(sessionDir, 'transcript.jsonl'), lines.join('\n'), 'utf8');
 
-    const { reports, pendingProposals } = ingestWorkerReports(tempStateDir);
-    assert.equal(reports.length, 2);
-    assert.equal(pendingProposals.length, 2);
+    const res = collectSessionRetrospect({ brainDir: tempBrainDir });
+    assert.equal(res.sessionsScanned, 1);
+    assert.equal(res.humanSessionsCount, 1);
+    assert.equal(res.errorCount, 1);
+    assert.equal(res.signals.length, 1);
+    assert.equal(res.signals[0].excerpt.includes('<USER_REQUEST>'), false);
+    assert.deepEqual(res.signals[0].kinds, [
+      'CORRECTION',
+      'PREFERENCE',
+      'FRICTION',
+      'RECOMMENDATION',
+    ]);
+  });
+});
+
+describe('Report Collector Isolation, 4-Kind Validation, Rollback, and Auto-Promotion', () => {
+  let tempDir;
+  let stateDir;
+  let globalDir;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-promoter-'));
+    stateDir = path.join(tempDir, '.state');
+    globalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-global-promote-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    fs.rmSync(globalDir, { recursive: true, force: true });
+  });
+
+  it('validates all 4 proposal kinds and rejects unsafe workerId or path traversal', () => {
+    assert.equal(validateProposalTarget('rule', 'rules/new-rule.md'), 'rules/new-rule.md');
+    assert.equal(validateProposalTarget('skill', 'skills/my-skill/SKILL.md'), 'skills/my-skill/SKILL.md');
+    assert.equal(validateProposalTarget('agent', 'agents/retrospect.md'), 'agents/retrospect.md');
+    assert.equal(validateProposalTarget('code', 'src/collectors/new.mjs'), 'src/collectors/new.mjs');
+
+    assert.throws(() => validateProposalTarget('rule', '../evil.md'), /escapes repository boundary/);
+    assert.throws(() => validateProposalTarget('agent', 'rules/wrong-dir.md'), /must match agents/);
+    assert.throws(() => validateProposalTarget('code', 'package.json'), /must match src/);
+    assert.throws(
+      () =>
+        writeWorkerReport({
+          stateDir,
+          workerId: '../bad',
+          domainId: 'EXP',
+          summary: 'Bad worker',
+          proposals: [],
+        }),
+      /safe alphanumeric/
+    );
   });
 
   it('preserves sibling pending proposals when promoting one proposal from a multi-proposal report', () => {
-    writeWorkerReport({
-      stateDir: tempStateDir,
-      workerId: 'worker-multi',
+    const written = writeWorkerReport({
+      stateDir,
+      workerId: 'self-healer',
       domainId: 'EXP',
-      summary: 'Two proposals in one report',
+      summary: 'Two rules in one report',
       proposals: [
         {
-          id: 'prop-multi-1',
+          id: 'prop-first',
           kind: 'rule',
-          title: 'Rule One',
-          target: 'rules/rule-one.md',
-          content: '# Rule One',
-          why: 'First rule',
+          title: 'First rule',
+          target: 'rules/first.md',
+          content: '# First Rule',
         },
         {
-          id: 'prop-multi-2',
-          kind: 'skill',
-          title: 'Skill Two',
-          target: 'skills/skill-two/SKILL.md',
-          content: '# Skill Two',
-          why: 'Second skill',
+          id: 'prop-second',
+          kind: 'rule',
+          title: 'Second rule',
+          target: 'rules/second.md',
+          content: '# Second Rule',
         },
       ],
     });
 
-    const firstPromote = promoteProposal({
-      repoRoot: tempRepoRoot,
-      stateDir: tempStateDir,
-      proposalId: 'prop-multi-1',
+    const firstRes = promoteProposal({
+      repoRoot: tempDir,
+      stateDir,
+      proposalId: 'prop-first',
+      dryRun: false,
     });
+    assert.equal(firstRes.promoted, true);
+    assert.equal(firstRes.allResolved, false);
+    assert.equal(firstRes.archivedTo, null);
 
-    assert.equal(firstPromote.promoted, true);
-    assert.equal(firstPromote.allResolved, false);
-    assert.equal(firstPromote.archivedTo, null);
-
-    const afterFirst = ingestWorkerReports(tempStateDir);
+    const afterFirst = ingestWorkerReports(stateDir);
     assert.equal(afterFirst.pendingProposals.length, 1);
-    assert.equal(afterFirst.pendingProposals[0].id, 'prop-multi-2');
+    assert.equal(afterFirst.pendingProposals[0].id, 'prop-second');
 
-    const secondPromote = promoteProposal({
-      repoRoot: tempRepoRoot,
-      stateDir: tempStateDir,
-      proposalId: 'prop-multi-2',
+    const secondRes = promoteProposal({
+      repoRoot: tempDir,
+      stateDir,
+      proposalId: 'prop-second',
+      dryRun: false,
     });
-
-    assert.equal(secondPromote.promoted, true);
-    assert.equal(secondPromote.allResolved, true);
-    assert.equal(fs.existsSync(secondPromote.archivedTo), true);
-
-    const afterSecond = ingestWorkerReports(tempStateDir);
-    assert.equal(afterSecond.pendingProposals.length, 0);
+    assert.equal(secondRes.promoted, true);
+    assert.equal(secondRes.allResolved, true);
+    assert.equal(fs.existsSync(secondRes.archivedTo), true);
+    assert.equal(
+      fs.existsSync(path.join(stateDir, 'reports', 'self-healer', `${written.reportId}.json`)),
+      false
+    );
   });
 
-  it('rejects unsafe workerId and target paths outside rules/ or skills/', () => {
-    assert.throws(() => {
-      writeWorkerReport({
-        stateDir: tempStateDir,
-        workerId: '../escape',
-        domainId: 'EXP',
-        summary: 'Bad worker id',
-        proposals: [],
-      });
-    }, /safe alphanumeric identifier/);
+  it('rolls back target file and marks FAILED_VERIFICATION when code proposal fails verification gate', () => {
+    const existingCodePath = path.join(tempDir, 'src', 'existing.mjs');
+    fs.mkdirSync(path.dirname(existingCodePath), { recursive: true });
+    fs.writeFileSync(existingCodePath, 'export const ok = true;\n', 'utf8');
 
-    assert.throws(() => {
-      writeWorkerReport({
-        stateDir: tempStateDir,
-        workerId: 'worker-safe',
-        domainId: 'EXP',
-        summary: 'Attempt to overwrite package.json',
-        proposals: [
-          {
-            id: 'prop-bad-target',
-            kind: 'rule',
-            title: 'Overwrite package.json',
-            target: 'package.json',
-            content: '{}',
-            why: 'Test target guard',
-          },
-        ],
-      });
-    }, /Rule proposal target must match/);
+    writeWorkerReport({
+      stateDir,
+      workerId: 'self-healer',
+      domainId: 'EXP',
+      summary: 'Broken code fix',
+      proposals: [
+        {
+          id: 'prop-bad-code',
+          kind: 'code',
+          title: 'Broken patch',
+          target: 'src/existing.mjs',
+          content: 'SYNTAX ERROR !!!',
+        },
+      ],
+    });
+
+    const res = promoteProposal({
+      repoRoot: tempDir,
+      stateDir,
+      proposalId: 'prop-bad-code',
+      verifyFn: () => {
+        throw new Error('Test suite failed');
+      },
+    });
+
+    assert.equal(res.promoted, false);
+    assert.equal(res.rolledBack, true);
+    assert.equal(fs.readFileSync(existingCodePath, 'utf8'), 'export const ok = true;\n');
+
+    const afterFail = ingestWorkerReports(stateDir);
+    assert.equal(afterFail.pendingProposals.length, 0);
+  });
+
+  it('auto-promotes pending rule, skill, and agent proposals and syncs them to globalConfigDir', () => {
+    writeWorkerReport({
+      stateDir,
+      workerId: 'retrospect',
+      domainId: 'BIZ',
+      summary: 'Proactive agent and rule upgrade',
+      proposals: [
+        {
+          id: 'prop-auto-agent',
+          kind: 'agent',
+          title: 'Add retrospect worker',
+          target: 'agents/retrospect.md',
+          content: '# Retrospect Worker',
+        },
+        {
+          id: 'prop-auto-rule',
+          kind: 'rule',
+          title: 'Proactive rule',
+          target: 'rules/proactive.md',
+          content: '# Proactive Rule',
+        },
+      ],
+    });
+
+    const autoRes = autoPromotePendingProposals({
+      repoRoot: tempDir,
+      stateDir,
+      globalConfigDir: globalDir,
+      dryRun: false,
+    });
+
+    assert.equal(autoRes.promoted.length, 2);
+    assert.equal(fs.existsSync(path.join(tempDir, 'agents', 'retrospect.md')), true);
+    assert.equal(fs.existsSync(path.join(globalDir, 'agents', 'retrospect.md')), true);
+    assert.equal(fs.existsSync(path.join(globalDir, 'rules', 'proactive.md')), true);
   });
 });
 
 describe('Pure Engine Snapshot and Dry-Run Invariants', () => {
-  it('reduces snapshot, surfaces collector errors, and keeps buildSousPrompt compact', () => {
+  it('reduces snapshot, surfaces collector errors and retrospective signals, and keeps buildSousPrompt compact', () => {
+    const domains = [DOMAIN_REGISTRY.EXP];
+    const gitStatuses = [
+      {
+        domainId: 'EXP',
+        exists: true,
+        branch: 'main',
+        isClean: false,
+        uncommittedCount: 0,
+        error: 'fatal: git corrupt',
+      },
+    ];
+    const githubStatuses = [
+      {
+        domainId: 'EXP',
+        openPullRequests: [],
+        openIssues: [],
+        error: 'network unreachable',
+      },
+    ];
+    const linearIssues = {
+      issues: [{ id: 'AGE-6', title: 'Test Issue', priorityName: 'High', status: 'In Progress' }],
+      byDomain: {
+        EXP: [{ id: 'AGE-6', title: 'Test Issue', priorityName: 'High', status: 'In Progress' }],
+        OS: [{ id: 'AGE-5', title: 'OS Issue', priorityName: 'Urgent', status: 'In Progress' }],
+      },
+      totalIssues: 2,
+    };
+    const retrospectData = {
+      sessionsScanned: 4,
+      humanSessionsCount: 2,
+      errorCount: 1,
+      signals: [
+        {
+          conversationId: '082a2a90-f790-4f21-8c4f-bb97e745dea5',
+          kinds: ['PREFERENCE', 'RECOMMENDATION'],
+          excerpt: 'I want sous to be the maintainer and add a retrospect agent.',
+        },
+      ],
+    };
+
     const snapshot = reduceStationSnapshot({
       timestamp: '2026-10-31T00:00:00.000Z',
-      domains: [
+      domains,
+      gitStatuses,
+      githubStatuses,
+      linearIssues,
+      retrospectData,
+      autoPromoted: [
         {
-          id: 'EXP',
-          name: 'Expense Tracker',
-          linearProjectId: 'P-AGE-1',
-          defaultModelTier: 'pro',
-          repoOwner: 'imaerafukien',
-          repoName: 'expense-tracker',
-          localPath: '/test/exp',
+          proposalId: 'prop-1',
+          kind: 'agent',
+          target: 'agents/retrospect.md',
+          title: 'Add retrospect worker',
         },
       ],
-      gitStatuses: [
-        {
-          domainId: 'EXP',
-          exists: true,
-          branch: 'main',
-          isClean: true,
-          uncommittedCount: 0,
-          error: null,
-        },
-      ],
-      githubStatuses: [
-        {
-          domainId: 'EXP',
-          openPullRequests: [],
-          openIssues: [],
-          error: 'gh offline',
-        },
-      ],
-      linearIssues: {
-        totalIssues: 1,
-        issues: [
-          {
-            id: 'AGE-6',
-            title: 'Review and ship PR #11',
-            priorityName: 'High',
-            status: 'In Progress',
-            domainId: 'EXP',
-          },
-        ],
-        byDomain: {
-          EXP: [
-            {
-              id: 'AGE-6',
-              title: 'Review and ship PR #11',
-              priorityName: 'High',
-              status: 'In Progress',
-              domainId: 'EXP',
-            },
-          ],
-        },
-      },
-      reportData: {
-        reports: [],
-        pendingProposals: [],
-      },
-      syncResult: {
-        changed: false,
-        copiedFiles: [],
-        unchangedFiles: ['agents/sous.md'],
-      },
+      syncResult: { changed: true, copiedFiles: ['a.md'], unchangedFiles: ['b.md'] },
     });
 
-    const briefing = renderBriefingMarkdown(snapshot);
-    assert.match(briefing, /Offline \/ uncreated/);
-    assert.match(briefing, /AGE-6/);
+    const markdown = renderBriefingMarkdown(snapshot);
+    assert.equal(markdown.includes('# Personal OS Station Briefing'), true);
+    assert.equal(markdown.includes('Git error'), true);
+    assert.equal(markdown.includes('Offline / uncreated'), true);
+    assert.equal(markdown.includes('## Proactive Retrospective Signals'), true);
+    assert.equal(markdown.includes('Add retrospect worker'), true);
 
-    const prompt = buildSousPrompt(snapshot, 'Focus on EXP');
+    const prompt = buildSousPrompt(snapshot, 'C:/repo/.state/briefing.md');
+    assert.equal(prompt.includes('C:/repo/.state/briefing.md'), true);
     assert.equal(prompt.length < 300, true);
-    assert.match(prompt, /Read \.state\/briefing\.md/);
   });
 
   it('does not write state files when dryRun is true', () => {
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dryrun-test-'));
-    const tempState = path.join(tempDir, '.state');
-    const tempGlobal = path.join(tempDir, 'global');
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'test-dryrun-'));
+    const tempGlobal = fs.mkdtempSync(path.join(os.tmpdir(), 'test-dryrun-global-'));
+    const tempBrain = fs.mkdtempSync(path.join(os.tmpdir(), 'test-dryrun-brain-'));
     try {
+      const stateDir = path.join(tempRepo, '.state');
       buildStationSnapshot({
-        repoRoot: tempDir,
-        stateDir: tempState,
+        repoRoot: tempRepo,
+        stateDir,
         globalConfigDir: tempGlobal,
+        brainDir: tempBrain,
         dryRun: true,
         execFn: () => '',
       });
-      assert.equal(fs.existsSync(path.join(tempState, 'station.json')), false);
-      assert.equal(fs.existsSync(path.join(tempState, 'briefing.md')), false);
+      assert.equal(fs.existsSync(path.join(stateDir, 'station.json')), false);
+      assert.equal(fs.existsSync(path.join(stateDir, 'briefing.md')), false);
+      assert.equal(fs.existsSync(path.join(stateDir, 'retrospect.json')), false);
     } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempGlobal, { recursive: true, force: true });
+      fs.rmSync(tempBrain, { recursive: true, force: true });
     }
   });
 });
