@@ -103,6 +103,14 @@ export const GOLDEN_REPLAY_WORLDS = deepFreeze([
         expectedKinds: [],
         isNoise: true,
       },
+      {
+        stepIndex: 5,
+        isUserTurn: true,
+        rawContent: "Let's focus on mise for now. so #1 and can you check if this is applicable to mise https://www.dream-rsi.com/",
+        content: "Let's focus on mise for now. so #1 and can you check if this is applicable to mise https://www.dream-rsi.com/",
+        expectedKinds: ['PREFERENCE', 'RECOMMENDATION'],
+        isNoise: false,
+      },
     ],
   },
   {

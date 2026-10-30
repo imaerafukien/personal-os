@@ -10,9 +10,9 @@ export const DEFAULT_BRAIN_DIRS = Object.freeze([
 
 const SIGNAL_PATTERNS = Object.freeze({
   CORRECTION: /\b(to clarify|i don't want|do not|don't|instead of|wrong|fix|not a maintainer|stop)\b/i,
-  PREFERENCE: /\b(i want|i prefer|i'm expecting|expecting|my ux|always|never|heavily tied|proactive|lean into)\b/i,
+  PREFERENCE: /\b(i want|i prefer|i'm expecting|expecting|my ux|always|never|heavily tied|proactive|lean into|let's focus on|focus on)\b/i,
   FRICTION: /\b(hard to|inconvenience|inconveniences|annoying|frustrating|slow|broken|failed|tedious|manual)\b/i,
-  RECOMMENDATION: /\b(add more agents|retrospect|recommend|recommendations|improve|suggest|could we|should be)\b/i,
+  RECOMMENDATION: /\b(add more agents|retrospect|recommend|recommendations|improve|suggest|could we|should be|check if this is applicable|is this applicable)\b/i,
 });
 
 const IGNORED_PROMPT_PREFIXES = Object.freeze([
