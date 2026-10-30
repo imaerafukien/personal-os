@@ -1,0 +1,18 @@
+{
+  "name": "personal-os",
+  "version": "1.0.0",
+  "description": "Git-backed personal Chief of Staff (sous) and station preparation engine (mise) integrated with Linear and GitHub.",
+  "type": "module",
+  "bin": {
+    "mise": "./bin/mise.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "mise": "node ./bin/mise.mjs",
+    "status": "node ./bin/mise.mjs --status",
+    "sync": "node ./bin/mise.mjs sync"
+  }
+}

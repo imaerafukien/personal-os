@@ -1,0 +1,8 @@
+node_modules/
+.state/station.json
+.state/briefing.md
+.state/reports/
+.state/archive/
+.audit/
+decisions.tsv
+TODO.md
