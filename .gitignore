@@ -1,3 +1,6 @@
 .state/
+.audit/
+TODO.md
+decisions.tsv
 node_modules/
 *.tmp

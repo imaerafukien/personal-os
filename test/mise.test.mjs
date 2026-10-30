@@ -83,6 +83,7 @@ describe('Domain and Worker Registry Invariants', () => {
       assert.equal(content.includes('inheritCustomizations: true'), true);
       assert.equal(content.includes('inheritMcp: true'), true);
       assert.equal(content.includes('tools:'), true);
+      assert.equal(content.includes('- call_mcp_tool'), true);
       assert.equal(content.includes('# Agent System Instructions'), true);
     }
 
@@ -93,7 +94,16 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(sousContent.includes('- edit_file'), true);
     assert.equal(sousContent.includes('- invoke_subagent'), true);
 
-    assert.equal(fs.existsSync(path.join(repoRoot, 'skills', 'outcome-review', 'SKILL.md')), true);
+    for (const skillName of ['mise-station', 'linear-github-flow', 'self-healing-loop', 'outcome-review']) {
+      const skillPath = path.join(repoRoot, 'skills', skillName, 'SKILL.md');
+      assert.equal(fs.existsSync(skillPath), true, `Missing skill: ${skillName}`);
+      const skillContent = fs.readFileSync(skillPath, 'utf8');
+      assert.equal(
+        skillContent.includes('disable-model-invocation: true'),
+        false,
+        `Skill ${skillName} must not disable model invocation`
+      );
+    }
     assert.equal(
       fs.existsSync(path.join(repoRoot, 'skills', 'outcome-review', 'references', 'lenses.md')),
       true
@@ -107,6 +117,30 @@ describe('CLI Argument Parser', () => {
     assert.equal(parsed.command, 'sync');
     assert.equal(parsed.values['repo-root'], 'C:/tmp');
     assert.equal(parsed.flags['dry-run'], true);
+  });
+
+  it('preserves option values that match subcommand names or start with dashes (e.g. YAML frontmatter)', () => {
+    const parsed = parseArgs([
+      'report',
+      '--worker',
+      'retrospect',
+      '--domain',
+      'EXP',
+      '--kind',
+      'agent',
+      '--title',
+      'Add worker',
+      '--target',
+      'agents/new-worker.md',
+      '--content',
+      '---\nname: new-worker\n---\n# Instructions',
+      '--why',
+      '- bullet reason',
+    ]);
+    assert.equal(parsed.command, 'report');
+    assert.equal(parsed.values.worker, 'retrospect');
+    assert.equal(parsed.values.content, '---\nname: new-worker\n---\n# Instructions');
+    assert.equal(parsed.values.why, '- bullet reason');
   });
 });
 
@@ -257,24 +291,52 @@ describe('Session Retrospect Collector', () => {
         content:
           '<USER_REQUEST>\nStation ready (4 domains, 6 Linear issues, 0 pending proposals). Read .state/briefing.md and .state/station.json first, then present the executive station summary.\n</USER_REQUEST>',
       }),
+      JSON.stringify({
+        step_index: 4,
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        created_at: '2026-10-31T04:03:00Z',
+        content: '<USER_REQUEST>\nwrong, fix it\n</USER_REQUEST>',
+      }),
     ];
 
     fs.writeFileSync(path.join(sessionDir, 'transcript.jsonl'), lines.join('\n'), 'utf8');
 
-    const res = collectSessionRetrospect({ brainDir: tempBrainDir });
-    assert.equal(res.sessionsScanned, 1);
-    assert.equal(res.humanSessionsCount, 1);
-    assert.equal(res.errorCount, 1);
-    assert.equal(res.recentErrors.length, 1);
-    assert.equal(res.recentErrors[0].error.includes('file does not exist'), true);
-    assert.equal(res.signals.length, 1);
-    assert.equal(res.signals[0].excerpt.includes('<USER_REQUEST>'), false);
-    assert.deepEqual(res.signals[0].kinds, [
-      'CORRECTION',
-      'PREFERENCE',
-      'FRICTION',
-      'RECOMMENDATION',
-    ]);
+    const tempStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-retro-state-'));
+    try {
+      const res = collectSessionRetrospect({
+        brainDir: tempBrainDir,
+        stateDir: tempStateDir,
+        persistAck: true,
+      });
+      assert.equal(res.sessionsScanned, 1);
+      assert.equal(res.humanSessionsCount, 1);
+      assert.equal(res.errorCount, 1);
+      assert.equal(res.unacknowledgedErrorsCount, 1);
+      assert.equal(res.unacknowledgedSignalsCount, 2);
+      assert.equal(res.recentErrors.length, 1);
+      assert.equal(res.recentErrors[0].error.includes('file does not exist'), true);
+      assert.equal(res.signals.length, 2);
+      assert.equal(res.signals[0].excerpt.includes('<USER_REQUEST>'), false);
+      assert.deepEqual(res.signals[0].kinds, [
+        'CORRECTION',
+        'PREFERENCE',
+        'FRICTION',
+        'RECOMMENDATION',
+      ]);
+      assert.deepEqual(res.signals[1].kinds, ['CORRECTION']);
+
+      const secondRes = collectSessionRetrospect({
+        brainDir: tempBrainDir,
+        stateDir: tempStateDir,
+        persistAck: true,
+      });
+      assert.equal(secondRes.unacknowledgedErrorsCount, 0);
+      assert.equal(secondRes.unacknowledgedSignalsCount, 0);
+      assert.equal(secondRes.signals[0].acknowledged, true);
+    } finally {
+      fs.rmSync(tempStateDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -299,6 +361,7 @@ describe('Report Collector Isolation, 4-Kind Validation, Rollback, and Auto-Prom
     assert.equal(validateProposalTarget('skill', 'skills/my-skill/SKILL.md'), 'skills/my-skill/SKILL.md');
     assert.equal(validateProposalTarget('agent', 'agents/retrospect.md'), 'agents/retrospect.md');
     assert.equal(validateProposalTarget('code', 'src/collectors/new.mjs'), 'src/collectors/new.mjs');
+    assert.equal(validateProposalTarget('code', 'test/mise.test.mjs'), 'test/mise.test.mjs');
 
     assert.throws(() => validateProposalTarget('rule', '../evil.md'), /escapes repository boundary/);
     assert.throws(() => validateProposalTarget('agent', 'rules/wrong-dir.md'), /must match agents/);

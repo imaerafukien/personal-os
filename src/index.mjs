@@ -96,7 +96,7 @@ export function buildStationSnapshot({
   const githubStatuses = domains.map((d) => collectGitHubStatus(d, execFn));
   const linearIssues = collectLinearStatus({ stateDir });
   const reportData = ingestWorkerReports(stateDir);
-  const retrospectData = collectSessionRetrospect({ brainDir });
+  const retrospectData = collectSessionRetrospect({ brainDir, stateDir, persistAck: !dryRun });
 
   const snapshot = reduceStationSnapshot({
     timestamp: new Date().toISOString(),

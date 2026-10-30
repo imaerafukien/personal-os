@@ -1,7 +1,6 @@
 ---
 name: self-healing-loop
 description: "Detect operational friction, emit isolated worker report proposals, and proactively promote them into git-backed rules, skills, agents, and code."
-disable-model-invocation: true
 ---
 
 # Self-Healing and Proactive Maintenance Loop

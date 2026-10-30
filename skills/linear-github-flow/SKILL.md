@@ -1,7 +1,6 @@
 ---
 name: linear-github-flow
 description: "Execute end-to-end Linear issue tracking and GitHub pull request lifecycle across EXP, GAME, JOB, and BIZ domains."
-disable-model-invocation: true
 ---
 
 # Linear and GitHub Workflow

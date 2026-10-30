@@ -16,6 +16,20 @@ import {
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BOOLEAN_FLAGS = new Set(['dry-run', 'status', 'json', 'help', 'all', 'branch']);
 const SUBCOMMANDS = new Set(['sync', 'report', 'promote', 'retrospect', 'status']);
+const VALUE_FLAGS = new Set([
+  'repo-root',
+  'session',
+  'worker',
+  'domain',
+  'kind',
+  'title',
+  'target',
+  'content',
+  'why',
+  'id',
+  'ticket',
+  'goal',
+]);
 
 export function parseArgs(args) {
   const parsed = {
@@ -29,11 +43,11 @@ export function parseArgs(args) {
     const arg = args[i];
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      const isExplicitValueFlag = VALUE_FLAGS.has(key);
       if (
         !BOOLEAN_FLAGS.has(key) &&
         i + 1 < args.length &&
-        !args[i + 1].startsWith('-') &&
-        !SUBCOMMANDS.has(args[i + 1])
+        (isExplicitValueFlag || (!args[i + 1].startsWith('-') && !SUBCOMMANDS.has(args[i + 1])))
       ) {
         parsed.values[key] = args[i + 1];
         i += 2;
@@ -46,7 +60,9 @@ export function parseArgs(args) {
       parsed.flags[key] = true;
       i += 1;
     } else {
-      if (!parsed.command) {
+      if (!parsed.command && SUBCOMMANDS.has(arg)) {
+        parsed.command = arg;
+      } else if (!parsed.command) {
         parsed.command = arg;
       }
       i += 1;
@@ -78,7 +94,7 @@ export async function runCli(args = process.argv.slice(2)) {
   if (parsed.command === 'retrospect') {
     const dryRun = Boolean(parsed.flags['dry-run']);
     const conversationId = parsed.values.session || null;
-    const retrospectData = collectSessionRetrospect({ conversationId });
+    const retrospectData = collectSessionRetrospect({ conversationId, stateDir, persistAck: !dryRun });
     if (!dryRun) {
       fs.mkdirSync(stateDir, { recursive: true });
       fs.writeFileSync(
@@ -88,7 +104,7 @@ export async function runCli(args = process.argv.slice(2)) {
       );
     }
     console.log(
-      `Scanned ${retrospectData.sessionsScanned} sessions (${retrospectData.humanSessionsCount} human, ${retrospectData.errorCount} step errors). Extracted ${retrospectData.signals.length} signals.`
+      `Scanned ${retrospectData.sessionsScanned} sessions (${retrospectData.humanSessionsCount} human, ${retrospectData.errorCount} step errors). Extracted ${retrospectData.signals.length} signals (${retrospectData.unacknowledgedSignalsCount ?? retrospectData.signals.length} new).`
     );
     for (const sig of retrospectData.signals.slice(0, 8)) {
       console.log(`  [${sig.kinds.join(', ')}] (${sig.conversationId.slice(0, 8)}): ${sig.excerpt}`);
@@ -197,11 +213,22 @@ export async function runCli(args = process.argv.slice(2)) {
   }
 
   console.log('Station snapshot written to .state/station.json.');
-  launchSousSession({
+  const child = launchSousSession({
     repoRoot,
     snapshot,
     extraGoal: parsed.values.goal || '',
   });
+  if (child && typeof child.on === 'function') {
+    return await new Promise((resolve) => {
+      child.on('error', (err) => {
+        console.error(`Failed to launch sous session: ${err.message}`);
+        resolve(1);
+      });
+      child.on('exit', (code) => {
+        resolve(code ?? 0);
+      });
+    });
+  }
   return 0;
 }
 

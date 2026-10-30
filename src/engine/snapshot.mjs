@@ -65,6 +65,8 @@ export function reduceStationSnapshot({
       sessionsScanned: retrospectData.sessionsScanned || 0,
       humanSessionsCount: retrospectData.humanSessionsCount || 0,
       errorCount: retrospectData.errorCount || 0,
+      unacknowledgedErrorsCount: retrospectData.unacknowledgedErrorsCount ?? 0,
+      unacknowledgedSignalsCount: retrospectData.unacknowledgedSignalsCount ?? 0,
       recentErrors: (retrospectData.recentErrors || []).slice(0, 5),
       signals: (retrospectData.signals || []).slice(0, 10),
     },
@@ -151,21 +153,32 @@ export function renderBriefingMarkdown(snapshot) {
 
   lines.push('## Proactive Retrospective Signals');
   lines.push('');
-  const retro = snapshot.retrospect || { sessionsScanned: 0, humanSessionsCount: 0, errorCount: 0, signals: [] };
+  const retro = snapshot.retrospect || {
+    sessionsScanned: 0,
+    humanSessionsCount: 0,
+    errorCount: 0,
+    unacknowledgedErrorsCount: 0,
+    unacknowledgedSignalsCount: 0,
+    signals: [],
+  };
   lines.push(
-    `- Sessions scanned: ${retro.sessionsScanned}, Human sessions: ${retro.humanSessionsCount}, Step errors detected: ${retro.errorCount}`
+    `- Sessions scanned: ${retro.sessionsScanned}, Human sessions: ${retro.humanSessionsCount}, Step errors detected: ${retro.errorCount} (${retro.unacknowledgedErrorsCount ?? 0} new)`
   );
   if (Array.isArray(retro.signals) && retro.signals.length > 0) {
     lines.push('');
     for (const sig of retro.signals.slice(0, 6)) {
-      lines.push(`- **[${sig.kinds.join(', ')}]** (session \`${sig.conversationId.slice(0, 8)}\`): ${sig.excerpt}`);
+      const ackLabel = sig.acknowledged ? 'ACK' : 'NEW';
+      lines.push(
+        `- **[${sig.kinds.join(', ')} · ${ackLabel}]** (session \`${sig.conversationId.slice(0, 8)}\`): ${sig.excerpt}`
+      );
     }
   }
   if (Array.isArray(retro.recentErrors) && retro.recentErrors.length > 0) {
     lines.push('');
     lines.push('### Recent Step Errors');
     for (const err of retro.recentErrors.slice(0, 5)) {
-      lines.push(`- (session \`${err.conversationId.slice(0, 8)}\` step ${err.stepIndex}): ${err.error}`);
+      const ackLabel = err.acknowledged ? 'ACK' : 'NEW';
+      lines.push(`- [${ackLabel}] (session \`${err.conversationId.slice(0, 8)}\` step ${err.stepIndex}): ${err.error}`);
     }
   }
   lines.push('');

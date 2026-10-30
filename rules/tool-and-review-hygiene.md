@@ -1,0 +1,11 @@
+# Tool Call & Outcome Review Hygiene
+
+## 1. File Viewing & Directory Listing
+- Never pass a directory path to `view_file` (causes `GetFileAttributesEx` `invalid_args` errors on Windows). Use PowerShell `Get-ChildItem` via `run_command` to list directory contents before viewing specific files.
+- When generating temporary diff or scratch files on Windows in PowerShell, always specify `-Encoding utf8` (or use `git diff` with UTF-8 output) to avoid UTF-16LE binary read errors in `view_file`.
+
+## 2. GitHub Authentication
+- Prefer the authenticated `gh` CLI (`gh pr view`, `gh issue list`, `gh api`) over unauthenticated raw HTTP requests when inspecting repository state.
+
+## 3. Mandatory Outcome Review Before Merging Feature PRs
+- Before approving or merging any feature pull request that implements a user-facing story (such as `EXP` PR #11), run the `outcome-review` skill (`skills/outcome-review/SKILL.md`) first to verify the change against the full user journey, domain invariants, and off-script turns.

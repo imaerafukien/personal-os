@@ -1,7 +1,6 @@
 ---
 name: mise-station
 description: "Prepare workstation state, mine session retrospectives, sync assets to global config, submit worker reports, and promote self-healing proposals."
-disable-model-invocation: true
 ---
 
 # Station Preparation Skill (`mise`)

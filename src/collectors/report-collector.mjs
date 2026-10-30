@@ -7,7 +7,7 @@ const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 const SAFE_RULE_TARGET = /^rules\/[a-zA-Z0-9_-]+\.md$/;
 const SAFE_SKILL_TARGET = /^skills\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_./-]+$/;
 const SAFE_AGENT_TARGET = /^agents\/[a-zA-Z0-9_-]+\.md$/;
-const SAFE_CODE_TARGET = /^(src\/[a-zA-Z0-9_./-]+\.mjs|bin\/[a-zA-Z0-9_-]+\.mjs)$/;
+const SAFE_CODE_TARGET = /^(src\/[a-zA-Z0-9_./-]+\.mjs|bin\/[a-zA-Z0-9_-]+\.mjs|test\/[a-zA-Z0-9_./-]+\.test\.mjs)$/;
 
 export function validateProposalTarget(kind, target) {
   if (!PROPOSAL_KINDS.includes(kind)) {
@@ -30,7 +30,7 @@ export function validateProposalTarget(kind, target) {
     throw new Error(`Agent proposal target must match agents/<name>.md: ${target}`);
   }
   if (kind === 'code' && !SAFE_CODE_TARGET.test(normalized)) {
-    throw new Error(`Code proposal target must match src/**/*.mjs or bin/*.mjs: ${target}`);
+    throw new Error(`Code proposal target must match src/**/*.mjs, bin/*.mjs, or test/**/*.test.mjs: ${target}`);
   }
   return normalized;
 }

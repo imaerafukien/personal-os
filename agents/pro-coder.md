@@ -16,6 +16,9 @@ tools:
   - run_command
   - manage_task
   - notebook_edit
+  - call_mcp_tool
+  - list_resources
+  - read_resource
 ---
 
 # Agent System Instructions

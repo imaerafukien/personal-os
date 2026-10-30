@@ -86,8 +86,10 @@ function readTranscriptLines(sessionDir) {
 export function isIgnoredUserPrompt(cleanText) {
   if (!cleanText || typeof cleanText !== 'string') return true;
   const trimmed = cleanText.trim();
-  if (trimmed.length < 16) return true;
-  return IGNORED_PROMPT_PREFIXES.some((pattern) => pattern.test(trimmed));
+  if (!trimmed) return true;
+  if (IGNORED_PROMPT_PREFIXES.some((pattern) => pattern.test(trimmed))) return true;
+  if (trimmed.length < 16 && classifyUserSignal(trimmed).length === 0) return true;
+  return false;
 }
 
 function extractStepErrorSummary(step) {
@@ -110,6 +112,8 @@ export function collectSessionRetrospect({
   brainDirs = null,
   conversationId = null,
   maxSessions = 15,
+  stateDir = null,
+  persistAck = false,
 } = {}) {
   const signalsByKind = {
     CORRECTION: [],
@@ -117,6 +121,17 @@ export function collectSessionRetrospect({
     FRICTION: [],
     RECOMMENDATION: [],
   };
+
+  let ackedIds = new Set();
+  const ackFilePath = stateDir ? path.join(stateDir, 'retrospect-ack.json') : null;
+  if (ackFilePath && fs.existsSync(ackFilePath)) {
+    try {
+      const parsedAck = JSON.parse(fs.readFileSync(ackFilePath, 'utf8'));
+      if (Array.isArray(parsedAck.ackedKeys)) {
+        ackedIds = new Set(parsedAck.ackedKeys);
+      }
+    } catch {}
+  }
 
   const targetBrainDirs = Array.isArray(brainDirs)
     ? brainDirs
@@ -130,6 +145,8 @@ export function collectSessionRetrospect({
       sessionsScanned: 0,
       humanSessionsCount: 0,
       errorCount: 0,
+      unacknowledgedErrorsCount: 0,
+      unacknowledgedSignalsCount: 0,
       recentErrors: [],
       signals: [],
       signalsByKind,
@@ -166,9 +183,12 @@ export function collectSessionRetrospect({
 
   let humanSessionsCount = 0;
   let errorCount = 0;
+  let unacknowledgedErrorsCount = 0;
+  let unacknowledgedSignalsCount = 0;
   const recentErrors = [];
   const signals = [];
   const seenExcerpts = new Set();
+  const newlyAcked = new Set(ackedIds);
 
   for (const session of candidateDirs) {
     const steps = readTranscriptLines(session.dirPath);
@@ -180,12 +200,16 @@ export function collectSessionRetrospect({
       if (step.status === 'ERROR') {
         sessionErrors += 1;
         const summary = extractStepErrorSummary(step);
+        const errKey = `err:${session.id}:${step.step_index ?? 0}`;
+        const isAcked = ackedIds.has(errKey);
+        newlyAcked.add(errKey);
         if (summary && sessionErrorRecords.length < 5) {
           sessionErrorRecords.push({
             conversationId: session.id,
             stepIndex: step.step_index ?? 0,
             createdAt: step.created_at || null,
             error: summary,
+            acknowledged: isAcked,
           });
         }
       }
@@ -207,12 +231,20 @@ export function collectSessionRetrospect({
       if (seenExcerpts.has(dedupeKey)) continue;
       seenExcerpts.add(dedupeKey);
 
+      const sigKey = `sig:${session.id}:${step.step_index ?? 0}`;
+      const isSigAcked = ackedIds.has(sigKey);
+      newlyAcked.add(sigKey);
+      if (!isSigAcked) {
+        unacknowledgedSignalsCount += 1;
+      }
+
       const signalRecord = {
         conversationId: session.id,
         stepIndex: step.step_index ?? 0,
         createdAt: step.created_at || null,
         kinds: matchedKinds,
         excerpt,
+        acknowledged: isSigAcked,
       };
       signals.push(signalRecord);
 
@@ -227,6 +259,9 @@ export function collectSessionRetrospect({
       humanSessionsCount += 1;
       errorCount += sessionErrors;
       for (const rec of sessionErrorRecords) {
+        if (!rec.acknowledged) {
+          unacknowledgedErrorsCount += 1;
+        }
         if (recentErrors.length < 10) {
           recentErrors.push(rec);
         }
@@ -234,10 +269,30 @@ export function collectSessionRetrospect({
     }
   }
 
+  if (persistAck && ackFilePath) {
+    try {
+      fs.mkdirSync(path.dirname(ackFilePath), { recursive: true });
+      fs.writeFileSync(
+        ackFilePath,
+        JSON.stringify(
+          {
+            updatedAt: new Date().toISOString(),
+            ackedKeys: Array.from(newlyAcked),
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    } catch {}
+  }
+
   return {
     sessionsScanned: candidateDirs.length,
     humanSessionsCount,
     errorCount,
+    unacknowledgedErrorsCount,
+    unacknowledgedSignalsCount,
     recentErrors,
     signals,
     signalsByKind,

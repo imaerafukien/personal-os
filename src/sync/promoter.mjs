@@ -135,19 +135,31 @@ export function promoteProposal({
   }
 
   let branchCreated = null;
+  let prUrl = null;
   if (createBranchAndPr) {
     const cleanTicket = ticketId.toLowerCase().replace(/[^a-z0-9-]/g, '');
     const cleanSlug = proposalId.toLowerCase().replace(/[^a-z0-9-]/g, '-');
     const branchName = `marvenpmanzano/${cleanTicket}-promote-${cleanSlug}`;
+    const prTitle = `feat(os): promote worker proposal ${proposal.title} (${ticketId.toUpperCase()})`;
     execFn('git', ['-C', repoRoot, 'checkout', '-b', branchName]);
     execFn('git', ['-C', repoRoot, 'add', resolvedTarget]);
-    execFn('git', [
-      '-C',
-      repoRoot,
-      'commit',
-      '-m',
-      `feat(os): promote worker proposal ${proposal.title} (${ticketId.toUpperCase()})`,
-    ]);
+    execFn('git', ['-C', repoRoot, 'commit', '-m', prTitle]);
+    try {
+      execFn('git', ['-C', repoRoot, 'push', '-u', 'origin', branchName]);
+      const prOut = execFn('gh', [
+        'pr',
+        'create',
+        '--title',
+        prTitle,
+        '--body',
+        `Automated promotion of proposal \`${proposalId}\` (${proposal.kind} -> \`${normalizedTarget}\`) for Linear issue ${ticketId.toUpperCase()}.`,
+        '--head',
+        branchName,
+      ]);
+      if (typeof prOut === 'string' && prOut.trim()) {
+        prUrl = prOut.trim();
+      }
+    } catch {}
     branchCreated = branchName;
   }
 
@@ -163,6 +175,7 @@ export function promoteProposal({
     archivedTo,
     allResolved,
     branchCreated,
+    prUrl,
   };
 }
 
@@ -188,19 +201,28 @@ export function autoPromotePendingProposals({
     const isEligible = isSafeConfig || includeCode || Boolean(proposal.autoApply);
     if (!isEligible) continue;
 
-    const result = promoteProposal({
-      repoRoot,
-      stateDir,
-      proposalId: proposal.id,
-      dryRun: false,
-      verifyFn,
-      execFn,
-    });
+    try {
+      const result = promoteProposal({
+        repoRoot,
+        stateDir,
+        proposalId: proposal.id,
+        dryRun: false,
+        verifyFn,
+        execFn,
+      });
 
-    if (result.promoted) {
-      promoted.push(result);
-    } else {
-      failed.push(result);
+      if (result.promoted) {
+        promoted.push(result);
+      } else {
+        failed.push(result);
+      }
+    } catch (err) {
+      failed.push({
+        promoted: false,
+        rolledBack: false,
+        proposalId: proposal.id,
+        error: err.message || String(err),
+      });
     }
   }
 
