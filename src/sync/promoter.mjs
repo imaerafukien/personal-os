@@ -37,6 +37,7 @@ export function promoteProposal({
   verifyTests = null,
   execFn = defaultExecFn,
   verifyFn = null,
+  replayCheckFn = null,
 }) {
   if (!proposalId) {
     throw new Error('proposalId is required');
@@ -75,11 +76,26 @@ export function promoteProposal({
   fs.writeFileSync(tempTarget, proposal.content, 'utf8');
   fs.renameSync(tempTarget, resolvedTarget);
 
-  const shouldVerify = verifyTests !== null ? Boolean(verifyTests) : proposal.kind === 'code' || Boolean(verifyFn);
-  if (shouldVerify) {
-    const runner = verifyFn || (() => defaultVerifyFn(normalizedRepoRoot, execFn));
+  const shouldVerifyTests =
+    verifyTests !== null
+      ? Boolean(verifyTests)
+      : proposal.kind === 'code' || Boolean(verifyFn);
+  const shouldCheckReplay = Boolean(replayCheckFn);
+
+  if (shouldVerifyTests || shouldCheckReplay) {
     try {
-      runner(normalizedRepoRoot);
+      if (shouldVerifyTests) {
+        const runner = verifyFn || (() => defaultVerifyFn(normalizedRepoRoot, execFn));
+        runner(normalizedRepoRoot);
+      }
+      if (shouldCheckReplay && typeof replayCheckFn === 'function') {
+        const replayRes = replayCheckFn(normalizedRepoRoot);
+        if (replayRes && replayRes.passed === false) {
+          throw new Error(
+            `Replay gate failed: candidateScore (${replayRes.candidateScore}) < baselineScore (${replayRes.baselineScore})`
+          );
+        }
+      }
     } catch (verifyErr) {
       if (hadPreviousTarget) {
         fs.writeFileSync(resolvedTarget, previousContent, 'utf8');
@@ -186,6 +202,7 @@ export function autoPromotePendingProposals({
   dryRun = false,
   includeCode = false,
   verifyFn = null,
+  replayCheckFn = null,
   execFn = defaultExecFn,
 } = {}) {
   if (dryRun) {
@@ -208,6 +225,7 @@ export function autoPromotePendingProposals({
         proposalId: proposal.id,
         dryRun: false,
         verifyFn,
+        replayCheckFn,
         execFn,
       });
 

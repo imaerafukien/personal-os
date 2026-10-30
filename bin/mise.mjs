@@ -11,11 +11,13 @@ import {
   promoteProposal,
   autoPromotePendingProposals,
   launchSousSession,
+  buildReplayWorldPool,
+  evaluatePolicyReplay,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BOOLEAN_FLAGS = new Set(['dry-run', 'status', 'json', 'help', 'all', 'branch']);
-const SUBCOMMANDS = new Set(['sync', 'report', 'promote', 'retrospect', 'status']);
+const SUBCOMMANDS = new Set(['sync', 'report', 'promote', 'retrospect', 'status', 'dream']);
 const VALUE_FLAGS = new Set([
   'repo-root',
   'session',
@@ -109,6 +111,41 @@ export async function runCli(args = process.argv.slice(2)) {
     for (const sig of retrospectData.signals.slice(0, 8)) {
       console.log(`  [${sig.kinds.join(', ')}] (${sig.conversationId.slice(0, 8)}): ${sig.excerpt}`);
     }
+    return 0;
+  }
+
+  if (parsed.command === 'dream') {
+    const dryRun = Boolean(parsed.flags['dry-run']);
+    const pool = buildReplayWorldPool();
+    const evaluation = evaluatePolicyReplay({ worlds: pool });
+    const goldenCount = pool.filter((w) => w.source === 'golden').length;
+    const historicalCount = pool.filter((w) => w.source === 'history').length;
+
+    if (!dryRun) {
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(stateDir, 'dream-replay.json'),
+        JSON.stringify(
+          {
+            timestamp: new Date().toISOString(),
+            score: evaluation.score,
+            signalRecall: evaluation.signalRecall,
+            noiseRejection: evaluation.noiseRejection,
+            historicalSignalsExtracted: evaluation.historicalSignalsExtracted,
+            worldsCount: evaluation.worldsCount,
+            historicalWorldsCount: historicalCount,
+            goldenWorldsCount: goldenCount,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    }
+
+    console.log(
+      `Dream-RSI Replay: ${evaluation.worldsCount} worlds (${historicalCount} live, ${goldenCount} golden) | Score: ${evaluation.score} (Recall: ${evaluation.signalRecall}, Noise Rejection: ${evaluation.noiseRejection})`
+    );
     return 0;
   }
 

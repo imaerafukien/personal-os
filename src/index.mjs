@@ -26,6 +26,12 @@ import {
 import { promoteProposal, autoPromotePendingProposals } from './sync/promoter.mjs';
 import { reduceStationSnapshot, renderBriefingMarkdown } from './engine/snapshot.mjs';
 import { buildSousPrompt, launchSousSession } from './engine/launcher.mjs';
+import {
+  GOLDEN_REPLAY_WORLDS,
+  buildReplayWorldPool,
+  evaluatePolicyReplay,
+  comparePoliciesOnReplay,
+} from './engine/dream-replay.mjs';
 
 export {
   DOMAIN_REGISTRY,
@@ -51,6 +57,10 @@ export {
   renderBriefingMarkdown,
   buildSousPrompt,
   launchSousSession,
+  GOLDEN_REPLAY_WORLDS,
+  buildReplayWorldPool,
+  evaluatePolicyReplay,
+  comparePoliciesOnReplay,
 };
 
 function writeFileAtomically(filePath, content) {
@@ -70,6 +80,7 @@ export function buildStationSnapshot({
   autoPromote = true,
   execFn,
   verifyFn,
+  replayCheckFn,
 } = {}) {
   let autoPromoted = [];
   if (!dryRun && autoPromote) {
@@ -79,6 +90,7 @@ export function buildStationSnapshot({
       globalConfigDir,
       dryRun: false,
       verifyFn,
+      replayCheckFn,
       execFn,
     });
     autoPromoted = autoResult.promoted;

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SIGNAL_KINDS } from '../domain/registry.mjs';
 
-const DEFAULT_BRAIN_DIRS = Object.freeze([
+export const DEFAULT_BRAIN_DIRS = Object.freeze([
   path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
   path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
 ]);
@@ -42,7 +42,7 @@ export function classifyUserSignal(text) {
   return matched;
 }
 
-function readTranscriptLines(sessionDir) {
+export function readTranscriptLines(sessionDir) {
   const logsDir = path.join(sessionDir, '.system_generated', 'logs');
   const compactPath = path.join(logsDir, 'transcript.jsonl');
   if (!fs.existsSync(compactPath)) return [];

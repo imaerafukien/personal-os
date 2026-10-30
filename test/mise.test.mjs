@@ -28,6 +28,10 @@ import {
   renderBriefingMarkdown,
   buildSousPrompt,
   buildStationSnapshot,
+  GOLDEN_REPLAY_WORLDS,
+  buildReplayWorldPool,
+  evaluatePolicyReplay,
+  comparePoliciesOnReplay,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -613,6 +617,126 @@ describe('Pure Engine Snapshot and Dry-Run Invariants', () => {
       fs.rmSync(tempRepo, { recursive: true, force: true });
       fs.rmSync(tempGlobal, { recursive: true, force: true });
       fs.rmSync(tempBrain, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Dream-RSI Replay Simulator and Monotonic Gate', () => {
+  it('evaluatePolicyReplay() on the deployed policy achieves score === 1 (recall 1, noise rejection 1)', () => {
+    const replay = evaluatePolicyReplay();
+    assert.equal(replay.score >= 1.0, true);
+    assert.equal(replay.signalRecall, 1);
+    assert.equal(replay.noiseRejection, 1);
+    assert.equal(replay.worldsCount >= 3, true);
+    assert.equal(replay.goldenWorldsCount >= 3, true);
+  });
+
+  it('comparePoliciesOnReplay() rejects degraded candidate policies with passed === false', () => {
+    const degradedRecall = comparePoliciesOnReplay({
+      candidatePolicy: {
+        classifyFn: (text) => classifyUserSignal(text).filter((k) => k !== 'CORRECTION'),
+      },
+    });
+    assert.equal(degradedRecall.passed, false);
+    assert.equal(degradedRecall.candidateScore < degradedRecall.baselineScore, true);
+    assert.equal(degradedRecall.delta < 0, true);
+
+    const degradedNoise = comparePoliciesOnReplay({
+      candidatePolicy: {
+        ignoreFn: (text) => {
+          if (/^Station ready/i.test(text)) return false;
+          return false;
+        },
+      },
+    });
+    assert.equal(degradedNoise.passed, false);
+    assert.equal(degradedNoise.candidateScore < degradedNoise.baselineScore, true);
+    assert.equal(degradedNoise.delta < 0, true);
+  });
+
+  it('buildReplayWorldPool() incorporates both golden worlds and custom brainDir session transcripts', () => {
+    const tempBrain = fs.mkdtempSync(path.join(os.tmpdir(), 'dream-brain-'));
+    try {
+      const sessDir = path.join(tempBrain, 'sess-123', '.system_generated', 'logs');
+      fs.mkdirSync(sessDir, { recursive: true });
+      const transcriptLines = [
+        JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', content: 'to clarify, fix this tool error now' }),
+        JSON.stringify({ step_index: 1, status: 'ERROR', error: 'simulated crash' }),
+      ];
+      fs.writeFileSync(path.join(sessDir, 'transcript.jsonl'), transcriptLines.join('\n'), 'utf8');
+
+      const pool = buildReplayWorldPool({ brainDir: tempBrain, includeGolden: true });
+      const golden = pool.filter((w) => w.source === 'golden');
+      const history = pool.filter((w) => w.source === 'history');
+      assert.equal(golden.length >= 3, true);
+      assert.equal(history.length, 1);
+      assert.equal(history[0].worldId, 'sess-123');
+      assert.equal(history[0].errorStepsCount, 1);
+      assert.equal(history[0].turns.length, 2);
+
+      const replay = evaluatePolicyReplay({ worlds: pool });
+      assert.equal(replay.historicalSignalsExtracted >= 1, true);
+    } finally {
+      fs.rmSync(tempBrain, { recursive: true, force: true });
+    }
+  });
+
+  it('parseArgs([\"dream\", \"--dry-run\"]) parses the dream subcommand', () => {
+    const parsed = parseArgs(['dream', '--dry-run']);
+    assert.equal(parsed.command, 'dream');
+    assert.equal(parsed.flags['dry-run'], true);
+  });
+
+  it('promoteProposal enforces replayCheckFn and rolls back when candidate score is degraded', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'dream-promote-'));
+    try {
+      const stateDir = path.join(tempRepo, '.state');
+      const reportDir = path.join(stateDir, 'reports', 'pro-coder');
+      fs.mkdirSync(reportDir, { recursive: true });
+      const targetFile = path.join(tempRepo, 'src', 'policy.mjs');
+      fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+      fs.writeFileSync(targetFile, '// original policy\n', 'utf8');
+
+      const reportPath = path.join(reportDir, 'report-1.json');
+      fs.writeFileSync(
+        reportPath,
+        JSON.stringify({
+          reportId: 'rep-1',
+          workerId: 'pro-coder',
+          domainId: 'OS',
+          proposals: [
+            {
+              id: 'prop-degrade',
+              kind: 'code',
+              title: 'Degrade signal classification',
+              target: 'src/policy.mjs',
+              content: '// broken policy\n',
+              state: 'PENDING',
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const res = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-degrade',
+        verifyTests: false,
+        replayCheckFn: () => ({
+          passed: false,
+          baselineScore: 1.0,
+          candidateScore: 0.8,
+        }),
+      });
+
+      assert.equal(res.promoted, false);
+      assert.equal(res.rolledBack, true);
+      assert.equal(fs.readFileSync(targetFile, 'utf8'), '// original policy\n');
+      const updatedReport = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+      assert.equal(updatedReport.proposals[0].state, 'FAILED_VERIFICATION');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
     }
   });
 });
