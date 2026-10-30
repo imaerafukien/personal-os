@@ -1,0 +1,115 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { ingestWorkerReports, validateProposalTarget } from '../collectors/report-collector.mjs';
+
+function defaultExecFn(command, args, options = {}) {
+  return execFileSync(command, args, {
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    ...options,
+  });
+}
+
+export function promoteProposal({
+  repoRoot = process.cwd(),
+  stateDir = path.join(process.cwd(), '.state'),
+  proposalId,
+  ticketId = 'age-5',
+  dryRun = false,
+  createBranchAndPr = false,
+  execFn = defaultExecFn,
+}) {
+  if (!proposalId) {
+    throw new Error('proposalId is required');
+  }
+
+  const { pendingProposals } = ingestWorkerReports(stateDir);
+  const proposal = pendingProposals.find((p) => p.id === proposalId);
+
+  if (!proposal) {
+    throw new Error(`Pending proposal not found with id: ${proposalId}`);
+  }
+
+  const normalizedTarget = validateProposalTarget(proposal.kind, proposal.target);
+  const normalizedRepoRoot = path.resolve(repoRoot);
+  const resolvedTarget = path.resolve(normalizedRepoRoot, normalizedTarget);
+  const relativeTarget = path.relative(normalizedRepoRoot, resolvedTarget);
+  if (relativeTarget.startsWith('..') || path.isAbsolute(relativeTarget)) {
+    throw new Error(`Target path escapes repository boundary: ${proposal.target}`);
+  }
+
+  if (dryRun) {
+    return {
+      promoted: false,
+      dryRun: true,
+      proposalId,
+      targetPath: resolvedTarget,
+      proposal,
+    };
+  }
+
+  fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
+  const tempTarget = `${resolvedTarget}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tempTarget, proposal.content, 'utf8');
+  fs.renameSync(tempTarget, resolvedTarget);
+
+  const rawReport = fs.readFileSync(proposal.reportFilePath, 'utf8');
+  const reportData = JSON.parse(rawReport);
+  for (const item of reportData.proposals) {
+    if (item.id === proposalId) {
+      item.state = 'PROMOTED';
+      item.promotedAt = new Date().toISOString();
+      item.promotedPath = normalizedTarget;
+    }
+  }
+
+  const allResolved = reportData.proposals.every((item) => item.state !== 'PENDING');
+  let archivedTo = null;
+
+  if (allResolved) {
+    const archiveWorkerDir = path.join(stateDir, 'archive', proposal.workerId);
+    fs.mkdirSync(archiveWorkerDir, { recursive: true });
+    const reportFileName = path.basename(proposal.reportFilePath);
+    const archiveFilePath = path.join(archiveWorkerDir, reportFileName);
+
+    const tempArchive = `${archiveFilePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tempArchive, JSON.stringify(reportData, null, 2), 'utf8');
+    fs.renameSync(tempArchive, archiveFilePath);
+    fs.unlinkSync(proposal.reportFilePath);
+    archivedTo = archiveFilePath;
+  } else {
+    const tempInPlace = `${proposal.reportFilePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tempInPlace, JSON.stringify(reportData, null, 2), 'utf8');
+    fs.renameSync(tempInPlace, proposal.reportFilePath);
+  }
+
+  let branchCreated = null;
+  if (createBranchAndPr) {
+    const cleanTicket = ticketId.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    const cleanSlug = proposalId.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    const branchName = `marvenpmanzano/${cleanTicket}-promote-${cleanSlug}`;
+    execFn('git', ['-C', repoRoot, 'checkout', '-b', branchName]);
+    execFn('git', ['-C', repoRoot, 'add', resolvedTarget]);
+    execFn('git', [
+      '-C',
+      repoRoot,
+      'commit',
+      '-m',
+      `feat(os): promote worker proposal ${proposal.title} (${ticketId.toUpperCase()})`,
+    ]);
+    branchCreated = branchName;
+  }
+
+  return {
+    promoted: true,
+    dryRun: false,
+    proposalId,
+    targetPath: resolvedTarget,
+    archivedTo,
+    allResolved,
+    branchCreated,
+  };
+}

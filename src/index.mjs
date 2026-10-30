@@ -1,0 +1,85 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DOMAIN_REGISTRY, LINEAR_BASELINE_ISSUES, getDomainConfig } from './domain/registry.mjs';
+import { syncAssetsToGlobal } from './sync/asset-syncer.mjs';
+import { collectGitStatus } from './collectors/git-collector.mjs';
+import { collectGitHubStatus } from './collectors/gh-collector.mjs';
+import { collectLinearStatus, updateLinearCache } from './collectors/linear-collector.mjs';
+import {
+  validateProposalTarget,
+  writeWorkerReport,
+  ingestWorkerReports,
+} from './collectors/report-collector.mjs';
+import { promoteProposal } from './sync/promoter.mjs';
+import { reduceStationSnapshot, renderBriefingMarkdown } from './engine/snapshot.mjs';
+import { buildSousPrompt, launchSousSession } from './engine/launcher.mjs';
+
+export {
+  DOMAIN_REGISTRY,
+  LINEAR_BASELINE_ISSUES,
+  getDomainConfig,
+  syncAssetsToGlobal,
+  collectGitStatus,
+  collectGitHubStatus,
+  collectLinearStatus,
+  updateLinearCache,
+  validateProposalTarget,
+  writeWorkerReport,
+  ingestWorkerReports,
+  promoteProposal,
+  reduceStationSnapshot,
+  renderBriefingMarkdown,
+  buildSousPrompt,
+  launchSousSession,
+};
+
+function writeFileAtomically(filePath, content) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const tempPath = `${filePath}.${Date.now()}.${suffix}.tmp`;
+  fs.writeFileSync(tempPath, content, 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
+export function buildStationSnapshot({
+  repoRoot = process.cwd(),
+  stateDir = path.join(repoRoot, '.state'),
+  globalConfigDir,
+  dryRun = false,
+  execFn,
+} = {}) {
+  const syncResult = syncAssetsToGlobal({
+    repoRoot,
+    globalConfigDir,
+    dryRun,
+  });
+
+  const domains = Object.values(DOMAIN_REGISTRY);
+
+  const gitStatuses = domains.map((d) => collectGitStatus(d, execFn));
+  const githubStatuses = domains.map((d) => collectGitHubStatus(d, execFn));
+  const linearIssues = collectLinearStatus({ stateDir });
+  const reportData = ingestWorkerReports(stateDir);
+
+  const snapshot = reduceStationSnapshot({
+    timestamp: new Date().toISOString(),
+    domains,
+    gitStatuses,
+    githubStatuses,
+    linearIssues,
+    reportData,
+    syncResult,
+  });
+
+  if (!dryRun) {
+    writeFileAtomically(
+      path.join(stateDir, 'station.json'),
+      JSON.stringify(snapshot, null, 2)
+    );
+    const briefing = renderBriefingMarkdown(snapshot);
+    writeFileAtomically(path.join(stateDir, 'briefing.md'), briefing);
+  }
+
+  return snapshot;
+}
