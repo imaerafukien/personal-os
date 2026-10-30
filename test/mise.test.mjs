@@ -83,7 +83,9 @@ describe('Domain and Worker Registry Invariants', () => {
       assert.equal(content.includes('inheritCustomizations: true'), true);
       assert.equal(content.includes('inheritMcp: true'), true);
       assert.equal(content.includes('tools:'), true);
-      assert.equal(content.includes('- call_mcp_tool'), true);
+      assert.equal(content.includes('- call_mcp_tool'), false);
+      assert.equal(content.includes('- list_resources'), false);
+      assert.equal(content.includes('- read_resource'), false);
       assert.equal(content.includes('# Agent System Instructions'), true);
     }
 

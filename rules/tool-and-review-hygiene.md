@@ -9,3 +9,6 @@
 
 ## 3. Mandatory Outcome Review Before Merging Feature PRs
 - Before approving or merging any feature pull request that implements a user-facing story (such as `EXP` PR #11), run the `outcome-review` skill (`skills/outcome-review/SKILL.md`) first to verify the change against the full user journey, domain invariants, and off-script turns.
+
+## 4. Custom Agent Frontmatter Tool Registry
+- In `agents/*.md`, `inheritMcp: true` automatically binds MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`). Never list `call_mcp_tool`, `list_resources`, or `read_resource` explicitly under the `tools:` YAML array, as `agy` rejects them with `unknown component: tool "call_mcp_tool" not found in registry`. Always verify changes to `agents/*.md` by running `agy --agent sous -p "Reply READY"`.

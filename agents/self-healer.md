@@ -15,9 +15,6 @@ tools:
   - edit_file
   - run_command
   - manage_task
-  - call_mcp_tool
-  - list_resources
-  - read_resource
 ---
 
 # Agent System Instructions
