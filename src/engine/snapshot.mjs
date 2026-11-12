@@ -1,4 +1,4 @@
-import { PIPELINE_STAGES } from '../domain/registry.mjs';
+import { PIPELINE_STAGES, WORKER_REGISTRY } from '../domain/registry.mjs';
 
 const CATEGORY_ORDER = {
   OUTCOME_REVIEW_PR: 1,
@@ -119,7 +119,8 @@ export function buildAutoDispatchQueue({
         action: 'OUTCOME_REVIEW_PR',
         stageId: 'STAGE_4_REVIEW',
         autonomyLevel: 'L3',
-        worker: 'pro-coder',
+        worker: 'outcome-reviewer',
+        pinnedSlug: PIPELINE_STAGES.STAGE_4_REVIEW.pinnedSlug || 'gemini-4-argon-high',
         modelTier: profile.defaultModelTier || domain.defaultModelTier || 'pro',
         thinkingEffort: 'high',
         preferredModelSeries: 'argon-or-carbon',
@@ -175,6 +176,7 @@ export function buildAutoDispatchQueue({
         stageId: null,
         autonomyLevel: 'L3',
         worker: 'pro-coder',
+        pinnedSlug: WORKER_REGISTRY['pro-coder']?.pinnedSlug || 'gemini-4-argon-high',
         modelTier: profile.defaultModelTier || domain?.defaultModelTier || 'pro',
         thinkingEffort: 'medium',
         preferredModelSeries: 'argon-or-carbon',
@@ -195,6 +197,7 @@ export function buildAutoDispatchQueue({
       let stageId;
       let autonomyLevel = 'L3';
       let worker = 'pro-coder';
+      let pinnedSlug = WORKER_REGISTRY['pro-coder']?.pinnedSlug || 'gemini-4-argon-high';
       let modelTier = profile.defaultModelTier || domain?.defaultModelTier || 'pro';
       let thinkingEffort = 'medium';
       let preferredModelSeries = 'argon-or-carbon';
@@ -204,6 +207,7 @@ export function buildAutoDispatchQueue({
         stageId = manifest.currentStage || 'STAGE_1_CONTEXT';
         autonomyLevel = 'L4';
         worker = 'sous';
+        pinnedSlug = WORKER_REGISTRY.sous?.pinnedSlug || 'gemini-4-argon-high';
         modelTier = 'pro';
         thinkingEffort = 'medium';
         preferredModelSeries = 'argon-or-carbon';
@@ -212,6 +216,8 @@ export function buildAutoDispatchQueue({
         action = stageId;
         const stageDef = PIPELINE_STAGES[stageId];
         if (stageDef) {
+          worker = stageDef.worker || worker;
+          pinnedSlug = stageDef.pinnedSlug || pinnedSlug;
           modelTier = stageDef.modelTier || modelTier;
           thinkingEffort = stageDef.thinkingEffort || thinkingEffort;
           preferredModelSeries = stageDef.preferredModelSeries || preferredModelSeries;
@@ -226,6 +232,7 @@ export function buildAutoDispatchQueue({
         stageId,
         autonomyLevel,
         worker,
+        pinnedSlug,
         modelTier,
         thinkingEffort,
         preferredModelSeries,
@@ -274,6 +281,7 @@ export function buildAutoDispatchQueue({
       let stageId;
       let autonomyLevel = 'L3';
       let worker = 'pro-coder';
+      let pinnedSlug = WORKER_REGISTRY['pro-coder']?.pinnedSlug || 'gemini-4-argon-high';
       let modelTier = profile.defaultModelTier || domain.defaultModelTier || 'pro';
       let thinkingEffort = 'medium';
       let preferredModelSeries = 'argon-or-carbon';
@@ -283,11 +291,14 @@ export function buildAutoDispatchQueue({
         stageId = manifest.currentStage || 'STAGE_1_CONTEXT';
         autonomyLevel = 'L4';
         worker = 'sous';
+        pinnedSlug = WORKER_REGISTRY.sous?.pinnedSlug || 'gemini-4-argon-high';
       } else if (manifest?.currentStage) {
         stageId = manifest.currentStage;
         action = stageId;
         const stageDef = PIPELINE_STAGES[stageId];
         if (stageDef) {
+          worker = stageDef.worker || worker;
+          pinnedSlug = stageDef.pinnedSlug || pinnedSlug;
           modelTier = stageDef.modelTier || modelTier;
           thinkingEffort = stageDef.thinkingEffort || thinkingEffort;
           preferredModelSeries = stageDef.preferredModelSeries || preferredModelSeries;
@@ -298,6 +309,8 @@ export function buildAutoDispatchQueue({
         action = 'STAGE_1_CONTEXT';
         const stageDef = PIPELINE_STAGES.STAGE_1_CONTEXT;
         if (stageDef) {
+          worker = stageDef.worker || worker;
+          pinnedSlug = stageDef.pinnedSlug || pinnedSlug;
           modelTier = stageDef.modelTier || modelTier;
           thinkingEffort = stageDef.thinkingEffort || thinkingEffort;
           preferredModelSeries = stageDef.preferredModelSeries || preferredModelSeries;
@@ -309,6 +322,7 @@ export function buildAutoDispatchQueue({
         stageId,
         autonomyLevel,
         worker,
+        pinnedSlug,
         modelTier,
         thinkingEffort,
         preferredModelSeries,
@@ -550,7 +564,8 @@ export function renderBriefingMarkdown(snapshot) {
       const standardsDesc = [...standardsList, ...docsList].join(', ') || 'none';
       const lessonDesc = item.lessonFile ? `\`${item.lessonFile}\`` : 'none';
       const effortDesc = item.thinkingEffort ? ` / \`${item.thinkingEffort}\`` : '';
-      const modelEffortDesc = `${item.worker} (\`${item.modelTier}\`${effortDesc})`;
+      const modelOrSlug = item.pinnedSlug || item.modelTier;
+      const modelEffortDesc = `${item.worker} (\`${modelOrSlug}\`${effortDesc})`;
       const gateDesc =
         item.autonomyLevel === 'L4'
           ? `\`${item.action}\` (Executive Gate)`

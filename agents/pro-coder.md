@@ -3,7 +3,7 @@ name: pro-coder
 description: Background coding worker pinned to pro model tier for deep engineering, architecture, and strategic drafting.
 mainAgent: false
 subagent: true
-model: pro
+model: gemini-4-argon-high
 inheritCustomizations: true
 inheritMcp: true
 tools:
