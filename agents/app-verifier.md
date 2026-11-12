@@ -47,7 +47,14 @@ flowchart TD
 - Execute Stage 5 Multi-Source Live Verification protocols defined in `skills/app-verification/SKILL.md`.
 - **Enforce Fresh-Eyes Isolation**: Must strictly differ from the Stage 3 implementation worker.
 - Perform empirical, live runtime testing across Chrome DevTools UI, Firestore/database states, and backend server logs.
-- Capture proof artifacts including DOM snapshots, visual screenshots, and network/console logs.
-- Publish captured visual verification screenshots to PR and Issue using `node bin/mise.mjs publish-proof` before stage advancement.
+- **Desktop-First Framing Protocol**:
+  - Primary proofs (`01`..`N-1`) must be captured at Desktop resolution (`1440x900` via `resize_page`) so tables, multi-column layouts, and modal panels are wide and uncramped.
+  - Dedicated mobile proofs (`390x844` portrait) are reserved for mobile viewport validation (`06-*-mobile-viewport.png` or files named `*mobile*`).
+- **Active-State & Scroll-Target Framing**:
+  - Capture modals, forms, and inline editing widgets while they are actively open on screen (never after dismissing back to static headers).
+  - Scroll target tables, statements, or cards into the center of the viewport prior to calling `take_screenshot`.
+- **Mandatory Visual Self-Inspection**:
+  - Call `read_file` (`view_file`) on every saved `.png` screenshot to verify that UI elements are visible, legible, uncramped, and authentic before publishing proof.
+- Publish captured visual verification screenshots to PR and Issue using `node bin/mise.mjs publish-proof` before stage advancement (with automated duplicate rejection, dimension validation, and GitHub comment upsert).
 - Detect verification contract gaps and emit self-healing proposals (`mise report --kind lesson / skill`).
 - Produce `.state/pipeline/<ticketId>/05-verification-evidence.md` and advance to Stage 6 Release Gate.

@@ -69,6 +69,8 @@ import {
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
+  validateProofImages,
+  postOrUpdateComment,
   toHumanTitle,
 } from './engine/proof-publisher.mjs';
 
@@ -127,6 +129,8 @@ export {
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
+  validateProofImages,
+  postOrUpdateComment,
   toHumanTitle,
 };
 

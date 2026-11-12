@@ -45,8 +45,12 @@ Depending on the domain and job type, the verifier must collect independent empi
 1. **Local Stack Launch**: Confirm the local preview or dev server is healthy (`http://localhost:5173` or equivalent).
 2. **Real Browser Automation (`chrome-devtools-mcp`)**:
    - Navigate page and inspect console logs for runtime exceptions or hydration errors.
-   - Mobile and Desktop emulation: test responsive breakpoints (375px mobile vs 1280px desktop).
-   - Capture snapshots: take DOM snapshots (`take_snapshot`) and visual screenshots (`take_screenshot`).
+   - **Desktop-First Framing (`1440x900`)**: All primary feature verification screenshots (`01`..`N-1`) MUST be captured at a clean Desktop viewport (`1440x900` via `resize_page({ width: 1440, height: 900 })`) so tables, multi-column cards, and modals are wide, legible, and uncramped. Reserve mobile emulation (`390x844` portrait) specifically for the dedicated Mobile Viewport screenshot (e.g. `06-*-mobile-viewport.png` or filenames matching `*mobile*` / `*pwa*` / `*portrait*`). Pure mobile-only feature proofs must pass `--mobile-only`.
+   - **Active-State & Scroll-Target Framing**:
+     - When proving an **inline edit or modal feature** (e.g. Category Inline Edit), take the screenshot **while the inline edit input + color swatches are actively open on screen** (or side-by-side / scrolled to the updated holding pill), NEVER after closing the modal back to the static header.
+     - When proving a **table or financial statement section** (e.g. `/insights` Income Statement or Balance Sheet), **scroll the target section into the center of the viewport** before calling `take_screenshot` so the relevant rows (e.g. Operating Expenses breakdown & Investment/Asset rows) are clearly visible in the image.
+   - **Mandatory Visual Self-Inspection**:
+     - After taking each screenshot with `take_screenshot`, the verifier MUST call `view_file` (`read_file`) on the saved `.png` file to visually inspect what was actually captured and verify that the target UI element is visible, legible, and not cut off before running `mise publish-proof`.
    - Interaction testing: click tap targets, fill input forms, and verify ARIA accessibility (`a11y-debugging`).
 
 #### B. Backend, Data Store, and Security Rules Verification
@@ -104,11 +108,18 @@ The worker writes `.state/pipeline/<ticketId>/05-verification-evidence.md`:
 
 Whenever Stage 5 verification captures UI screenshots or visual artifacts, `app-verifier` must publish them directly to GitHub:
 1. Proof screenshots must be uploaded to the dedicated orphan git branch `verification-assets` via `mise publish-proof`. This ensures the assets are permanent, publicly viewable, and rendered inline without polluting the working tree or commit history of `main`/`staging`.
-2. The verification proof comment must be posted on both the active Pull Request and the linked GitHub Issue:
+2. **Automated Quality & Duplicate Guardrails**:
+   - `mise publish-proof` executes `validateProofImages` to enforce hard invariants:
+     - **No Duplicate Screenshots**: Rejects identical SHA-256 digests across proof images. Every screenshot must prove a distinct UI state.
+     - **Minimum Viewport Dimensions**: Rejects broken or tiny crops (`width < 320` or `height < 480`).
+     - **Desktop-First Primary Invariant**: Non-mobile-named screenshots must have `width >= 1024` unless `--mobile-only` is explicitly specified for mobile-only features. Mobile viewport screenshots (`390x844` or filenames matching `*mobile*` / `*pwa*` / `*portrait*`) are first-class and accepted.
+3. **Idempotent Comment Upsert Support**:
+   - `publish-proof` checks existing PR/Issue comments. If a comment starting with `## 📸 Live Verification Proof (${ticketId})` already exists, it updates the comment in-place via GitHub API `PATCH /repos/:owner/:repo/issues/comments/:id` instead of polluting threads with duplicate comments.
+4. The verification proof command:
    ```bash
    node bin/mise.mjs publish-proof --domain <DOMAIN> --ticket <TICKET_ID> --images-dir <PATH_TO_SCREENSHOTS> --pr <PR_NUMBER> --issue-number <ISSUE_NUMBER> --summary "<Detailed description of what the screenshots prove>"
    ```
-3. Verify that the visual gallery table and full-resolution images render cleanly on both GitHub pages before advancing to Stage 6.
+5. Verify that the visual gallery table and full-resolution images render cleanly on both GitHub pages before advancing to Stage 6.
 
 ---
 

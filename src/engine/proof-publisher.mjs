@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
@@ -56,6 +57,82 @@ export function collectProofImages(dirPath) {
   images.sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
   );
+
+  return images;
+}
+
+/**
+ * Validates screenshot quality and invariants:
+ * 1. No Duplicate Screenshots Invariant (SHA-256 hash collision detection)
+ * 2. Minimum Viewport Dimensions Invariant (min 320x480, rejects broken crops)
+ * 3. Desktop-First Primary Invariant: Non-mobile-named screenshots must be >= 1024 width
+ *    unless allowMobileOnly: true is set or all screenshots are mobile-named.
+ */
+export function validateProofImages(
+  images,
+  { requireDesktopPrimary, allowMobileOnly = false } = {}
+) {
+  if (!Array.isArray(images) || images.length === 0) {
+    throw new Error('No images provided for validation');
+  }
+
+  const seenHashes = new Map();
+  const mobileNameRegex = /mobile|pwa|phone|portrait|iphone/i;
+
+  for (const img of images) {
+    const fullPath = img.fullPath;
+    const buffer =
+      img.buffer || (fullPath && fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : null);
+    if (!buffer) {
+      throw new Error(`Image file not found: ${fullPath || img.name}`);
+    }
+
+    const hash = crypto.createHash('sha256').update(buffer).digest('hex');
+    img.sha256 = hash;
+
+    if (seenHashes.has(hash)) {
+      const prevName = seenHashes.get(hash);
+      throw new Error(
+        `Duplicate screenshot detected: ${prevName} and ${img.name} are byte-for-byte identical (sha256: ${hash}). Each proof screenshot must capture its distinct UI state.`
+      );
+    }
+    seenHashes.set(hash, img.name);
+
+    const ext = path.extname(img.name).toLowerCase();
+    if (ext === '.png') {
+      if (buffer.length < 24) {
+        throw new Error(
+          `Image ${img.name} is not a valid PNG (file size ${buffer.length} bytes is less than the 24-byte PNG IHDR header).`
+        );
+      }
+      const width = buffer.readUInt32BE(16);
+      const height = buffer.readUInt32BE(20);
+      img.width = width;
+      img.height = height;
+
+      if (width < 320 || height < 480) {
+        throw new Error(
+          `Image ${img.name} has invalid viewport dimensions (${width}x${height}). Minimum allowed dimensions are 320x480 (detected broken crop).`
+        );
+      }
+
+      const isMobileNamed = mobileNameRegex.test(img.name);
+      if (!isMobileNamed && !allowMobileOnly && width < 1024) {
+        throw new Error(
+          `Screenshot ${img.name} captured at cramped viewport (${width}x${height}). Primary feature proof screenshots must be desktop-first (width >= 1024, e.g. 1440x900) unless named with mobile/pwa/phone/portrait or --mobile-only is specified.`
+        );
+      }
+    }
+  }
+
+  if (requireDesktopPrimary) {
+    const hasDesktop = images.some((img) => img.width && img.width >= 1024);
+    if (!hasDesktop) {
+      throw new Error(
+        'Primary feature verification requires at least one desktop screenshot with width >= 1024 (e.g. 1440x900). None found.'
+      );
+    }
+  }
 
   return images;
 }
@@ -162,6 +239,47 @@ function withTempFile(content, fn) {
 }
 
 /**
+ * Posts or updates a verification proof comment on an issue or PR.
+ * Upserts by checking existing comments starting with "## 📸 Live Verification Proof (<ticketId>)".
+ */
+export function postOrUpdateComment({ repoSlug, number, ticketId, markdown, isPr = false, run }) {
+  let existingCommentId = null;
+  try {
+    const stdout = run(`gh api repos/${repoSlug}/issues/${number}/comments`);
+    const comments = JSON.parse(stdout);
+    if (Array.isArray(comments)) {
+      const prefix = `## 📸 Live Verification Proof (${ticketId})`;
+      const found = comments.find(
+        (c) => c && typeof c.body === 'string' && c.body.trimStart().startsWith(prefix)
+      );
+      if (found && found.id) {
+        existingCommentId = found.id;
+      }
+    }
+  } catch {
+    existingCommentId = null;
+  }
+
+  if (existingCommentId) {
+    const patchPayload = { body: markdown };
+    withTempJson(patchPayload, (tmpFile) => {
+      const cmd = `gh api repos/${repoSlug}/issues/comments/${existingCommentId} --method PATCH --input "${tmpFile.replace(/\\/g, '/')}"`;
+      run(cmd);
+    });
+    return { commented: true, updated: true, commentId: existingCommentId };
+  } else {
+    withTempFile(markdown, (tmpMdFile) => {
+      const mdPath = tmpMdFile.replace(/\\/g, '/');
+      const cmd = isPr
+        ? `gh pr comment ${number} --repo ${repoSlug} --body-file "${mdPath}"`
+        : `gh issue comment ${number} --repo ${repoSlug} --body-file "${mdPath}"`;
+      run(cmd);
+    });
+    return { commented: true, updated: false, commentId: null };
+  }
+}
+
+/**
  * Uploads local verification screenshots to dedicated orphan Git branch
  * on GitHub using the GitHub Git Data REST API and posts comments on PR and Issue.
  */
@@ -175,6 +293,8 @@ export function publishVerificationProof({
   branch = 'verification-assets',
   dryRun = false,
   execFn = null,
+  requireDesktopPrimary,
+  allowMobileOnly = false,
 } = {}) {
   if (!repoSlug || typeof repoSlug !== 'string' || !repoSlug.includes('/')) {
     throw new Error('Missing or invalid repoSlug (expected "owner/repo")');
@@ -190,6 +310,8 @@ export function publishVerificationProof({
   if (images.length === 0) {
     throw new Error(`No proof images found in imagesDir: ${imagesDir}`);
   }
+
+  validateProofImages(images, { requireDesktopPrimary, allowMobileOnly });
 
   for (const img of images) {
     img.remotePath = `proofs/${ticketId}/${img.name}`;
@@ -329,23 +451,41 @@ export function publishVerificationProof({
     });
   }
 
-  // Step 6: Post comments on PR and Issue
+  // Step 6: Post comments on PR and Issue (Upsert support)
   let prCommented = false;
   let issueCommented = false;
+  let prCommentUpdated = false;
+  let issueCommentUpdated = false;
+  let prCommentId = null;
+  let issueCommentId = null;
 
-  withTempFile(markdown, (tmpMdFile) => {
-    const mdPath = tmpMdFile.replace(/\\/g, '/');
+  if (prNumber) {
+    const prRes = postOrUpdateComment({
+      repoSlug,
+      number: prNumber,
+      ticketId,
+      markdown,
+      isPr: true,
+      run,
+    });
+    prCommented = prRes.commented;
+    prCommentUpdated = prRes.updated;
+    prCommentId = prRes.commentId;
+  }
 
-    if (prNumber) {
-      run(`gh pr comment ${prNumber} --repo ${repoSlug} --body-file "${mdPath}"`);
-      prCommented = true;
-    }
-
-    if (issueNumber) {
-      run(`gh issue comment ${issueNumber} --repo ${repoSlug} --body-file "${mdPath}"`);
-      issueCommented = true;
-    }
-  });
+  if (issueNumber) {
+    const issueRes = postOrUpdateComment({
+      repoSlug,
+      number: issueNumber,
+      ticketId,
+      markdown,
+      isPr: false,
+      run,
+    });
+    issueCommented = issueRes.commented;
+    issueCommentUpdated = issueRes.updated;
+    issueCommentId = issueRes.commentId;
+  }
 
   return {
     uploadedCount: images.length,
@@ -354,6 +494,10 @@ export function publishVerificationProof({
     markdown,
     prCommented,
     issueCommented,
+    prCommentUpdated,
+    issueCommentUpdated,
+    prCommentId,
+    issueCommentId,
     dryRun: false,
   };
 }

@@ -540,6 +540,7 @@ export async function runCli(args = process.argv.slice(2)) {
       : null;
     const summary = parsed.values.summary || '';
     const branch = parsed.values['target-branch'] || 'verification-assets';
+    const allowMobileOnly = Boolean(parsed.flags['mobile-only']);
 
     console.log(`Publishing verification proof for ${ticketId} to ${repoSlug} (${branch})...`);
     if (isDryRun) {
@@ -556,6 +557,7 @@ export async function runCli(args = process.argv.slice(2)) {
         summary,
         branch,
         dryRun: isDryRun,
+        allowMobileOnly,
       });
 
       console.log(`Successfully processed ${result.uploadedCount} proof screenshots.`);
@@ -566,10 +568,12 @@ export async function runCli(args = process.argv.slice(2)) {
         }
       }
       if (result.prCommented) {
-        console.log(`Posted verification proof comment on PR #${prNumber}.`);
+        const verb = result.prCommentUpdated ? 'Updated' : 'Posted';
+        console.log(`${verb} verification proof comment on PR #${prNumber}.`);
       }
       if (result.issueCommented) {
-        console.log(`Posted verification proof comment on Issue #${issueNumber}.`);
+        const verb = result.issueCommentUpdated ? 'Updated' : 'Posted';
+        console.log(`${verb} verification proof comment on Issue #${issueNumber}.`);
       }
       return 0;
     } catch (err) {

@@ -59,6 +59,8 @@ import {
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
+  validateProofImages,
+  postOrUpdateComment,
   toHumanTitle,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
@@ -2225,6 +2227,17 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
 });
 
 describe('Visual Verification Proof Publisher · mise publish-proof', () => {
+  function createMockPngBuffer(width = 1440, height = 900, tag = 'mock') {
+    const buf = Buffer.alloc(32);
+    buf.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    buf.writeUInt32BE(13, 8);
+    buf.write('IHDR', 12, 4, 'ascii');
+    buf.writeUInt32BE(width, 16);
+    buf.writeUInt32BE(height, 20);
+    buf.write(tag, 24, 'utf8');
+    return buf;
+  }
+
   it('collects and sorts proof images, filtering out non-image files and rejecting invalid paths', () => {
     assert.throws(() => collectProofImages(null), /Missing or invalid dirPath/);
     assert.throws(() => collectProofImages('C:/nonexistent/directory/path/12345'), /Directory does not exist/);
@@ -2283,7 +2296,7 @@ describe('Visual Verification Proof Publisher · mise publish-proof', () => {
   it('handles publishVerificationProof dry-run without executing commands', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-dry-proof-'));
     try {
-      fs.writeFileSync(path.join(tempDir, '01-screenshot.png'), 'png-bytes');
+      fs.writeFileSync(path.join(tempDir, '01-screenshot.png'), createMockPngBuffer(1440, 900, 'shot1'));
 
       const result = publishVerificationProof({
         repoSlug: 'owner/test-repo',
@@ -2309,8 +2322,8 @@ describe('Visual Verification Proof Publisher · mise publish-proof', () => {
   it('publishes verification proof with mocked execFn on a new orphan branch', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-exec-proof-'));
     try {
-      fs.writeFileSync(path.join(tempDir, '01-baseline.png'), 'image-bytes-1');
-      fs.writeFileSync(path.join(tempDir, '02-modal.png'), 'image-bytes-2');
+      fs.writeFileSync(path.join(tempDir, '01-baseline.png'), createMockPngBuffer(1440, 900, 'base'));
+      fs.writeFileSync(path.join(tempDir, '02-modal.png'), createMockPngBuffer(1440, 900, 'modal'));
 
       const executedCommands = [];
       const mockExecFn = (cmd) => {
@@ -2377,7 +2390,7 @@ describe('Visual Verification Proof Publisher · mise publish-proof', () => {
   it('publishes verification proof with mocked execFn on an existing branch (PATCH ref)', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-exec-patch-'));
     try {
-      fs.writeFileSync(path.join(tempDir, '01-step.png'), 'image-bytes-step');
+      fs.writeFileSync(path.join(tempDir, '01-step.png'), createMockPngBuffer(1440, 900, 'step'));
 
       const executedCommands = [];
       const mockExecFn = (cmd) => {
@@ -2428,6 +2441,124 @@ describe('Visual Verification Proof Publisher · mise publish-proof', () => {
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  it('enforces No Duplicate Screenshots Invariant (duplicate SHA-256 rejection)', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-dup-test-'));
+    try {
+      const buffer = createMockPngBuffer(1440, 900, 'identical-content');
+      fs.writeFileSync(path.join(tempDir, '01-portfolio-baseline.png'), buffer);
+      fs.writeFileSync(path.join(tempDir, '02-category-inline-edit.png'), buffer);
+
+      const images = collectProofImages(tempDir);
+      assert.throws(
+        () => validateProofImages(images),
+        /Duplicate screenshot detected: 01-portfolio-baseline\.png and 02-category-inline-edit\.png are byte-for-byte identical/
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces Minimum Viewport Dimensions and Desktop-First Primary Invariant', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-dims-test-'));
+    try {
+      // 1. Broken crop (e.g. 500x300 height < 480)
+      fs.writeFileSync(path.join(tempDir, '01-broken-crop.png'), createMockPngBuffer(500, 300, 'crop'));
+      const images1 = collectProofImages(tempDir);
+      assert.throws(
+        () => validateProofImages(images1),
+        /invalid viewport dimensions \(500x300\)\. Minimum allowed dimensions are 320x480/
+      );
+      fs.unlinkSync(path.join(tempDir, '01-broken-crop.png'));
+
+      // 2. Non-mobile named screenshot at cramped mobile width (412x732)
+      fs.writeFileSync(path.join(tempDir, '01-feature-page.png'), createMockPngBuffer(412, 732, 'cramped'));
+      const images2 = collectProofImages(tempDir);
+      assert.throws(
+        () => validateProofImages(images2),
+        /captured at cramped viewport \(412x732\)\. Primary feature proof screenshots must be desktop-first/
+      );
+      fs.unlinkSync(path.join(tempDir, '01-feature-page.png'));
+
+      // 3. Desktop primary (1440x900) + mobile-named screenshot (390x844) passes
+      fs.writeFileSync(path.join(tempDir, '01-portfolio-baseline.png'), createMockPngBuffer(1440, 900, 'desk1'));
+      fs.writeFileSync(path.join(tempDir, '06-investments-mobile-viewport.png'), createMockPngBuffer(390, 844, 'mob1'));
+      const images3 = collectProofImages(tempDir);
+      const validated = validateProofImages(images3);
+      assert.equal(validated.length, 2);
+      assert.equal(validated[0].width, 1440);
+      assert.equal(validated[1].width, 390);
+      fs.unlinkSync(path.join(tempDir, '01-portfolio-baseline.png'));
+      fs.unlinkSync(path.join(tempDir, '06-investments-mobile-viewport.png'));
+
+      // 4. allowMobileOnly allows mobile screenshots even if not mobile-named
+      fs.writeFileSync(path.join(tempDir, '01-screen-a.png'), createMockPngBuffer(390, 844, 'mobA'));
+      fs.writeFileSync(path.join(tempDir, '02-screen-b.png'), createMockPngBuffer(390, 844, 'mobB'));
+      const images4 = collectProofImages(tempDir);
+      const valMobileOnly = validateProofImages(images4, { allowMobileOnly: true });
+      assert.equal(valMobileOnly.length, 2);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports comment upsert: updates existing proof comment via PATCH or creates new', () => {
+    const executedCommands = [];
+    const mockRun = (cmd) => {
+      executedCommands.push(cmd);
+      if (cmd.includes('issues/12/comments') && !cmd.includes('PATCH')) {
+        // Return existing comments array with matching proof comment
+        return JSON.stringify([
+          { id: 1001, body: 'Some general comment' },
+          { id: 6835306750, body: '## 📸 Live Verification Proof (AGE-7)\n\nPrevious proof text...' },
+        ]);
+      }
+      if (cmd.includes('issues/18/comments') && !cmd.includes('PATCH')) {
+        // Return comments without matching proof comment
+        return JSON.stringify([
+          { id: 2001, body: 'Linear linkback' },
+        ]);
+      }
+      if (cmd.includes('--method PATCH')) {
+        return JSON.stringify({ id: 6835306750, updated: true });
+      }
+      if (cmd.includes('gh pr comment')) {
+        return 'pr comment created';
+      }
+      return '{}';
+    };
+
+    // Case A: Upsert on existing comment (Issue 12)
+    const resIssue = postOrUpdateComment({
+      repoSlug: 'imaerafukien/expense-tracker',
+      number: 12,
+      ticketId: 'AGE-7',
+      markdown: '## 📸 Live Verification Proof (AGE-7)\n\nUpdated proof...',
+      isPr: false,
+      run: mockRun,
+    });
+    assert.equal(resIssue.commented, true);
+    assert.equal(resIssue.updated, true);
+    assert.equal(resIssue.commentId, 6835306750);
+    const patchCmd = executedCommands.find((c) =>
+      c.includes('issues/comments/6835306750 --method PATCH')
+    );
+    assert.equal(Boolean(patchCmd), true);
+
+    // Case B: Create new comment (PR 18)
+    const resPr = postOrUpdateComment({
+      repoSlug: 'imaerafukien/expense-tracker',
+      number: 18,
+      ticketId: 'AGE-7',
+      markdown: '## 📸 Live Verification Proof (AGE-7)\n\nNew proof...',
+      isPr: true,
+      run: mockRun,
+    });
+    assert.equal(resPr.commented, true);
+    assert.equal(resPr.updated, false);
+    const prCmd = executedCommands.find((c) => c.includes('gh pr comment 18'));
+    assert.equal(Boolean(prCmd), true);
   });
 
   it('parses publish-proof CLI subcommand and options', () => {
