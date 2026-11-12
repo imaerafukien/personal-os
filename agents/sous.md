@@ -3,7 +3,9 @@ name: sous
 description: Chief of Staff and Proactive Maintainer orchestrating personal-os and upgrading workspace systems.
 mainAgent: true
 subagent: true
-model: gemini-4-argon-high
+model: pro
+# pinnedSlug: gemini-4-argon-high
+# targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
 tools:

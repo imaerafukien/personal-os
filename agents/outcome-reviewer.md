@@ -3,7 +3,9 @@ name: outcome-reviewer
 description: Stage 4 Fresh-Eyes Multi-Axis Code & Outcome Reviewer.
 mainAgent: false
 subagent: true
-model: gemini-4-argon-high
+model: pro
+# pinnedSlug: gemini-4-argon-high
+# targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
 tools:

@@ -3,7 +3,9 @@ name: flash-implementer
 description: Stage 3 Narrow Spec Implementer executing TDD and strict Upward Bounce enforcement.
 mainAgent: false
 subagent: true
-model: gemini-4-hydrogen-xhigh
+model: flash
+# pinnedSlug: gemini-4-hydrogen-xhigh
+# targetEffort: xhigh
 inheritCustomizations: true
 inheritMcp: true
 tools:

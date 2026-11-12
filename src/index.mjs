@@ -65,6 +65,12 @@ import {
   resolveAllWorkerModels,
   applyPinnedModelsToAgents,
 } from './engine/model-resolver.mjs';
+import {
+  collectProofImages,
+  formatProofMarkdown,
+  publishVerificationProof,
+  toHumanTitle,
+} from './engine/proof-publisher.mjs';
 
 export {
   DOMAIN_REGISTRY,
@@ -118,6 +124,10 @@ export {
   saveModelConfig,
   resolveAllWorkerModels,
   applyPinnedModelsToAgents,
+  collectProofImages,
+  formatProofMarkdown,
+  publishVerificationProof,
+  toHumanTitle,
 };
 
 function writeFileAtomically(filePath, content) {

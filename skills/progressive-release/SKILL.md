@@ -39,6 +39,7 @@ Direct, ungated deployments to production branches (`main`) are strictly prohibi
    git push origin staging
    ```
 2. Trigger the automated staging build and preview deployment.
+3. Confirm that Stage 5 Visual Verification Proof comments and links are posted on both the Pull Request and the linked GitHub Issue (`mise publish-proof`). If visual proof is missing for UI changes, block progression until `app-verifier` attaches evidence.
 
 #### Step 2: CI/CD Observation & Log Inspection
 1. Confirm automated CI checks pass completely on `staging`.
@@ -53,8 +54,9 @@ Direct, ungated deployments to production branches (`main`) are strictly prohibi
    ```
 
 #### Step 4: Dark Launch to Production
-1. Squash-and-merge into `main` with the feature flag initially disabled.
-2. Verify production build succeeds and the existing application remains 100% functional (zero downtime).
+1. Confirm visual verification proof comment and screenshot links are verified on PR and linked GitHub Issue.
+2. Squash-and-merge into `main` with the feature flag initially disabled.
+3. Verify production build succeeds and the existing application remains 100% functional (zero downtime).
 
 #### Step 5: Live Verification & Feature Flag Enablement
 1. Verify live runtime health using smoke checks.
@@ -73,6 +75,7 @@ The worker writes `.state/pipeline/<ticketId>/06-release-checklist.md`:
 - [x] Merged to `staging` (Commit: `abcdef1`).
 - [x] Automated CI/CD build: Succeeded.
 - [x] Staging URL smoke test: Healthy.
+- [x] Visual verification proof comment and screenshot links verified on PR and linked GitHub Issue.
 
 ## 2. Feature Flag Configuration
 - Flag Identifier: `FEATURE_INVESTMENT_ANALYTICS`

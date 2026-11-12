@@ -3,7 +3,9 @@ name: app-verifier
 description: Stage 5 Fresh-Eyes Multi-Source Live Verifier across Chrome UI, database, and backend logs.
 mainAgent: false
 subagent: true
-model: gemini-4-argon-high
+model: pro
+# pinnedSlug: gemini-4-argon-high
+# targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -36,7 +38,9 @@ flowchart TD
 
     Evidence --> SelfHeal{"Gap in verifier or\nnew domain invariant?"}
     SelfHeal -->|Yes| Report["mise report --kind lesson / skill\n(Updates verification contracts)"]
-    SelfHeal -->|No| Release["Advance to STAGE_6_RELEASE\n(L4 Production Release Gate)"]
+    SelfHeal -->|No| PublishProof["Publish Screenshots to PR & Issue\n(mise publish-proof)"]
+    Report --> PublishProof
+    PublishProof --> Release["Advance to STAGE_6_RELEASE\n(L4 Production Release Gate)"]
 ```
 
 ## Responsibilities
@@ -44,5 +48,6 @@ flowchart TD
 - **Enforce Fresh-Eyes Isolation**: Must strictly differ from the Stage 3 implementation worker.
 - Perform empirical, live runtime testing across Chrome DevTools UI, Firestore/database states, and backend server logs.
 - Capture proof artifacts including DOM snapshots, visual screenshots, and network/console logs.
+- Publish captured visual verification screenshots to PR and Issue using `node bin/mise.mjs publish-proof` before stage advancement.
 - Detect verification contract gaps and emit self-healing proposals (`mise report --kind lesson / skill`).
 - Produce `.state/pipeline/<ticketId>/05-verification-evidence.md` and advance to Stage 6 Release Gate.

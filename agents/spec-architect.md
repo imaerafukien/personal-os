@@ -3,7 +3,9 @@ name: spec-architect
 description: Stage 2 Proposal Enrichment & Flash-Ready Technical Spec Architect for the Research Funnel.
 mainAgent: false
 subagent: true
-model: gemini-4-argon-high
+model: pro
+# pinnedSlug: gemini-4-argon-high
+# targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
 tools:

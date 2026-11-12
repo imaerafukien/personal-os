@@ -25,6 +25,7 @@ import {
   saveModelConfig,
   loadModelConfig,
   applyPinnedModelsToAgents,
+  publishVerificationProof,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,6 +41,7 @@ const SUBCOMMANDS = new Set([
   'pipeline',
   'graduate',
   'models',
+  'publish-proof',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -76,6 +78,9 @@ const VALUE_FLAGS = new Set([
   'family',
   'effort',
   'slug',
+  'images-dir',
+  'pr',
+  'issue-number',
 ]);
 
 export function parseArgs(args) {
@@ -495,6 +500,82 @@ export async function runCli(args = process.argv.slice(2)) {
     }
 
     return 0;
+  }
+
+  if (parsed.command === 'publish-proof') {
+    const isDryRun = Boolean(parsed.flags['dry-run']);
+    let repoSlug = parsed.values.repo;
+
+    if (!repoSlug && parsed.values.domain) {
+      const domainCfg = getDomainConfig(parsed.values.domain);
+      if (domainCfg && domainCfg.repoOwner && domainCfg.repoName) {
+        repoSlug = `${domainCfg.repoOwner}/${domainCfg.repoName}`;
+      }
+    }
+
+    if (!repoSlug) {
+      console.error(
+        'Error: Missing target repository. Provide --domain <DOMAIN> or --repo <owner/repo>'
+      );
+      return 1;
+    }
+
+    const ticketId = parsed.values.ticket || parsed.values.id;
+    if (!ticketId) {
+      console.error('Error: Missing ticket ID. Provide --ticket <TICKET_ID>');
+      return 1;
+    }
+
+    const imagesDir = parsed.values['images-dir'] || parsed.values.imagesDir;
+    if (!imagesDir) {
+      console.error('Error: Missing images directory. Provide --images-dir <PATH>');
+      return 1;
+    }
+
+    const prNumber = parsed.values.pr ? parseInt(parsed.values.pr, 10) : null;
+    const issueNumber = parsed.values['issue-number']
+      ? parseInt(parsed.values['issue-number'], 10)
+      : parsed.values.issue
+      ? parseInt(parsed.values.issue, 10)
+      : null;
+    const summary = parsed.values.summary || '';
+    const branch = parsed.values['target-branch'] || 'verification-assets';
+
+    console.log(`Publishing verification proof for ${ticketId} to ${repoSlug} (${branch})...`);
+    if (isDryRun) {
+      console.log('[DRY RUN] Simulating proof upload and comment generation.');
+    }
+
+    try {
+      const result = publishVerificationProof({
+        repoSlug,
+        ticketId,
+        imagesDir,
+        prNumber,
+        issueNumber,
+        summary,
+        branch,
+        dryRun: isDryRun,
+      });
+
+      console.log(`Successfully processed ${result.uploadedCount} proof screenshots.`);
+      if (result.imageUrls.length > 0) {
+        console.log('Image URLs:');
+        for (const url of result.imageUrls) {
+          console.log(` - ${url}`);
+        }
+      }
+      if (result.prCommented) {
+        console.log(`Posted verification proof comment on PR #${prNumber}.`);
+      }
+      if (result.issueCommented) {
+        console.log(`Posted verification proof comment on Issue #${issueNumber}.`);
+      }
+      return 0;
+    } catch (err) {
+      console.error(`Error publishing verification proof: ${err.message}`);
+      return 1;
+    }
   }
 
   const isStatus = Boolean(parsed.flags.status) || parsed.command === 'status';

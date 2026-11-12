@@ -56,6 +56,10 @@ import {
   saveModelConfig,
   resolveAllWorkerModels,
   applyPinnedModelsToAgents,
+  collectProofImages,
+  formatProofMarkdown,
+  publishVerificationProof,
+  toHumanTitle,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -113,7 +117,8 @@ describe('Domain and Worker Registry Invariants', () => {
       assert.equal(fs.existsSync(agentPath), true, `Missing agent file: ${agentId}.md`);
       const content = fs.readFileSync(agentPath, 'utf8');
       assert.equal(content.includes(`name: ${agentId}`), true);
-      assert.equal(content.includes(`model: ${WORKER_REGISTRY[agentId].pinnedSlug}`), true);
+      assert.equal(content.includes(`model: ${WORKER_REGISTRY[agentId].modelTier}`), true);
+      assert.equal(content.includes(`# pinnedSlug: ${WORKER_REGISTRY[agentId].pinnedSlug}`), true);
       assert.equal(content.includes('subagent: true'), true);
       assert.equal(content.includes('inheritCustomizations: true'), true);
       assert.equal(content.includes('inheritMcp: true'), true);
@@ -2182,9 +2187,11 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
 
       assert.equal(applied.updatedFiles.length, 2);
       const sousContent = fs.readFileSync(path.join(agentsDir, 'sous.md'), 'utf8');
-      assert.equal(sousContent.includes('model: gemini-4-argon-high'), true);
+      assert.equal(sousContent.includes('model: pro'), true);
+      assert.equal(sousContent.includes('# pinnedSlug: gemini-4-argon-high'), true);
       const flashContent = fs.readFileSync(path.join(agentsDir, 'flash-implementer.md'), 'utf8');
-      assert.equal(flashContent.includes('model: gemini-4-flash-xhigh'), true);
+      assert.equal(flashContent.includes('model: flash'), true);
+      assert.equal(flashContent.includes('# pinnedSlug: gemini-4-flash-xhigh'), true);
 
       // Sync to global
       const syncRes = syncAssetsToGlobal({
@@ -2194,7 +2201,8 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       });
       assert.equal(syncRes.copiedFiles.length, 2);
       const syncedSous = fs.readFileSync(path.join(tempGlobal, 'agents', 'sous.md'), 'utf8');
-      assert.equal(syncedSous.includes('model: gemini-4-argon-high'), true);
+      assert.equal(syncedSous.includes('model: pro'), true);
+      assert.equal(syncedSous.includes('# pinnedSlug: gemini-4-argon-high'), true);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
       fs.rmSync(tempGlobal, { recursive: true, force: true });
@@ -2213,5 +2221,243 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     assert.equal(p2.command, 'models');
     assert.equal(p2.values.worker, 'flash-implementer');
     assert.equal(p2.values.effort, 'xhigh');
+  });
+});
+
+describe('Visual Verification Proof Publisher · mise publish-proof', () => {
+  it('collects and sorts proof images, filtering out non-image files and rejecting invalid paths', () => {
+    assert.throws(() => collectProofImages(null), /Missing or invalid dirPath/);
+    assert.throws(() => collectProofImages('C:/nonexistent/directory/path/12345'), /Directory does not exist/);
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-proof-test-'));
+    try {
+      fs.writeFileSync(path.join(tempDir, '02-middle.png'), 'fake-png-2');
+      fs.writeFileSync(path.join(tempDir, '01-first.jpg'), 'fake-jpg-1');
+      fs.writeFileSync(path.join(tempDir, '03-last.webp'), 'fake-webp-3');
+      fs.writeFileSync(path.join(tempDir, 'ignore.txt'), 'text file');
+      fs.writeFileSync(path.join(tempDir, 'notes.md'), '# notes');
+
+      const images = collectProofImages(tempDir);
+      assert.equal(images.length, 3);
+      assert.equal(images[0].name, '01-first.jpg');
+      assert.equal(images[1].name, '02-middle.png');
+      assert.equal(images[2].name, '03-last.webp');
+      assert.equal(images[0].sizeBytes, 10);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('formats proof markdown with table, cross-references, and visual gallery', () => {
+    const md = formatProofMarkdown({
+      ticketId: 'AGE-7',
+      repoSlug: 'imaerafukien/expense-tracker',
+      branch: 'verification-assets',
+      prNumber: 18,
+      issueNumber: 12,
+      summary: 'Automated ROI and Multi-Broker allocations verified live.',
+      images: [
+        {
+          name: '01-portfolio-baseline.png',
+          remotePath: 'proofs/AGE-7/01-portfolio-baseline.png',
+        },
+        {
+          name: '03-multi-broker-autosplit.png',
+          remotePath: 'proofs/AGE-7/03-multi-broker-autosplit.png',
+        },
+      ],
+    });
+
+    assert.equal(md.includes('## 📸 Live Verification Proof (AGE-7)'), true);
+    assert.equal(md.includes('**Pull Request**: [#18](https://github.com/imaerafukien/expense-tracker/pull/18)'), true);
+    assert.equal(md.includes('**Issue**: [#12](https://github.com/imaerafukien/expense-tracker/issues/12)'), true);
+    assert.equal(md.includes('Automated ROI and Multi-Broker allocations verified live.'), true);
+    assert.equal(md.includes('| # | Verification Step | Direct Image Link |'), true);
+    assert.equal(md.includes('[🖼️ View 01-portfolio-baseline.png](https://github.com/imaerafukien/expense-tracker/blob/verification-assets/proofs/AGE-7/01-portfolio-baseline.png)'), true);
+    assert.equal(md.includes('### Visual Gallery'), true);
+    assert.equal(md.includes('### 1. Portfolio Baseline'), true);
+    assert.equal(md.includes('### 2. Multi Broker Autosplit'), true);
+    assert.equal(md.includes('<img src="https://github.com/imaerafukien/expense-tracker/blob/verification-assets/proofs/AGE-7/03-multi-broker-autosplit.png?raw=true" alt="Multi Broker Autosplit" width="720" />'), true);
+  });
+
+  it('handles publishVerificationProof dry-run without executing commands', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-dry-proof-'));
+    try {
+      fs.writeFileSync(path.join(tempDir, '01-screenshot.png'), 'png-bytes');
+
+      const result = publishVerificationProof({
+        repoSlug: 'owner/test-repo',
+        ticketId: 'AGE-99',
+        imagesDir: tempDir,
+        prNumber: 5,
+        issueNumber: 3,
+        summary: 'Dry run check',
+        dryRun: true,
+      });
+
+      assert.equal(result.dryRun, true);
+      assert.equal(result.uploadedCount, 1);
+      assert.equal(result.branch, 'verification-assets');
+      assert.equal(result.prCommented, false);
+      assert.equal(result.issueCommented, false);
+      assert.equal(result.imageUrls[0], 'https://github.com/owner/test-repo/blob/verification-assets/proofs/AGE-99/01-screenshot.png');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes verification proof with mocked execFn on a new orphan branch', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-exec-proof-'));
+    try {
+      fs.writeFileSync(path.join(tempDir, '01-baseline.png'), 'image-bytes-1');
+      fs.writeFileSync(path.join(tempDir, '02-modal.png'), 'image-bytes-2');
+
+      const executedCommands = [];
+      const mockExecFn = (cmd) => {
+        executedCommands.push(cmd);
+        if (cmd.includes('git/blobs')) {
+          return JSON.stringify({ sha: 'blob_sha_123' });
+        }
+        if (cmd.includes('git/ref/heads/verification-assets')) {
+          // Branch does not exist yet (throws error like gh 404)
+          throw new Error('HTTP 404: Not Found');
+        }
+        if (cmd.includes('git/trees')) {
+          return JSON.stringify({ sha: 'tree_sha_456' });
+        }
+        if (cmd.includes('git/commits')) {
+          return JSON.stringify({ sha: 'commit_sha_789' });
+        }
+        if (cmd.includes('git/refs')) {
+          return JSON.stringify({ ref: 'refs/heads/verification-assets', object: { sha: 'commit_sha_789' } });
+        }
+        if (cmd.includes('gh pr comment')) {
+          return 'pr comment posted';
+        }
+        if (cmd.includes('gh issue comment')) {
+          return 'issue comment posted';
+        }
+        return '{}';
+      };
+
+      const result = publishVerificationProof({
+        repoSlug: 'imaerafukien/expense-tracker',
+        ticketId: 'AGE-7',
+        imagesDir: tempDir,
+        prNumber: 18,
+        issueNumber: 12,
+        summary: 'Live proof for AGE-7',
+        dryRun: false,
+        execFn: mockExecFn,
+      });
+
+      assert.equal(result.uploadedCount, 2);
+      assert.equal(result.dryRun, false);
+      assert.equal(result.prCommented, true);
+      assert.equal(result.issueCommented, true);
+
+      // Verify commands executed
+      const blobCommands = executedCommands.filter((c) => c.includes('git/blobs'));
+      assert.equal(blobCommands.length, 2);
+      const treeCommand = executedCommands.find((c) => c.includes('git/trees'));
+      assert.equal(Boolean(treeCommand), true);
+      const commitCommand = executedCommands.find((c) => c.includes('git/commits'));
+      assert.equal(Boolean(commitCommand), true);
+      const refCommand = executedCommands.find((c) => c.includes('git/refs --method POST'));
+      assert.equal(Boolean(refCommand), true);
+      const prCommand = executedCommands.find((c) => c.includes('gh pr comment 18'));
+      assert.equal(Boolean(prCommand), true);
+      const issueCommand = executedCommands.find((c) => c.includes('gh issue comment 12'));
+      assert.equal(Boolean(issueCommand), true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('publishes verification proof with mocked execFn on an existing branch (PATCH ref)', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-exec-patch-'));
+    try {
+      fs.writeFileSync(path.join(tempDir, '01-step.png'), 'image-bytes-step');
+
+      const executedCommands = [];
+      const mockExecFn = (cmd) => {
+        executedCommands.push(cmd);
+        if (cmd.includes('git/blobs')) {
+          return JSON.stringify({ sha: 'blob_sha_patch' });
+        }
+        if (cmd.includes('git/ref/heads/verification-assets')) {
+          return JSON.stringify({
+            ref: 'refs/heads/verification-assets',
+            object: { sha: 'existing_parent_sha' },
+          });
+        }
+        if (cmd.includes('git/commits/existing_parent_sha')) {
+          return JSON.stringify({
+            sha: 'existing_parent_sha',
+            tree: { sha: 'existing_tree_sha' },
+          });
+        }
+        if (cmd.includes('git/trees')) {
+          return JSON.stringify({ sha: 'tree_sha_patch' });
+        }
+        if (cmd.includes('git/commits')) {
+          return JSON.stringify({ sha: 'commit_sha_patch' });
+        }
+        if (cmd.includes('refs/heads/verification-assets --method PATCH')) {
+          return JSON.stringify({ ok: true });
+        }
+        return '{}';
+      };
+
+      const result = publishVerificationProof({
+        repoSlug: 'imaerafukien/expense-tracker',
+        ticketId: 'AGE-8',
+        imagesDir: tempDir,
+        dryRun: false,
+        execFn: mockExecFn,
+      });
+
+      assert.equal(result.uploadedCount, 1);
+      assert.equal(result.prCommented, false);
+      assert.equal(result.issueCommented, false);
+
+      const patchCommand = executedCommands.find((c) =>
+        c.includes('git/refs/heads/verification-assets --method PATCH')
+      );
+      assert.equal(Boolean(patchCommand), true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('parses publish-proof CLI subcommand and options', () => {
+    const args = [
+      'publish-proof',
+      '--domain',
+      'EXP',
+      '--ticket',
+      'AGE-7',
+      '--images-dir',
+      'C:/proofs/age-7',
+      '--pr',
+      '18',
+      '--issue-number',
+      '12',
+      '--summary',
+      'Verified Multi-Broker Lot Entry & 1-Tap Auto-Split Shares',
+      '--dry-run',
+    ];
+    const parsed = parseArgs(args);
+    assert.equal(parsed.command, 'publish-proof');
+    assert.equal(parsed.values.domain, 'EXP');
+    assert.equal(parsed.values.ticket, 'AGE-7');
+    assert.equal(parsed.values['images-dir'], 'C:/proofs/age-7');
+    assert.equal(parsed.values.pr, '18');
+    assert.equal(parsed.values['issue-number'], '12');
+    assert.equal(
+      parsed.values.summary,
+      'Verified Multi-Broker Lot Entry & 1-Tap Auto-Split Shares'
+    );
+    assert.equal(parsed.flags['dry-run'], true);
   });
 });

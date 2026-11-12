@@ -22,7 +22,9 @@ flowchart TD
 
     Evidence --> SelfHeal{"Gap in verifier or\nnew domain invariant?"}
     SelfHeal -->|Yes| Report["mise report --kind lesson / skill\n(Updates .cursor/skills/verify-* or lessons/)"]
-    SelfHeal -->|No| Release["Advance to STAGE_6_RELEASE\n(L4 Production Release Gate)"]
+    SelfHeal -->|No| PublishProof["Publish Screenshots to PR & Issue\n(mise publish-proof)"]
+    Report --> PublishProof
+    PublishProof --> Release["Advance to STAGE_6_RELEASE\n(L4 Production Release Gate)"]
 ```
 
 ---
@@ -98,7 +100,19 @@ The worker writes `.state/pipeline/<ticketId>/05-verification-evidence.md`:
 
 ---
 
-### 5. Gate Advancement Protocol
+### 5. Visual Proof Publication to GitHub PR & Issue (`mise publish-proof`)
+
+Whenever Stage 5 verification captures UI screenshots or visual artifacts, `app-verifier` must publish them directly to GitHub:
+1. Proof screenshots must be uploaded to the dedicated orphan git branch `verification-assets` via `mise publish-proof`. This ensures the assets are permanent, publicly viewable, and rendered inline without polluting the working tree or commit history of `main`/`staging`.
+2. The verification proof comment must be posted on both the active Pull Request and the linked GitHub Issue:
+   ```bash
+   node bin/mise.mjs publish-proof --domain <DOMAIN> --ticket <TICKET_ID> --images-dir <PATH_TO_SCREENSHOTS> --pr <PR_NUMBER> --issue-number <ISSUE_NUMBER> --summary "<Detailed description of what the screenshots prove>"
+   ```
+3. Verify that the visual gallery table and full-resolution images render cleanly on both GitHub pages before advancing to Stage 6.
+
+---
+
+### 6. Gate Advancement Protocol
 
 Advance the stage upon complete evidence gathering:
 

@@ -286,7 +286,8 @@ export function resolveAllWorkerModels({ stateDir, availableSlugs, execFn } = {}
 }
 
 /**
- * Updates YAML frontmatter `model: <resolvedSlug>` in agents/<workerId>.md
+ * Updates YAML frontmatter in agents/<workerId>.md preserving model: <modelTier>
+ * and recording # pinnedSlug: <resolvedSlug> and # targetEffort: <targetEffort>.
  */
 export function applyPinnedModelsToAgents({
   repoRoot = process.cwd(),
@@ -308,11 +309,21 @@ export function applyPinnedModelsToAgents({
     if (!fs.existsSync(agentPath)) continue;
 
     const content = fs.readFileSync(agentPath, 'utf8');
-    const slug = workerInfo.resolvedSlug;
+    const slug = workerInfo.resolvedSlug || WORKER_REGISTRY[workerId]?.pinnedSlug;
     if (!slug) continue;
 
-    // Match model: line in YAML frontmatter
-    const updatedContent = content.replace(/^model:\s*.+$/m, `model: ${slug}`);
+    const modelTier =
+      workerInfo.modelTier || WORKER_REGISTRY[workerId]?.modelTier || 'pro';
+    const targetEffort =
+      workerInfo.targetEffort ||
+      workerInfo.resolvedEffort ||
+      WORKER_REGISTRY[workerId]?.targetEffort ||
+      'high';
+
+    const newline = content.includes('\r\n') ? '\r\n' : '\n';
+    const regex = /^model:\s*[^\r\n]+(?:\r?\n#\s*(?:pinnedSlug|targetEffort):\s*[^\r\n]+){0,2}/m;
+    const replacement = `model: ${modelTier}${newline}# pinnedSlug: ${slug}${newline}# targetEffort: ${targetEffort}`;
+    const updatedContent = content.replace(regex, replacement);
     const relPath = path.posix.join('agents', `${workerId}.md`);
 
     if (updatedContent !== content) {

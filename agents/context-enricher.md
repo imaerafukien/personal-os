@@ -3,7 +3,9 @@ name: context-enricher
 description: Stage 1 Broad Context Scoping, Codebase & External Docs Researcher for the Research Funnel.
 mainAgent: false
 subagent: true
-model: gemini-4-argon-medium
+model: pro
+# pinnedSlug: gemini-4-argon-medium
+# targetEffort: medium
 inheritCustomizations: true
 inheritMcp: true
 tools:
