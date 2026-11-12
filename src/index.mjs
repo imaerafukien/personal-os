@@ -7,12 +7,21 @@ import {
   PROPOSAL_KINDS,
   SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
+  AUTONOMY_LADDER,
+  MODEL_TIER_REGISTRY,
+  OS_AUTONOMY_POLICY,
+  canAutoExecute,
   getDomainConfig,
 } from './domain/registry.mjs';
 import { syncAssetsToGlobal } from './sync/asset-syncer.mjs';
 import { collectGitStatus } from './collectors/git-collector.mjs';
 import { collectGitHubStatus } from './collectors/gh-collector.mjs';
 import { collectLinearStatus, updateLinearCache } from './collectors/linear-collector.mjs';
+import {
+  collectProjectProfile,
+  saveProjectOverride,
+  loadProjectOverrides,
+} from './collectors/project-collector.mjs';
 import {
   validateProposalTarget,
   writeWorkerReport,
@@ -22,9 +31,14 @@ import {
   stripPromptEnvelopes,
   classifyUserSignal,
   collectSessionRetrospect,
+  resolveMistakes,
 } from './collectors/retrospect-collector.mjs';
 import { promoteProposal, autoPromotePendingProposals } from './sync/promoter.mjs';
-import { reduceStationSnapshot, renderBriefingMarkdown } from './engine/snapshot.mjs';
+import {
+  reduceStationSnapshot,
+  renderBriefingMarkdown,
+  buildAutoDispatchQueue,
+} from './engine/snapshot.mjs';
 import { buildSousPrompt, launchSousSession } from './engine/launcher.mjs';
 import {
   GOLDEN_REPLAY_WORLDS,
@@ -39,22 +53,31 @@ export {
   PROPOSAL_KINDS,
   SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
+  AUTONOMY_LADDER,
+  MODEL_TIER_REGISTRY,
+  OS_AUTONOMY_POLICY,
+  canAutoExecute,
   getDomainConfig,
   syncAssetsToGlobal,
   collectGitStatus,
   collectGitHubStatus,
   collectLinearStatus,
   updateLinearCache,
+  collectProjectProfile,
+  saveProjectOverride,
+  loadProjectOverrides,
   validateProposalTarget,
   writeWorkerReport,
   ingestWorkerReports,
   stripPromptEnvelopes,
   classifyUserSignal,
   collectSessionRetrospect,
+  resolveMistakes,
   promoteProposal,
   autoPromotePendingProposals,
   reduceStationSnapshot,
   renderBriefingMarkdown,
+  buildAutoDispatchQueue,
   buildSousPrompt,
   launchSousSession,
   GOLDEN_REPLAY_WORLDS,
@@ -89,6 +112,7 @@ export function buildStationSnapshot({
       stateDir,
       globalConfigDir,
       dryRun: false,
+      includeCode: true,
       verifyFn,
       replayCheckFn,
       execFn,
@@ -106,6 +130,9 @@ export function buildStationSnapshot({
 
   const gitStatuses = domains.map((d) => collectGitStatus(d, execFn));
   const githubStatuses = domains.map((d) => collectGitHubStatus(d, execFn));
+  const projectProfiles = domains.map((d) =>
+    collectProjectProfile(d, { stateDir, repoRoot })
+  );
   const linearIssues = collectLinearStatus({ stateDir });
   const reportData = ingestWorkerReports(stateDir);
   const retrospectData = collectSessionRetrospect({ brainDir, stateDir, persistAck: !dryRun });
@@ -116,6 +143,7 @@ export function buildStationSnapshot({
     gitStatuses,
     githubStatuses,
     linearIssues,
+    projectProfiles,
     reportData,
     retrospectData,
     autoPromoted,

@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { ingestWorkerReports, validateProposalTarget } from '../collectors/report-collector.mjs';
+import { resolveMistakes } from '../collectors/retrospect-collector.mjs';
 import { syncAssetsToGlobal } from './asset-syncer.mjs';
 
 function defaultExecFn(command, args, options = {}) {
@@ -179,6 +180,12 @@ export function promoteProposal({
     branchCreated = branchName;
   }
 
+  if (Array.isArray(proposal.resolves) && proposal.resolves.length > 0) {
+    try {
+      resolveMistakes(stateDir, proposal.resolves, proposal.id);
+    } catch {}
+  }
+
   return {
     promoted: true,
     rolledBack: false,
@@ -214,7 +221,7 @@ export function autoPromotePendingProposals({
   const failed = [];
 
   for (const proposal of pendingProposals) {
-    const isSafeConfig = ['rule', 'skill', 'agent'].includes(proposal.kind);
+    const isSafeConfig = ['rule', 'skill', 'agent', 'lesson'].includes(proposal.kind);
     const isEligible = isSafeConfig || includeCode || Boolean(proposal.autoApply);
     if (!isEligible) continue;
 

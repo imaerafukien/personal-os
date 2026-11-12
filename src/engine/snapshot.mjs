@@ -1,3 +1,231 @@
+const CATEGORY_ORDER = {
+  OUTCOME_REVIEW_PR: 1,
+  IMPLEMENT_TICKET_BRANCH_PR: 2,
+  TRIAGE_OR_IMPLEMENT_GH_ISSUE: 3,
+  BOOTSTRAP_DOMAIN_WORKSPACE: 4,
+};
+
+const normPriority = (p) => (p === 0 || p === null || p === undefined ? 999 : p);
+
+export function buildAutoDispatchQueue({
+  domains = [],
+  gitStatuses = [],
+  githubStatuses = [],
+  linearIssues = { issues: [] },
+  projectProfiles = {},
+}) {
+  const profileMap = new Map();
+  if (Array.isArray(projectProfiles)) {
+    for (const p of projectProfiles) {
+      if (p && p.domainId) profileMap.set(p.domainId, p);
+    }
+  } else if (projectProfiles instanceof Map) {
+    for (const [k, v] of projectProfiles.entries()) {
+      profileMap.set(k, v);
+    }
+  } else if (projectProfiles && typeof projectProfiles === 'object') {
+    for (const [key, val] of Object.entries(projectProfiles)) {
+      if (val) profileMap.set(val.domainId || key, val);
+    }
+  }
+
+  const domainMap = new Map();
+  for (const d of domains) {
+    domainMap.set(d.id, d);
+  }
+
+  const ghMap = new Map(githubStatuses.map((s) => [s.domainId, s]));
+  const allLinearIssues = Array.isArray(linearIssues?.issues) ? linearIssues.issues : [];
+
+  const queue = [];
+  const coveredLinearIds = new Set();
+  const coveredGhIssueNumbers = new Set();
+
+  const matchGhNumbers = (text) => {
+    if (!text || typeof text !== 'string') return;
+    const matches = text.matchAll(/#(\d+)/g);
+    for (const match of matches) {
+      const num = parseInt(match[1], 10);
+      if (!Number.isNaN(num)) coveredGhIssueNumbers.add(num);
+    }
+  };
+
+  // 1. Open GitHub PRs
+  for (const domain of domains) {
+    const gh = ghMap.get(domain.id);
+    const profile = profileMap.get(domain.id) || domain;
+    const openPRs = gh && Array.isArray(gh.openPullRequests) ? gh.openPullRequests : [];
+    const domainIssues = allLinearIssues.filter((i) => i.domainId === domain.id);
+
+    const standardsFiles =
+      profile.discoveredStandardsFiles && profile.discoveredStandardsFiles.length > 0
+        ? profile.discoveredStandardsFiles
+        : (profile.standardsFiles || domain.standardsFiles || []);
+    const verifyCommand = profile.verifyCommand || domain.verifyCommand || 'npm test';
+
+    const lessonFile = profile.hasLessonMemory
+      ? profile.lessonFile
+      : profile.lessonFile || domain.lessonFile || null;
+
+    for (const pr of openPRs) {
+      matchGhNumbers(pr.title);
+      matchGhNumbers(pr.headRefName);
+
+      let matchedIssue = domainIssues.find(
+        (i) =>
+          i.gitBranchName &&
+          pr.headRefName &&
+          (i.gitBranchName === pr.headRefName ||
+            i.gitBranchName.includes(pr.headRefName) ||
+            pr.headRefName.includes(i.gitBranchName))
+      );
+
+      if (!matchedIssue) {
+        const prPattern = new RegExp(`(PR\\s*#?\\s*${pr.number}\\b|#${pr.number}\\b)`, 'i');
+        matchedIssue = domainIssues.find((i) =>
+          prPattern.test(`${i.title} ${i.description || ''}`)
+        );
+      }
+
+      if (!matchedIssue) {
+        matchedIssue = domainIssues.find(
+          (i) =>
+            (i.status === 'In Progress' || i.statusType === 'started') &&
+            !coveredLinearIds.has(i.id)
+        );
+      }
+
+      let linkedLinearId = null;
+      if (matchedIssue) {
+        linkedLinearId = matchedIssue.id;
+        coveredLinearIds.add(matchedIssue.id);
+        matchGhNumbers(matchedIssue.title);
+        matchGhNumbers(matchedIssue.description);
+      }
+
+      queue.push({
+        action: 'OUTCOME_REVIEW_PR',
+        autonomyLevel: 'L3',
+        worker: 'pro-coder',
+        modelTier: profile.defaultModelTier || domain.defaultModelTier || 'pro',
+        domainId: domain.id,
+        title: pr.title,
+        url: pr.url,
+        prNumber: pr.number,
+        branch: pr.headRefName,
+        verifyCommand,
+        standardsFiles,
+        linkedLinearId,
+        lessonFile,
+      });
+    }
+  }
+
+  // 2. Active Linear Issues (In Progress or Todo) not covered by an open PR
+  for (const issue of allLinearIssues) {
+    if (coveredLinearIds.has(issue.id)) continue;
+    const isStarted = issue.status === 'In Progress' || issue.statusType === 'started';
+    const isUnstarted = issue.status === 'Todo' || issue.statusType === 'unstarted';
+    if (!isStarted && !isUnstarted) continue;
+
+    matchGhNumbers(issue.title);
+    matchGhNumbers(issue.description);
+
+    const domain = domainMap.get(issue.domainId);
+    const profile =
+      profileMap.get(issue.domainId) ||
+      (domain ? { ...domain, onboarded: false } : { onboarded: false });
+    const isOnboarded = Boolean(profile.onboarded);
+
+    const standardsFiles =
+      profile.discoveredStandardsFiles && profile.discoveredStandardsFiles.length > 0
+        ? profile.discoveredStandardsFiles
+        : (profile.standardsFiles || domain?.standardsFiles || []);
+    const verifyCommand = profile.verifyCommand || domain?.verifyCommand || 'npm test';
+    const lessonFile = profile.hasLessonMemory
+      ? profile.lessonFile
+      : profile.lessonFile || domain?.lessonFile || null;
+
+    queue.push({
+      action: isOnboarded ? 'IMPLEMENT_TICKET_BRANCH_PR' : 'BOOTSTRAP_DOMAIN_WORKSPACE',
+      autonomyLevel: 'L3',
+      worker: 'pro-coder',
+      modelTier: profile.defaultModelTier || domain?.defaultModelTier || 'pro',
+      domainId: issue.domainId || 'OS',
+      ticketId: issue.id,
+      priority: issue.priority,
+      priorityName: issue.priorityName,
+      title: issue.title,
+      branch: issue.gitBranchName || null,
+      verifyCommand,
+      standardsFiles,
+      lessonFile,
+    });
+  }
+
+  // 3. Unlinked Open GitHub Issues in Onboarded Domains
+  for (const domain of domains) {
+    const profile = profileMap.get(domain.id) || domain;
+    if (!profile.onboarded) continue;
+
+    const gh = ghMap.get(domain.id);
+    const openIssues = gh && Array.isArray(gh.openIssues) ? gh.openIssues : [];
+    const standardsFiles =
+      profile.discoveredStandardsFiles && profile.discoveredStandardsFiles.length > 0
+        ? profile.discoveredStandardsFiles
+        : (profile.standardsFiles || domain.standardsFiles || []);
+    const verifyCommand = profile.verifyCommand || domain.verifyCommand || 'npm test';
+    const lessonFile = profile.hasLessonMemory
+      ? profile.lessonFile
+      : profile.lessonFile || domain.lessonFile || null;
+
+    for (const ghIssue of openIssues) {
+      if (coveredGhIssueNumbers.has(ghIssue.number)) continue;
+
+      queue.push({
+        action: 'TRIAGE_OR_IMPLEMENT_GH_ISSUE',
+        autonomyLevel: 'L3',
+        worker: 'pro-coder',
+        modelTier: profile.defaultModelTier || domain.defaultModelTier || 'pro',
+        domainId: domain.id,
+        githubIssueNumber: ghIssue.number,
+        title: ghIssue.title,
+        url: ghIssue.url,
+        verifyCommand,
+        standardsFiles,
+        lessonFile,
+      });
+    }
+  }
+
+  // Deterministic sorting
+  queue.sort((a, b) => {
+    const catA = CATEGORY_ORDER[a.action] || 99;
+    const catB = CATEGORY_ORDER[b.action] || 99;
+    if (catA !== catB) return catA - catB;
+
+    if (catA === 1) {
+      if (a.domainId !== b.domainId) return a.domainId.localeCompare(b.domainId);
+      return (a.prNumber || 0) - (b.prNumber || 0);
+    }
+
+    if (catA === 2 || catA === 4) {
+      const pDiff = normPriority(a.priority) - normPriority(b.priority);
+      if (pDiff !== 0) return pDiff;
+      return (a.ticketId || '').localeCompare(b.ticketId || '');
+    }
+
+    if (catA === 3) {
+      if (a.domainId !== b.domainId) return a.domainId.localeCompare(b.domainId);
+      return (a.githubIssueNumber || 0) - (b.githubIssueNumber || 0);
+    }
+
+    return 0;
+  });
+
+  return queue;
+}
+
 export function reduceStationSnapshot({
   timestamp = new Date().toISOString(),
   domains = [],
@@ -14,9 +242,16 @@ export function reduceStationSnapshot({
   },
   autoPromoted = [],
   syncResult = { changed: false, copiedFiles: [], unchangedFiles: [] },
+  projectProfiles = [],
 }) {
   const gitMap = new Map(gitStatuses.map((s) => [s.domainId, s]));
   const ghMap = new Map(githubStatuses.map((s) => [s.domainId, s]));
+
+  const profMap = Array.isArray(projectProfiles)
+    ? new Map(projectProfiles.map((p) => [p.domainId, p]))
+    : (projectProfiles instanceof Map
+        ? projectProfiles
+        : new Map(Object.entries(projectProfiles || {})));
 
   const domainSummaries = domains.map((domain) => {
     const git = gitMap.get(domain.id) || {
@@ -35,6 +270,18 @@ export function reduceStationSnapshot({
     };
     const issues = (linearIssues.byDomain && linearIssues.byDomain[domain.id]) || [];
 
+    const projectProfile = profMap.get(domain.id) || {
+      domainId: domain.id,
+      name: domain.name,
+      localPath: domain.localPath,
+      repoSlug: `${domain.repoOwner}/${domain.repoName}`,
+      onboarded: git.exists,
+      standardsFiles: domain.standardsFiles || [],
+      discoveredStandardsFiles: [],
+      verifyCommand: domain.verifyCommand || 'npm test',
+      defaultModelTier: domain.defaultModelTier || 'pro',
+    };
+
     return {
       domainId: domain.id,
       name: domain.name,
@@ -48,16 +295,26 @@ export function reduceStationSnapshot({
         total: issues.length,
         issues,
       },
+      projectProfile,
     };
   });
 
   const osIssues = (linearIssues.byDomain && linearIssues.byDomain.OS) || [];
+
+  const autoDispatchQueue = buildAutoDispatchQueue({
+    domains,
+    gitStatuses,
+    githubStatuses,
+    linearIssues,
+    projectProfiles: profMap,
+  });
 
   return {
     timestamp,
     domains: domainSummaries,
     osIssues,
     totalLinearIssues: linearIssues.totalIssues || (linearIssues.issues ? linearIssues.issues.length : 0),
+    autoDispatchQueue,
     pendingProposals: reportData.pendingProposals || [],
     autoPromoted,
     recentReportsCount: (reportData.reports || []).length,
@@ -132,6 +389,39 @@ export function renderBriefingMarkdown(snapshot) {
   }
   lines.push('');
 
+  lines.push('## Autonomous Dispatch Queue (Outer Loop · L3)');
+  lines.push('');
+  const queue = snapshot.autoDispatchQueue || [];
+  if (queue.length === 0) {
+    lines.push('No pending L3 items in dispatch queue. All domains and repositories are clear.');
+  } else {
+    lines.push(
+      '| Domain | Action | Item / Target | Worker / Tier | Verification Gate | Discovered Standards | Lesson Memory |'
+    );
+    lines.push('|---|---|---|---|---|---|---|');
+    for (const item of queue) {
+      let targetDesc = '';
+      if (item.action === 'OUTCOME_REVIEW_PR') {
+        const link = item.linkedLinearId ? ` (${item.linkedLinearId})` : '';
+        targetDesc = `PR #${item.prNumber}: ${item.title}${link}`;
+      } else if (item.action === 'TRIAGE_OR_IMPLEMENT_GH_ISSUE') {
+        targetDesc = `GitHub #${item.githubIssueNumber}: ${item.title}`;
+      } else {
+        targetDesc = `**${item.ticketId}** [${item.priorityName || 'Normal'}]: ${item.title}`;
+      }
+      const standardsDesc =
+        Array.isArray(item.standardsFiles) && item.standardsFiles.length > 0
+          ? item.standardsFiles.map((s) => `\`${s}\``).join(', ')
+          : 'none';
+      const lessonDesc = item.lessonFile ? `\`${item.lessonFile}\`` : 'none';
+      const gate = 'project-standards-tests-and-outcome-review';
+      lines.push(
+        `| ${item.domainId} | \`${item.action}\` | ${targetDesc} | ${item.worker} (\`${item.modelTier}\`) | \`${gate}\` | ${standardsDesc} | ${lessonDesc} |`
+      );
+    }
+  }
+  lines.push('');
+
   lines.push('## Linear Focus Queue');
   lines.push('');
   if (snapshot.osIssues.length > 0) {
@@ -156,14 +446,24 @@ export function renderBriefingMarkdown(snapshot) {
   const retro = snapshot.retrospect || {
     sessionsScanned: 0,
     humanSessionsCount: 0,
+    subagentSessionsCount: 0,
     errorCount: 0,
+    subagentErrorCount: 0,
     unacknowledgedErrorsCount: 0,
     unacknowledgedSignalsCount: 0,
     signals: [],
+    unresolvedMistakes: [],
   };
   lines.push(
-    `- Sessions scanned: ${retro.sessionsScanned}, Human sessions: ${retro.humanSessionsCount}, Step errors detected: ${retro.errorCount} (${retro.unacknowledgedErrorsCount ?? 0} new)`
+    `- Sessions scanned: ${retro.sessionsScanned} (${retro.humanSessionsCount} human, ${retro.subagentSessionsCount ?? 0} subagent), Step errors detected: ${retro.errorCount} (${retro.subagentErrorCount ?? 0} subagent, ${retro.unacknowledgedErrorsCount ?? 0} new)`
   );
+  if (Array.isArray(retro.unresolvedMistakes) && retro.unresolvedMistakes.length > 0) {
+    lines.push('');
+    lines.push('### Unresolved Mistakes & Cures Needed');
+    for (const m of retro.unresolvedMistakes.slice(0, 5)) {
+      lines.push(`- **\`${m.mistakeId}\`** [${m.type}]: ${m.summary}`);
+    }
+  }
   if (Array.isArray(retro.signals) && retro.signals.length > 0) {
     lines.push('');
     for (const sig of retro.signals.slice(0, 6)) {

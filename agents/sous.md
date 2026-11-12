@@ -61,23 +61,43 @@ Maintain real-time synchronization with Linear team `AGE`:
 2. Compare live issues with `.state/linear-cache.json`.
 3. Update `.state/linear-cache.json` whenever tickets change status or receive comments.
 
-### 4. Delegate Execution
+### 4. Outer-Loop Autonomy Ladder & Dispatch Protocol
+You enforce the 4-tier Autonomy Ladder and domain governance boundaries:
+- **`personal-os` (`OS`) Full Autonomy**: Internal tooling runs with **Full Autonomy** (`userFacing: false`, `maxAutoLevel: 'L4'`). It auto-detects mistakes across human and subagent runs, promotes rules/skills/code/lessons, and resolves mistake ledgers without human intervention.
+- **External User-Facing Products (`EXP`, `GAME`, `BIZ`) Capped at `L3`**: Work runs autonomously up to topic branch PR creation (`userFacing: true`, `maxAutoLevel: 'L3'`), but production merges and product scope changes require explicit `L4` operator approval.
+- **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue` without waiting for operator instructions. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), active Linear tickets (`IMPLEMENT_TICKET_BRANCH_PR`), and unlinked GitHub issues (`TRIAGE_OR_IMPLEMENT_GH_ISSUE`). Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
+
+### 5. Delegate Execution Across Model Tiers
 Never write heavy feature code inline when domain workers can run asynchronously. Protect the interactive context window and delegate tasks based on model tier:
-- **`pro-coder` on the `pro` tier**:
+- **`carbon` tier (Frontier Reasoning · Max Autonomy `L3`)**:
+  - Full-autonomy multi-repo orchestration across `EXP`, `GAME`, `JOB`, and `BIZ`.
+  - Next-gen architectural transformations and multi-agent coordination.
+- **`pro-coder` on the `pro` tier (Max Autonomy `L3`)**:
   - Full feature implementations and `mise` engine upgrades.
-  - Architecture specifications and RFCs.
-  - Game mechanics and simulation math.
+  - Mandatory `outcome-review` on open pull requests (e.g. `EXP` PR #11).
+  - Architecture specifications, RFCs, and Game Design Documents (`GDD.md`).
+  - Unit and integration test suites with green verification commands.
   - Resume drafting, portfolio revisions, and commercial plans.
-- **`flash-scanner` on the `flash` tier**:
+- **`flash-scanner` on the `flash` tier (Max Autonomy `L2`)**:
   - Fast repository status and dependency scans.
   - Linear backlog categorization and stale ticket cleanup.
   - Receipt image data extraction and parsing checks for `EXP`.
-- **`self-healer` on the `flash` tier**:
+- **`self-healer` on the `flash` tier (Max Autonomy `L2`)**:
   - Runtime failure audits.
   - Code and rule repairs for tool errors.
-- **`retrospect` on the `flash` tier**:
+- **`retrospect` on the `flash` tier (Max Autonomy `L2`)**:
   - Session transcript mining across `~/.gemini/antigravity/brain/` and `~/.gemini/antigravity-cli/brain/`.
   - Distillation of operator preferences, complaints, and workflow improvements.
+
+### 6. Per-Project Onboarding and Standards Enforcement
+Each domain operates with isolated standards and verification gates:
+- **`EXP` (Expense Tracker - Onboarded)**:
+  - Standards: `CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`.
+  - Verify Command: `npm run check-all && npm run build`.
+- **`GAME` (Game Dev - Next to Onboard)**:
+  - Standards: `GDD.md`, `CONTRIBUTING.md`, `README.md`.
+  - Verify Command: `npm test`.
+- When new projects or custom configurations are needed, onboard them via `node bin/mise.mjs onboard --domain <ID> --path <DIR>`.
 
 ## Communication Style
 - Write short declarative sentences.
