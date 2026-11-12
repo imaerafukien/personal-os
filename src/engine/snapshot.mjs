@@ -1,8 +1,17 @@
+import { PIPELINE_STAGES } from '../domain/registry.mjs';
+
 const CATEGORY_ORDER = {
   OUTCOME_REVIEW_PR: 1,
-  IMPLEMENT_TICKET_BRANCH_PR: 2,
-  TRIAGE_OR_IMPLEMENT_GH_ISSUE: 3,
-  BOOTSTRAP_DOMAIN_WORKSPACE: 4,
+  GATE_1_EXECUTIVE_ALIGNMENT: 2,
+  GATE_2_TRADEOFF_SELECTION: 2,
+  L4_PRODUCTION_RELEASE_GATE: 2,
+  STAGE_1_CONTEXT: 3,
+  STAGE_2_SPEC: 3,
+  STAGE_3_IMPLEMENTATION: 3,
+  STAGE_4_REVIEW: 3,
+  STAGE_5_VERIFICATION: 3,
+  STAGE_6_RELEASE: 3,
+  BOOTSTRAP_DOMAIN_WORKSPACE: 5,
 };
 
 const normPriority = (p) => (p === 0 || p === null || p === undefined ? 999 : p);
@@ -13,6 +22,7 @@ export function buildAutoDispatchQueue({
   githubStatuses = [],
   linearIssues = { issues: [] },
   projectProfiles = {},
+  pipelineManifests = {},
 }) {
   const profileMap = new Map();
   if (Array.isArray(projectProfiles)) {
@@ -50,7 +60,7 @@ export function buildAutoDispatchQueue({
     }
   };
 
-  // 1. Open GitHub PRs
+  // 1. Open GitHub PRs (Multi-Axis Code & Outcome Review)
   for (const domain of domains) {
     const gh = ghMap.get(domain.id);
     const profile = profileMap.get(domain.id) || domain;
@@ -66,6 +76,8 @@ export function buildAutoDispatchQueue({
     const lessonFile = profile.hasLessonMemory
       ? profile.lessonFile
       : profile.lessonFile || domain.lessonFile || null;
+    const externalDocs = profile.externalDocs || domain.externalDocs || [];
+    const verificationSkill = profile.verificationSkill || domain.verificationSkill || null;
 
     for (const pr of openPRs) {
       matchGhNumbers(pr.title);
@@ -105,9 +117,12 @@ export function buildAutoDispatchQueue({
 
       queue.push({
         action: 'OUTCOME_REVIEW_PR',
+        stageId: 'STAGE_4_REVIEW',
         autonomyLevel: 'L3',
         worker: 'pro-coder',
         modelTier: profile.defaultModelTier || domain.defaultModelTier || 'pro',
+        thinkingEffort: 'high',
+        preferredModelSeries: 'argon-or-carbon',
         domainId: domain.id,
         title: pr.title,
         url: pr.url,
@@ -117,11 +132,13 @@ export function buildAutoDispatchQueue({
         standardsFiles,
         linkedLinearId,
         lessonFile,
+        externalDocs,
+        verificationSkill,
       });
     }
   }
 
-  // 2. Active Linear Issues (In Progress or Todo) not covered by an open PR
+  // 2. Active Linear Issues (In Progress or Todo) staged along the Research Funnel
   for (const issue of allLinearIssues) {
     if (coveredLinearIds.has(issue.id)) continue;
     const isStarted = issue.status === 'In Progress' || issue.statusType === 'started';
@@ -145,22 +162,86 @@ export function buildAutoDispatchQueue({
     const lessonFile = profile.hasLessonMemory
       ? profile.lessonFile
       : profile.lessonFile || domain?.lessonFile || null;
+    const externalDocs = profile.externalDocs || domain?.externalDocs || [];
+    const verificationSkill = profile.verificationSkill || domain?.verificationSkill || null;
 
-    queue.push({
-      action: isOnboarded ? 'IMPLEMENT_TICKET_BRANCH_PR' : 'BOOTSTRAP_DOMAIN_WORKSPACE',
-      autonomyLevel: 'L3',
-      worker: 'pro-coder',
-      modelTier: profile.defaultModelTier || domain?.defaultModelTier || 'pro',
-      domainId: issue.domainId || 'OS',
-      ticketId: issue.id,
-      priority: issue.priority,
-      priorityName: issue.priorityName,
-      title: issue.title,
-      branch: issue.gitBranchName || null,
-      verifyCommand,
-      standardsFiles,
-      lessonFile,
-    });
+    const manifest =
+      (pipelineManifests && (pipelineManifests[issue.id] || pipelineManifests[issue.ticketId])) ||
+      null;
+
+    if (!isOnboarded) {
+      queue.push({
+        action: 'BOOTSTRAP_DOMAIN_WORKSPACE',
+        stageId: null,
+        autonomyLevel: 'L3',
+        worker: 'pro-coder',
+        modelTier: profile.defaultModelTier || domain?.defaultModelTier || 'pro',
+        thinkingEffort: 'medium',
+        preferredModelSeries: 'argon-or-carbon',
+        domainId: issue.domainId || 'OS',
+        ticketId: issue.id,
+        priority: issue.priority,
+        priorityName: issue.priorityName,
+        title: issue.title,
+        branch: issue.gitBranchName || null,
+        verifyCommand,
+        standardsFiles,
+        lessonFile,
+        externalDocs,
+        verificationSkill,
+      });
+    } else {
+      let action;
+      let stageId;
+      let autonomyLevel = 'L3';
+      let worker = 'pro-coder';
+      let modelTier = profile.defaultModelTier || domain?.defaultModelTier || 'pro';
+      let thinkingEffort = 'medium';
+      let preferredModelSeries = 'argon-or-carbon';
+
+      if (manifest?.awaitingExecutiveDecision) {
+        action = manifest.executiveGate || 'GATE_1_EXECUTIVE_ALIGNMENT';
+        stageId = manifest.currentStage || 'STAGE_1_CONTEXT';
+        autonomyLevel = 'L4';
+        worker = 'sous';
+        modelTier = 'pro';
+        thinkingEffort = 'medium';
+        preferredModelSeries = 'argon-or-carbon';
+      } else {
+        stageId = manifest?.currentStage || 'STAGE_1_CONTEXT';
+        action = stageId;
+        const stageDef = PIPELINE_STAGES[stageId];
+        if (stageDef) {
+          modelTier = stageDef.modelTier || modelTier;
+          thinkingEffort = stageDef.thinkingEffort || thinkingEffort;
+          preferredModelSeries = stageDef.preferredModelSeries || preferredModelSeries;
+          if (stageId === 'STAGE_6_RELEASE') {
+            autonomyLevel = 'L4';
+          }
+        }
+      }
+
+      queue.push({
+        action,
+        stageId,
+        autonomyLevel,
+        worker,
+        modelTier,
+        thinkingEffort,
+        preferredModelSeries,
+        domainId: issue.domainId || 'OS',
+        ticketId: issue.id,
+        priority: issue.priority,
+        priorityName: issue.priorityName,
+        title: issue.title,
+        branch: issue.gitBranchName || null,
+        verifyCommand,
+        standardsFiles,
+        lessonFile,
+        externalDocs,
+        verificationSkill,
+      });
+    }
   }
 
   // 3. Unlinked Open GitHub Issues in Onboarded Domains
@@ -178,15 +259,59 @@ export function buildAutoDispatchQueue({
     const lessonFile = profile.hasLessonMemory
       ? profile.lessonFile
       : profile.lessonFile || domain.lessonFile || null;
+    const externalDocs = profile.externalDocs || domain.externalDocs || [];
+    const verificationSkill = profile.verificationSkill || domain.verificationSkill || null;
 
     for (const ghIssue of openIssues) {
       if (coveredGhIssueNumbers.has(ghIssue.number)) continue;
+      const ghKey = `GH-${ghIssue.number}`;
+      const manifest =
+        (pipelineManifests &&
+          (pipelineManifests[ghKey] || pipelineManifests[String(ghIssue.number)])) ||
+        null;
+
+      let action;
+      let stageId;
+      let autonomyLevel = 'L3';
+      let worker = 'pro-coder';
+      let modelTier = profile.defaultModelTier || domain.defaultModelTier || 'pro';
+      let thinkingEffort = 'medium';
+      let preferredModelSeries = 'argon-or-carbon';
+
+      if (manifest?.awaitingExecutiveDecision) {
+        action = manifest.executiveGate || 'GATE_1_EXECUTIVE_ALIGNMENT';
+        stageId = manifest.currentStage || 'STAGE_1_CONTEXT';
+        autonomyLevel = 'L4';
+        worker = 'sous';
+      } else if (manifest?.currentStage) {
+        stageId = manifest.currentStage;
+        action = stageId;
+        const stageDef = PIPELINE_STAGES[stageId];
+        if (stageDef) {
+          modelTier = stageDef.modelTier || modelTier;
+          thinkingEffort = stageDef.thinkingEffort || thinkingEffort;
+          preferredModelSeries = stageDef.preferredModelSeries || preferredModelSeries;
+          if (stageId === 'STAGE_6_RELEASE') autonomyLevel = 'L4';
+        }
+      } else {
+        stageId = 'STAGE_1_CONTEXT';
+        action = 'STAGE_1_CONTEXT';
+        const stageDef = PIPELINE_STAGES.STAGE_1_CONTEXT;
+        if (stageDef) {
+          modelTier = stageDef.modelTier || modelTier;
+          thinkingEffort = stageDef.thinkingEffort || thinkingEffort;
+          preferredModelSeries = stageDef.preferredModelSeries || preferredModelSeries;
+        }
+      }
 
       queue.push({
-        action: 'TRIAGE_OR_IMPLEMENT_GH_ISSUE',
-        autonomyLevel: 'L3',
-        worker: 'pro-coder',
-        modelTier: profile.defaultModelTier || domain.defaultModelTier || 'pro',
+        action,
+        stageId,
+        autonomyLevel,
+        worker,
+        modelTier,
+        thinkingEffort,
+        preferredModelSeries,
         domainId: domain.id,
         githubIssueNumber: ghIssue.number,
         title: ghIssue.title,
@@ -194,6 +319,8 @@ export function buildAutoDispatchQueue({
         verifyCommand,
         standardsFiles,
         lessonFile,
+        externalDocs,
+        verificationSkill,
       });
     }
   }
@@ -209,15 +336,21 @@ export function buildAutoDispatchQueue({
       return (a.prNumber || 0) - (b.prNumber || 0);
     }
 
-    if (catA === 2 || catA === 4) {
-      const pDiff = normPriority(a.priority) - normPriority(b.priority);
-      if (pDiff !== 0) return pDiff;
-      return (a.ticketId || '').localeCompare(b.ticketId || '');
-    }
+    if (catA === 2 || catA === 3 || catA === 5) {
+      // Linear items before unlinked GitHub issues
+      if (a.ticketId && !b.ticketId) return -1;
+      if (!a.ticketId && b.ticketId) return 1;
 
-    if (catA === 3) {
-      if (a.domainId !== b.domainId) return a.domainId.localeCompare(b.domainId);
-      return (a.githubIssueNumber || 0) - (b.githubIssueNumber || 0);
+      if (a.ticketId && b.ticketId) {
+        const pDiff = normPriority(a.priority) - normPriority(b.priority);
+        if (pDiff !== 0) return pDiff;
+        return (a.ticketId || '').localeCompare(b.ticketId || '');
+      }
+
+      if (a.githubIssueNumber && b.githubIssueNumber) {
+        if (a.domainId !== b.domainId) return a.domainId.localeCompare(b.domainId);
+        return (a.githubIssueNumber || 0) - (b.githubIssueNumber || 0);
+      }
     }
 
     return 0;
@@ -243,6 +376,7 @@ export function reduceStationSnapshot({
   autoPromoted = [],
   syncResult = { changed: false, copiedFiles: [], unchangedFiles: [] },
   projectProfiles = [],
+  pipelineManifests = {},
 }) {
   const gitMap = new Map(gitStatuses.map((s) => [s.domainId, s]));
   const ghMap = new Map(githubStatuses.map((s) => [s.domainId, s]));
@@ -307,6 +441,7 @@ export function reduceStationSnapshot({
     githubStatuses,
     linearIssues,
     projectProfiles: profMap,
+    pipelineManifests,
   });
 
   return {
@@ -315,6 +450,7 @@ export function reduceStationSnapshot({
     osIssues,
     totalLinearIssues: linearIssues.totalIssues || (linearIssues.issues ? linearIssues.issues.length : 0),
     autoDispatchQueue,
+    pipelineManifests,
     pendingProposals: reportData.pendingProposals || [],
     autoPromoted,
     recentReportsCount: (reportData.reports || []).length,
@@ -389,14 +525,14 @@ export function renderBriefingMarkdown(snapshot) {
   }
   lines.push('');
 
-  lines.push('## Autonomous Dispatch Queue (Outer Loop · L3)');
+  lines.push('## Autonomous Dispatch Queue (Outer Loop · Research Funnel)');
   lines.push('');
   const queue = snapshot.autoDispatchQueue || [];
   if (queue.length === 0) {
-    lines.push('No pending L3 items in dispatch queue. All domains and repositories are clear.');
+    lines.push('No pending items in dispatch queue. All domains and repositories are clear.');
   } else {
     lines.push(
-      '| Domain | Action | Item / Target | Worker / Tier | Verification Gate | Discovered Standards | Lesson Memory |'
+      '| Domain | Stage / Action | Item / Target | Model & Effort | Gate / Verification | Standards & Docs | Lesson Memory |'
     );
     lines.push('|---|---|---|---|---|---|---|');
     for (const item of queue) {
@@ -404,19 +540,23 @@ export function renderBriefingMarkdown(snapshot) {
       if (item.action === 'OUTCOME_REVIEW_PR') {
         const link = item.linkedLinearId ? ` (${item.linkedLinearId})` : '';
         targetDesc = `PR #${item.prNumber}: ${item.title}${link}`;
-      } else if (item.action === 'TRIAGE_OR_IMPLEMENT_GH_ISSUE') {
+      } else if (item.githubIssueNumber) {
         targetDesc = `GitHub #${item.githubIssueNumber}: ${item.title}`;
       } else {
         targetDesc = `**${item.ticketId}** [${item.priorityName || 'Normal'}]: ${item.title}`;
       }
-      const standardsDesc =
-        Array.isArray(item.standardsFiles) && item.standardsFiles.length > 0
-          ? item.standardsFiles.map((s) => `\`${s}\``).join(', ')
-          : 'none';
+      const standardsList = (item.standardsFiles || []).map((s) => `\`${s}\``);
+      const docsList = (item.externalDocs || []).map((d) => `[docs](${d})`);
+      const standardsDesc = [...standardsList, ...docsList].join(', ') || 'none';
       const lessonDesc = item.lessonFile ? `\`${item.lessonFile}\`` : 'none';
-      const gate = 'project-standards-tests-and-outcome-review';
+      const effortDesc = item.thinkingEffort ? ` / \`${item.thinkingEffort}\`` : '';
+      const modelEffortDesc = `${item.worker} (\`${item.modelTier}\`${effortDesc})`;
+      const gateDesc =
+        item.autonomyLevel === 'L4'
+          ? `\`${item.action}\` (Executive Gate)`
+          : '`project-standards-tests-and-outcome-review`';
       lines.push(
-        `| ${item.domainId} | \`${item.action}\` | ${targetDesc} | ${item.worker} (\`${item.modelTier}\`) | \`${gate}\` | ${standardsDesc} | ${lessonDesc} |`
+        `| ${item.domainId} | \`${item.action}\` | ${targetDesc} | ${modelEffortDesc} | ${gateDesc} | ${standardsDesc} | ${lessonDesc} |`
       );
     }
   }

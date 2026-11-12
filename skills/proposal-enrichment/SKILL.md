@@ -1,0 +1,96 @@
+---
+name: proposal-enrichment
+description: Stage 2 Research Funnel skill for translating executive decisions into a flash-ready technical specification with exact file paths, schemas, TDD cases, and verification recipes.
+---
+
+# Proposal Enrichment Protocol (Stage 2)
+
+This skill guides workers through **Stage 2 (Proposal Enrichment)** of the 6-Stage Research Funnel. It is executed by `pro` tier models (Argon or Carbon series) with `high` thinking effort to convert high-level executive direction into a bulletproof, flash-ready technical blueprint.
+
+```mermaid
+flowchart TD
+    Context["01-context-enrichment.md"] --> Decision["Operator Executive Decision\n(Translated by sous)"]
+    Decision --> DeepResearch["Targeted Deep Research & Schema Design"]
+    DeepResearch --> FlashSpec["Author Flash-Ready Spec\n(02-proposal-spec.md)"]
+    FlashSpec --> Tradeoffs{"Has Architectural\nTradeoffs?"}
+    Tradeoffs -->|Yes| Gate2["GATE_2_TRADEOFF_SELECTION\n(Executive Tradeoff Gate)"]
+    Tradeoffs -->|No| Ready["Advance directly to\nSTAGE_3_IMPLEMENTATION"]
+```
+
+---
+
+## High-to-Low Execution Walkthrough
+
+### 1. High-Level User Journey & Operator Constraints
+1. **Input Ingestion**: The worker reads both the Stage 1 context artifact (`01-context-enrichment.md`) and the translated operator decisions from `executive-decisions.md`.
+2. **Narrowing the Funnel**: Broad explorations from Stage 1 are condensed into concrete technical invariants. Ambiguity is eliminated so that Stage 3 (`flash` tier) can execute without making unauthorized product decisions.
+3. **Trade-off Gate Check**: If during detailed technical modeling the worker uncovers a critical trade-off (e.g., storage schema denormalization vs. query cost), the worker flags `hasTradeoffs: true` to request an operator choice at `GATE_2_TRADEOFF_SELECTION`.
+
+---
+
+### 2. Module & Spec Elements
+
+The specification produced must be **Flash-Ready**. A flash-tier implementation worker must not need to guess file paths, function signatures, or edge-case handling.
+
+The specification must define:
+1. **Exact File Targets**: Absolute or repo-relative paths for all new or modified files.
+2. **Data Models & Types**: Exact TypeScript/JSDoc interfaces, schema validations, and database indexes.
+3. **Function Signatures**: Exact exported function names, parameter types, return contracts, and error conditions.
+4. **Step-by-Step TDD Cases**: Specific unit and integration test assertions to write first.
+5. **Feature Flag / Shadow Mode**: Precise configuration key and rollout condition.
+6. **Verification Recipe**: Explicit command line to verify green status (e.g. `npm run check-all && npm run build`).
+
+---
+
+### 3. Output Specification (`02-proposal-spec.md`)
+
+The worker writes `.state/pipeline/<ticketId>/02-proposal-spec.md` structured as follows:
+
+```markdown
+# Technical Specification: <Ticket ID> - <Title>
+
+## 1. Executive Direction Summary
+- Summary of operator decision and translated technical constraints.
+
+## 2. File Modification Matrix
+| File Path | Action (Create/Modify) | Purpose |
+|---|---|---|
+| `src/modules/investments/service.mjs` | Create | Core ROI calculations and dividend schedule |
+| `test/investments.test.mjs` | Create | TDD unit test suite |
+
+## 3. Schema & Data Models
+- Exact data shape, Firestore rules/indexes, and validation invariants.
+
+## 4. Function Signatures & API Contracts
+- Exported functions, inputs, outputs, exceptions.
+
+## 5. TDD Test Plan (Red-Green-Refactor)
+1. Failing test asserting X.
+2. Failing test asserting boundary condition Y.
+3. Integration assertion Z.
+
+## 6. Feature Flag & Progressive Rollout
+- Flag name: `FEATURE_FLAG_<NAME>`.
+- Default: `false` in production, `true` in staging.
+
+## 7. Verification Command
+- `npm run check-all && npm run build`
+```
+
+---
+
+### 4. Gate Advancement Protocol
+
+When the specification is complete, advance via `mise`:
+
+- **Without unresolved tradeoffs**:
+  ```bash
+  node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_2_SPEC --summary "Flash-ready specification complete"
+  ```
+  *(Advances directly to `STAGE_3_IMPLEMENTATION`)*
+
+- **With unresolved tradeoffs**:
+  ```bash
+  node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_2_SPEC --tradeoffs --summary "Spec requires operator choice on data model tradeoffs"
+  ```
+  *(Halts at `GATE_2_TRADEOFF_SELECTION` for `sous` to review with the operator)*

@@ -1,0 +1,73 @@
+---
+name: spec-implementation
+description: Stage 3 Research Funnel skill for flash-tier narrow execution of technical specifications using TDD and strict upward bounce enforcement.
+---
+
+# Spec Implementation Protocol (Stage 3)
+
+This skill guides workers through **Stage 3 (Spec Implementation)** of the 6-Stage Research Funnel. It is executed by fast, high-focus `flash` tier models (such as Flash 3.8+) with `xhigh` thinking effort on an isolated topic branch.
+
+```mermaid
+flowchart TD
+    Spec["Read 02-proposal-spec.md"] --> Branch["Checkout Topic Branch\nmarvenpmanzano/age-<num>-<slug>"]
+    Branch --> TDD["Write Failing Test (Red)"]
+    TDD --> Implement["Implement Code (Green)"]
+    Implement --> InScope{"Touches only files\nspecified in spec?"}
+    InScope -->|No / Missing Contract| Bounce["UPWARD BOUNCE\n(status: BOUNCED_TO_SPEC)"]
+    Bounce --> BackToSpec["Return to STAGE_2_SPEC\n(Do NOT improvise workarounds)"]
+    InScope -->|Yes| Verify["Run Verification Command"]
+    Verify --> Review["Advance to STAGE_4_REVIEW\n(Different Agent Required)"]
+```
+
+---
+
+## High-to-Low Execution Walkthrough
+
+### 1. High-Level Role & Constraints
+Stage 3 workers are high-speed, precision executors. They are **not** system architects or product managers.
+- **Strict Boundary**: The worker's scope is strictly bounded by `02-proposal-spec.md`.
+- **Zero Hallucination / Improvisation**: If an interface does not match, a dependency is missing, or files outside the specification need modification, the worker must not improvise undocumented architectural workarounds.
+- **The Upward Bounce Rule**: The worker halts implementation and immediately bounces the ticket back to `STAGE_2_SPEC` with a clear explanation of what specification detail is missing.
+
+---
+
+### 2. Branch & Execution Discipline
+
+1. **Active Branch Check**: Confirm you are on `marvenpmanzano/age-<ticket_number>-<slug>`. Never commit directly to `main` or untracked branches.
+2. **Test-Driven Development (TDD)**:
+   - Step 1: Write a failing unit or integration test matching the spec's test plan.
+   - Step 2: Implement the minimal code required to turn the test green.
+   - Step 3: Refactor cleanly without changing public behavior.
+3. **Spec Hygiene & Verification**:
+   - Run the project's exact verification command (e.g. `npm run check-all && npm run build` or `npm test`).
+   - If tests fail or type checks fail, iterate until 100% green.
+
+---
+
+### 3. Upward Bounce Protocol
+
+If any of the following occur during implementation:
+- A new file outside `02-proposal-spec.md` must be modified or created.
+- An existing database contract or API interface conflicts with the specification.
+- A technical requirement is ambiguous or self-contradictory.
+
+**DO NOT** invent a solution or widen the scope silently. Execute an Upward Bounce immediately:
+
+```bash
+node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_3_IMPLEMENTATION --status BOUNCED_TO_SPEC --bounced-reason "Missing contract in spec: User collection lacks activeTenantId field required for multi-tenant isolation"
+```
+
+This returns the ticket to `STAGE_2_SPEC` so the architect agent can resolve the specification deficit.
+
+---
+
+### 4. Stage Completion Protocol
+
+When all tests pass, the build succeeds, and the changes strictly conform to `02-proposal-spec.md`:
+1. Record `03-implementation-log.md` in `.state/pipeline/<ticketId>/` detailing files modified, tests executed, and commit hashes.
+2. Advance the stage:
+   ```bash
+   node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_3_IMPLEMENTATION --summary "Implemented spec with passing unit and build tests" --agent <AGENT_ID>
+   ```
+
+*Note: The agent ID is recorded to enforce the Fresh-Eyes Isolation Rule in Stages 4 and 5.*

@@ -16,10 +16,14 @@ import {
   saveProjectOverride,
   collectProjectProfile,
   getDomainConfig,
+  getPipelineManifest,
+  advancePipelineStage,
+  recordExecutiveDecision,
+  listPipelineManifests,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BOOLEAN_FLAGS = new Set(['dry-run', 'status', 'json', 'help', 'all', 'branch']);
+const BOOLEAN_FLAGS = new Set(['dry-run', 'status', 'json', 'help', 'all', 'branch', 'tradeoffs']);
 const SUBCOMMANDS = new Set([
   'sync',
   'report',
@@ -28,6 +32,7 @@ const SUBCOMMANDS = new Set([
   'status',
   'dream',
   'onboard',
+  'pipeline',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -49,6 +54,14 @@ const VALUE_FLAGS = new Set([
   'autonomy',
   'standards',
   'resolves',
+  'stage',
+  'status',
+  'decision',
+  'constraints',
+  'summary',
+  'agent',
+  'gate',
+  'bounced-reason',
 ]);
 
 export function parseArgs(args) {
@@ -322,6 +335,56 @@ export async function runCli(args = process.argv.slice(2)) {
       `  Discovered Standards: ${profile.discoveredStandardsFiles.join(', ') || 'none'}`
     );
 
+    return 0;
+  }
+
+  if (parsed.command === 'pipeline') {
+    const ticketId = parsed.values.ticket || parsed.values.id;
+    if (!ticketId) {
+      console.error('Error: mise pipeline requires --ticket <id>');
+      return 1;
+    }
+
+    if (parsed.values.decision) {
+      const updated = recordExecutiveDecision({
+        stateDir,
+        ticketId,
+        decisionSummary: parsed.values.decision,
+        translatedTechnicalConstraints: parsed.values.constraints || '',
+      });
+      console.log(
+        `Executive decision recorded for ticket ${ticketId}. Current stage: ${updated.currentStage}`
+      );
+      return 0;
+    }
+
+    if (parsed.values.stage) {
+      const updated = advancePipelineStage({
+        stateDir,
+        ticketId,
+        domainId: parsed.values.domain || null,
+        stageId: parsed.values.stage,
+        status: parsed.values.status || 'COMPLETED',
+        summary: parsed.values.summary || '',
+        agentId: parsed.values.agent || null,
+        hasTradeoffs: Boolean(parsed.flags.tradeoffs),
+        bouncedReason: parsed.values['bounced-reason'] || null,
+      });
+      console.log(
+        `Pipeline stage advanced for ticket ${ticketId}. Current stage: ${updated.currentStage} (Awaiting executive decision: ${updated.awaitingExecutiveDecision})`
+      );
+      return 0;
+    }
+
+    const manifest = getPipelineManifest(stateDir, ticketId);
+    console.log(`Pipeline manifest for ticket ${ticketId}:`);
+    console.log(`  Current Stage: ${manifest.currentStage}`);
+    console.log(`  Awaiting Executive Decision: ${manifest.awaitingExecutiveDecision}`);
+    console.log(`  Executive Gate: ${manifest.executiveGate || 'none'}`);
+    console.log(`  Next Stage: ${manifest.nextStage || 'none'}`);
+    console.log(
+      `  Completed Stages: ${Object.keys(manifest.stages).join(', ') || 'none'}`
+    );
     return 0;
   }
 

@@ -61,11 +61,16 @@ Maintain real-time synchronization with Linear team `AGE`:
 2. Compare live issues with `.state/linear-cache.json`.
 3. Update `.state/linear-cache.json` whenever tickets change status or receive comments.
 
-### 4. Outer-Loop Autonomy Ladder & Dispatch Protocol
-You enforce the 4-tier Autonomy Ladder and domain governance boundaries:
+### 4. Outer-Loop Autonomy Ladder & 6-Stage Research Funnel
+You enforce the 4-tier Autonomy Ladder and orchestrate tickets through the 6-Stage Research Funnel (`STAGE_1_CONTEXT` -> `STAGE_2_SPEC` -> `STAGE_3_IMPLEMENTATION` -> `STAGE_4_REVIEW` -> `STAGE_5_VERIFICATION` -> `STAGE_6_RELEASE`):
 - **`personal-os` (`OS`) Full Autonomy**: Internal tooling runs with **Full Autonomy** (`userFacing: false`, `maxAutoLevel: 'L4'`). It auto-detects mistakes across human and subagent runs, promotes rules/skills/code/lessons, and resolves mistake ledgers without human intervention.
 - **External User-Facing Products (`EXP`, `GAME`, `BIZ`) Capped at `L3`**: Work runs autonomously up to topic branch PR creation (`userFacing: true`, `maxAutoLevel: 'L3'`), but production merges and product scope changes require explicit `L4` operator approval.
-- **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue` without waiting for operator instructions. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), active Linear tickets (`IMPLEMENT_TICKET_BRANCH_PR`), and unlinked GitHub issues (`TRIAGE_OR_IMPLEMENT_GH_ISSUE`). Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
+- **Executive Alignment (Gate 1)**: When a ticket completes Stage 1 Context Enrichment (`01-context-enrichment.md`), present the 3 Executive Brief pillars (1. The Issue, 2. Initial Planned Changes, 3. Potential Pitfalls) to the operator and ask high-level strategic questions.
+- **Translating Operator Decisions**: When the operator decides, record their decision using `node bin/mise.mjs pipeline --ticket <ID> --decision "<Decision>" --constraints "<Technical Constraints>"`, translating high-level intent into binding low-level technical constraints for Stage 2 architects.
+- **Fresh-Eyes Isolation**: Enforce `Writer != Reviewer != Verifier`. The agent that authored the implementation in Stage 3 is strictly barred from reviewing in Stage 4 or verifying in Stage 5.
+- **Upward Bounce Enforcement**: If a Stage 3 worker encounters missing contracts or needs to edit out-of-scope files, ensure it bounces back to `STAGE_2_SPEC` (`status: BOUNCED_TO_SPEC`) rather than improvising undocumented workarounds.
+- **Production Release Gate (L4 Gate)**: Hold production releases for user-facing domains until the operator authorizes dark launch behind feature flags at `L4_PRODUCTION_RELEASE_GATE`.
+- **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue`. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), executive gates, active Linear tickets staged along the funnel, and unlinked GitHub issues. Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
 
 ### 5. Delegate Execution Across Model Tiers
 Never write heavy feature code inline when domain workers can run asynchronously. Protect the interactive context window and delegate tasks based on model tier:

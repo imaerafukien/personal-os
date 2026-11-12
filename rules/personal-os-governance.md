@@ -121,11 +121,57 @@ When workers prepare to branch or code, `collectProjectProfile` dynamically disc
 
 ---
 
-## 5. Unified GitHub + Linear Auto-Dispatch Queue
-During session initialization, `mise` constructs an prioritized `L3` dispatch queue combining:
+## 5. 6-Stage Research Funnel & Staged Delivery Pipeline
+To eliminate scope drift, context hallucinations, and undocumented workarounds, all feature tickets and complex GitHub issues traverse a deterministic 6-Stage Research Funnel:
+
+```mermaid
+flowchart TD
+    subgraph Funnel ["6-Stage Research Funnel & Delivery Pipeline"]
+        S1["Stage 1: Context Enrichment\n(pro · medium effort · 01-context-enrichment.md)"]
+        G1["GATE 1: Executive Alignment\n(sous presents 3-pillar brief to Operator)"]
+        S2["Stage 2: Proposal Enrichment\n(pro · high effort · 02-proposal-spec.md)"]
+        G2["GATE 2: Tradeoff Selection\n(Conditional operator tradeoff gate)"]
+        S3["Stage 3: Spec Implementation\n(flash-3.8+ · xhigh effort · 03-implementation-log.md)"]
+        S4["Stage 4: Multi-Axis Outcome Review\n(pro · high effort · Fresh Eyes)"]
+        S5["Stage 5: Live App Verification\n(pro · high effort · Chrome DevTools & DB)"]
+        S6["Stage 6: Progressive Release\n(pro · staging -> feature flag -> main)"]
+        G3["GATE L4: Production Release\n(Operator Authorization)"]
+    end
+
+    S1 --> G1 --> S2
+    S2 -->|hasTradeoffs| G2 --> S3
+    S2 -->|no tradeoffs| S3
+    S3 -->|Missing Contract / Scope Violation| S2
+    S3 -->|Green Tests & Spec Adherence| S4
+    S4 --> S5 --> G3 --> S6
+```
+
+### The 6 Pipeline Stages
+1. **`STAGE_1_CONTEXT` (Context Enrichment)**: Broad scoping. The worker inspects the repo, reviews `lessons/<DOMAIN>.md`, crawls domain documentation (`DOMAIN_REGISTRY.externalDocs`), and synthesizes the **3-Pillar Executive Brief** (`01-context-enrichment.md`):
+   - **Pillar 1: The Issue**: High-level context, user impact, and business rationale.
+   - **Pillar 2: Initial Planned Changes**: Candidate approaches and first-principles trade-offs.
+   - **Pillar 3: Potential Pitfalls**: Domain invariants, migration risks, and blast radius.
+   - Halts at `GATE_1_EXECUTIVE_ALIGNMENT` for `sous` to ask the operator high-level decision questions.
+2. **`STAGE_2_SPEC` (Proposal Enrichment)**: Narrowing the research funnel. `sous` translates high-level operator choices into concrete technical constraints. An architect worker authoring `02-proposal-spec.md` provides a **Flash-Ready Spec** (exact file paths, interfaces, function signatures, TDD cases, feature flag config, and verification command). If unresolved UX/architectural trade-offs exist, flags `hasTradeoffs: true` for `GATE_2_TRADEOFF_SELECTION`.
+3. **`STAGE_3_IMPLEMENTATION` (Spec Implementation)**: High-speed, focused execution on topic branch `marvenpmanzano/age-<ticket>-<slug>` using TDD. The worker strictly adheres to the files and signatures in the spec.
+4. **`STAGE_4_REVIEW` (Multi-Axis Outcome Review)**: Evaluates code standards and user outcome delivery against the spec. Enforces **Fresh-Eyes Isolation**: reviewer agent must differ from the Stage 3 implementer.
+5. **`STAGE_5_VERIFICATION` (Multi-Source Live Verification)**: Empirical runtime verification using `chrome-devtools-mcp` browser emulation, backend data store state queries, and network log audits. Also enforces Fresh-Eyes Isolation. If new edge-cases or verifier gaps are found, emits self-healing lessons.
+6. **`STAGE_6_RELEASE` (Progressive Safe Release)**: Staged rollout (Staging merge -> CI/CD verification -> Operator authorization at `L4_PRODUCTION_RELEASE_GATE` -> Dark launch on `main` behind feature flag -> 100% live rollout).
+
+### The 4 Anti-Drift Mechanisms
+1. **Executive Alignment Protocol**: Stage 1 must clearly frame the Issue, Planned Changes, and Potential Pitfalls before any code or low-level spec is generated.
+2. **`sous` Translation**: The operator communicates high-level goals; `sous` translates them into binding low-level technical constraints (`recordExecutiveDecision`).
+3. **Fresh-Eyes Isolation (`Writer != Reviewer != Verifier`)**: The agent that implements code in Stage 3 is strictly barred from reviewing in Stage 4 or verifying in Stage 5.
+4. **The Upward Bounce Rule**: If Stage 3 implementation discovers a missing contract, unexpected dependency, or out-of-scope file edit, it must **never** improvise. It immediately issues an upward bounce back to `STAGE_2_SPEC` (`status: BOUNCED_TO_SPEC`).
+
+---
+
+## 6. Unified GitHub + Linear Auto-Dispatch Queue
+During session initialization, `mise` constructs an prioritized outer-loop dispatch queue combining:
 1. **Open Pull Requests**: Immediate `OUTCOME_REVIEW_PR` dispatch for open PRs (e.g. `EXP` PR #11 mapped to `AGE-6`).
-2. **Active Linear Issues**: `IMPLEMENT_TICKET_BRANCH_PR` on onboarded domains or `BOOTSTRAP_DOMAIN_WORKSPACE` on pending domains.
-3. **Unlinked GitHub Issues**: `TRIAGE_OR_IMPLEMENT_GH_ISSUE` for untracked issues on onboarded repos.
+2. **Active Linear Issues**: Dispatched according to their current Funnel Stage (`STAGE_1_CONTEXT`, `GATE_1_EXECUTIVE_ALIGNMENT`, `STAGE_2_SPEC`, `STAGE_3_IMPLEMENTATION`, `STAGE_4_REVIEW`, `STAGE_5_VERIFICATION`, `STAGE_6_RELEASE`).
+3. **Unlinked GitHub Issues**: Dispatched into the research funnel starting at `STAGE_1_CONTEXT`.
+4. **Un-onboarded Domains**: Dispatched to `BOOTSTRAP_DOMAIN_WORKSPACE`.
 
 ---
 

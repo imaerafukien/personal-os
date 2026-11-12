@@ -41,6 +41,11 @@ import {
   buildAutoDispatchQueue,
   OS_AUTONOMY_POLICY,
   resolveMistakes,
+  PIPELINE_STAGES,
+  getPipelineManifest,
+  advancePipelineStage,
+  recordExecutiveDecision,
+  listPipelineManifests,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -1039,13 +1044,17 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[0].branch, 'feat/issue-10-mobile-app-voice-flow');
     assert.equal(queue[0].worker, 'pro-coder');
 
-    // 2. Active Linear ticket on onboarded domain
-    assert.equal(queue[1].action, 'IMPLEMENT_TICKET_BRANCH_PR');
+    // 2. Active Linear ticket on onboarded domain defaults to STAGE_1_CONTEXT
+    assert.equal(queue[1].action, 'STAGE_1_CONTEXT');
+    assert.equal(queue[1].stageId, 'STAGE_1_CONTEXT');
     assert.equal(queue[1].domainId, 'EXP');
     assert.equal(queue[1].ticketId, 'AGE-7');
+    assert.equal(queue[1].thinkingEffort, 'medium');
+    assert.equal(queue[1].preferredModelSeries, 'argon-or-carbon');
 
-    // 3. Unlinked open GitHub issue (#13, since #10 is covered by PR 11 and #12 by AGE-7)
-    assert.equal(queue[2].action, 'TRIAGE_OR_IMPLEMENT_GH_ISSUE');
+    // 3. Unlinked open GitHub issue (#13) enters STAGE_1_CONTEXT
+    assert.equal(queue[2].action, 'STAGE_1_CONTEXT');
+    assert.equal(queue[2].stageId, 'STAGE_1_CONTEXT');
     assert.equal(queue[2].domainId, 'EXP');
     assert.equal(queue[2].githubIssueNumber, 13);
 
@@ -1075,7 +1084,7 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(snapshot.domains[0].projectProfile.onboarded, true);
 
     const briefing = renderBriefingMarkdown(snapshot);
-    assert.equal(briefing.includes('## Autonomous Dispatch Queue (Outer Loop · L3)'), true);
+    assert.equal(briefing.includes('## Autonomous Dispatch Queue (Outer Loop · Research Funnel)'), true);
   });
 
   it('buildSousPrompt stays under 500 characters and references the top dispatch queue item', () => {
@@ -1397,5 +1406,364 @@ describe('Closed-Loop Retrospect and Mistake-Learning Invariants', () => {
     assert.equal(content.includes('Leaf-Account Default Invariant'), true);
     assert.equal(content.includes('Mobile WebAudio Gesture Invariant'), true);
     assert.equal(content.includes('Spec Hygiene'), true);
+  });
+});
+
+describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
+  it('exports frozen PIPELINE_STAGES with expected 6 stages, order, model tiers, and gates', () => {
+    const stageKeys = Object.keys(PIPELINE_STAGES);
+    assert.deepEqual(stageKeys, [
+      'STAGE_1_CONTEXT',
+      'STAGE_2_SPEC',
+      'STAGE_3_IMPLEMENTATION',
+      'STAGE_4_REVIEW',
+      'STAGE_5_VERIFICATION',
+      'STAGE_6_RELEASE',
+    ]);
+    assert.equal(Object.isFrozen(PIPELINE_STAGES), true);
+
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.order, 1);
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.preferredModelSeries, 'argon-or-carbon');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'medium');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.gateName, 'GATE_1_EXECUTIVE_ALIGNMENT');
+
+    assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.order, 2);
+    assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.gateName, 'GATE_2_TRADEOFF_SELECTION');
+
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.order, 3);
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.modelTier, 'flash');
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.preferredModelSeries, 'flash-3.8+');
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.thinkingEffort, 'xhigh');
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.upwardBounceTo, 'STAGE_2_SPEC');
+
+    assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.order, 4);
+    assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.mustDifferFromStage, 'STAGE_3_IMPLEMENTATION');
+
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.order, 5);
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.mustDifferFromStage, 'STAGE_3_IMPLEMENTATION');
+
+    assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.order, 6);
+    assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.gateName, 'L4_PRODUCTION_RELEASE_GATE');
+  });
+
+  it('enriches DOMAIN_REGISTRY with externalDocs, verificationSkill, and requiredSkills', () => {
+    const exp = DOMAIN_REGISTRY.EXP;
+    assert.equal(exp.externalDocs.includes('https://adk.dev'), true);
+    assert.equal(exp.externalDocs.includes('https://firebase.google.com/docs'), true);
+    assert.equal(exp.verificationSkill, '.cursor/skills/verify-expense-tracker/SKILL.md');
+    assert.deepEqual(exp.requiredSkills, [
+      'context-enrichment',
+      'proposal-enrichment',
+      'spec-implementation',
+      'outcome-review',
+      'app-verification',
+      'progressive-release',
+    ]);
+
+    for (const domId of ['GAME', 'JOB', 'BIZ']) {
+      const d = DOMAIN_REGISTRY[domId];
+      assert.equal(Array.isArray(d.externalDocs), true);
+      assert.equal(typeof d.verificationSkill, 'string');
+      assert.equal(d.requiredSkills.includes('context-enrichment'), true);
+    }
+  });
+
+  it('manages pipeline manifest lifecycle: default manifest, stage advancement, and executive decision', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-test-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+
+      // 1. Initial default manifest
+      const initial = getPipelineManifest(stateDir, 'AGE-7');
+      assert.equal(initial.ticketId, 'AGE-7');
+      assert.equal(initial.currentStage, 'STAGE_1_CONTEXT');
+      assert.equal(initial.awaitingExecutiveDecision, false);
+      assert.equal(initial.executiveGate, null);
+
+      // 2. Advance STAGE_1_CONTEXT with artifact
+      const afterStage1 = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        domainId: 'EXP',
+        stageId: 'STAGE_1_CONTEXT',
+        summary: 'Completed context enrichment',
+        artifactContent: '# 01 Context Enrichment\nDetails here...',
+      });
+
+      assert.equal(afterStage1.awaitingExecutiveDecision, true);
+      assert.equal(afterStage1.executiveGate, 'GATE_1_EXECUTIVE_ALIGNMENT');
+      assert.equal(afterStage1.nextStage, 'STAGE_2_SPEC');
+      const artifactPath = path.join(stateDir, 'pipeline', 'AGE-7', '01-context-enrichment.md');
+      assert.equal(fs.existsSync(artifactPath), true);
+      assert.equal(fs.readFileSync(artifactPath, 'utf8').includes('01 Context Enrichment'), true);
+
+      // 3. Record Executive Decision
+      const afterDecision1 = recordExecutiveDecision({
+        stateDir,
+        ticketId: 'AGE-7',
+        decisionSummary: 'Proceed with Approach B (Offline First)',
+        translatedTechnicalConstraints: 'Must keep all calculation logic synchronous in IndexedDB',
+      });
+
+      assert.equal(afterDecision1.awaitingExecutiveDecision, false);
+      assert.equal(afterDecision1.currentStage, 'STAGE_2_SPEC');
+      assert.equal(afterDecision1.executiveGate, null);
+      const decisionsPath = path.join(stateDir, 'pipeline', 'AGE-7', 'executive-decisions.md');
+      assert.equal(fs.existsSync(decisionsPath), true);
+      const decContent = fs.readFileSync(decisionsPath, 'utf8');
+      assert.equal(decContent.includes('Approach B (Offline First)'), true);
+      assert.equal(decContent.includes('IndexedDB'), true);
+
+      // 4. Advance STAGE_2_SPEC without tradeoffs directly to STAGE_3_IMPLEMENTATION
+      const afterStage2 = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_2_SPEC',
+        summary: 'Proposal spec completed without tradeoffs',
+        hasTradeoffs: false,
+      });
+
+      assert.equal(afterStage2.currentStage, 'STAGE_3_IMPLEMENTATION');
+      assert.equal(afterStage2.awaitingExecutiveDecision, false);
+
+      // 5. Check listPipelineManifests
+      const manifests = listPipelineManifests(stateDir);
+      assert.equal(Boolean(manifests['AGE-7']), true);
+      assert.equal(manifests['AGE-7'].currentStage, 'STAGE_3_IMPLEMENTATION');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('advances STAGE_2_SPEC with hasTradeoffs to GATE_2_TRADEOFF_SELECTION', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-tradeoff-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        domainId: 'EXP',
+        stageId: 'STAGE_1_CONTEXT',
+      });
+      recordExecutiveDecision({
+        stateDir,
+        ticketId: 'AGE-7',
+        decisionSummary: 'Approved',
+      });
+
+      const afterStage2 = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_2_SPEC',
+        hasTradeoffs: true,
+        summary: 'Tradeoff required between storage model A and B',
+      });
+
+      assert.equal(afterStage2.awaitingExecutiveDecision, true);
+      assert.equal(afterStage2.executiveGate, 'GATE_2_TRADEOFF_SELECTION');
+      assert.equal(afterStage2.nextStage, 'STAGE_3_IMPLEMENTATION');
+
+      // Operator decides tradeoff
+      const afterDecision = recordExecutiveDecision({
+        stateDir,
+        ticketId: 'AGE-7',
+        decisionSummary: 'Selected Model A',
+      });
+      assert.equal(afterDecision.currentStage, 'STAGE_3_IMPLEMENTATION');
+      assert.equal(afterDecision.awaitingExecutiveDecision, false);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces Upward Bounce rule when STAGE_3_IMPLEMENTATION encounters missing contracts', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-bounce-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_1_CONTEXT',
+      });
+      recordExecutiveDecision({ stateDir, ticketId: 'AGE-7', decisionSummary: 'OK' });
+      advancePipelineStage({ stateDir, ticketId: 'AGE-7', stageId: 'STAGE_2_SPEC' });
+
+      // Upward Bounce from Stage 3 back to Stage 2
+      const bounced = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        status: 'BOUNCED_TO_SPEC',
+        bouncedReason: 'Missing field in spec: User profile lacks activeTenantId',
+      });
+
+      assert.equal(bounced.currentStage, 'STAGE_2_SPEC');
+      assert.equal(bounced.awaitingExecutiveDecision, false);
+      assert.equal(bounced.stages.STAGE_3_IMPLEMENTATION.status, 'BOUNCED_TO_SPEC');
+      assert.equal(
+        bounced.stages.STAGE_3_IMPLEMENTATION.bouncedReason.includes('activeTenantId'),
+        true
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces Fresh-Eyes Isolation: Reviewer or Verifier agentId cannot match Stage 3 Implementer', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-fresh-eyes-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+
+      // Setup stage 3 with agentId 'agent-impl-001'
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        status: 'COMPLETED',
+        agentId: 'agent-impl-001',
+      });
+
+      // Stage 4 Review by SAME agent throws error
+      assert.throws(() => {
+        advancePipelineStage({
+          stateDir,
+          ticketId: 'AGE-7',
+          stageId: 'STAGE_4_REVIEW',
+          agentId: 'agent-impl-001',
+        });
+      }, /Fresh-eyes violation: Reviewer\/Verifier agentId cannot match Stage 3 Implementer agentId/);
+
+      // Stage 5 Verification by SAME agent throws error
+      assert.throws(() => {
+        advancePipelineStage({
+          stateDir,
+          ticketId: 'AGE-7',
+          stageId: 'STAGE_5_VERIFICATION',
+          agentId: 'agent-impl-001',
+        });
+      }, /Fresh-eyes violation: Reviewer\/Verifier agentId cannot match Stage 3 Implementer agentId/);
+
+      // Stage 4 Review by DIFFERENT agent succeeds
+      const reviewed = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_4_REVIEW',
+        agentId: 'agent-reviewer-002',
+      });
+      assert.equal(reviewed.currentStage, 'STAGE_5_VERIFICATION');
+
+      // Stage 5 Verification by DIFFERENT agent succeeds
+      const verified = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-7',
+        stageId: 'STAGE_5_VERIFICATION',
+        agentId: 'agent-verifier-003',
+      });
+      assert.equal(verified.currentStage, 'STAGE_6_RELEASE');
+      assert.equal(verified.awaitingExecutiveDecision, true);
+      assert.equal(verified.executiveGate, 'L4_PRODUCTION_RELEASE_GATE');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ships 5 new version-controlled skills with valid YAML frontmatter and Mermaid diagrams', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+    const requiredSkills = [
+      'context-enrichment',
+      'proposal-enrichment',
+      'spec-implementation',
+      'app-verification',
+      'progressive-release',
+    ];
+
+    for (const skillName of requiredSkills) {
+      const skillFile = path.join(repoRoot, 'skills', skillName, 'SKILL.md');
+      assert.equal(fs.existsSync(skillFile), true, `Missing skill file: ${skillName}`);
+      const content = fs.readFileSync(skillFile, 'utf8');
+      assert.equal(content.includes(`name: ${skillName}`), true);
+      assert.equal(content.includes('description:'), true);
+      assert.equal(content.includes('mermaid'), true);
+    }
+  });
+
+  it('buildAutoDispatchQueue integrates pipeline manifests and reflects executive gates', () => {
+    const domains = [DOMAIN_REGISTRY.EXP];
+    const projectProfiles = [
+      {
+        domainId: 'EXP',
+        onboarded: true,
+        discoveredStandardsFiles: ['CONTRIBUTING.md', 'SPECS.md'],
+        verifyCommand: 'npm test',
+        defaultModelTier: 'pro',
+      },
+    ];
+    const linearIssues = {
+      issues: [
+        {
+          id: 'AGE-7',
+          title: '[EXP] Implement Investment Requests & ROI analytics',
+          priority: 3,
+          priorityName: 'Medium',
+          status: 'Todo',
+          domainId: 'EXP',
+        },
+      ],
+      byDomain: {},
+    };
+
+    // When manifest is awaiting executive alignment
+    const pipelineManifests = {
+      'AGE-7': {
+        ticketId: 'AGE-7',
+        currentStage: 'STAGE_1_CONTEXT',
+        awaitingExecutiveDecision: true,
+        executiveGate: 'GATE_1_EXECUTIVE_ALIGNMENT',
+      },
+    };
+
+    const queue = buildAutoDispatchQueue({
+      domains,
+      linearIssues,
+      projectProfiles,
+      pipelineManifests,
+    });
+
+    assert.equal(queue.length, 1);
+    assert.equal(queue[0].action, 'GATE_1_EXECUTIVE_ALIGNMENT');
+    assert.equal(queue[0].autonomyLevel, 'L4');
+    assert.equal(queue[0].worker, 'sous');
+    assert.equal(queue[0].ticketId, 'AGE-7');
+  });
+
+  it('CLI parses pipeline command arguments correctly', () => {
+    const parsed = parseArgs([
+      'pipeline',
+      '--ticket',
+      'AGE-7',
+      '--stage',
+      'STAGE_1_CONTEXT',
+      '--tradeoffs',
+      '--decision',
+      'Approved Approach A',
+      '--constraints',
+      'Sync IndexedDB',
+    ]);
+
+    assert.equal(parsed.command, 'pipeline');
+    assert.equal(parsed.values.ticket, 'AGE-7');
+    assert.equal(parsed.values.stage, 'STAGE_1_CONTEXT');
+    assert.equal(parsed.flags.tradeoffs, true);
+    assert.equal(parsed.values.decision, 'Approved Approach A');
+    assert.equal(parsed.values.constraints, 'Sync IndexedDB');
   });
 });

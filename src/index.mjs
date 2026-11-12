@@ -10,6 +10,7 @@ import {
   AUTONOMY_LADDER,
   MODEL_TIER_REGISTRY,
   OS_AUTONOMY_POLICY,
+  PIPELINE_STAGES,
   canAutoExecute,
   getDomainConfig,
 } from './domain/registry.mjs';
@@ -46,6 +47,12 @@ import {
   evaluatePolicyReplay,
   comparePoliciesOnReplay,
 } from './engine/dream-replay.mjs';
+import {
+  getPipelineManifest,
+  advancePipelineStage,
+  recordExecutiveDecision,
+  listPipelineManifests,
+} from './engine/pipeline.mjs';
 
 export {
   DOMAIN_REGISTRY,
@@ -56,6 +63,7 @@ export {
   AUTONOMY_LADDER,
   MODEL_TIER_REGISTRY,
   OS_AUTONOMY_POLICY,
+  PIPELINE_STAGES,
   canAutoExecute,
   getDomainConfig,
   syncAssetsToGlobal,
@@ -84,6 +92,10 @@ export {
   buildReplayWorldPool,
   evaluatePolicyReplay,
   comparePoliciesOnReplay,
+  getPipelineManifest,
+  advancePipelineStage,
+  recordExecutiveDecision,
+  listPipelineManifests,
 };
 
 function writeFileAtomically(filePath, content) {
@@ -136,6 +148,7 @@ export function buildStationSnapshot({
   const linearIssues = collectLinearStatus({ stateDir });
   const reportData = ingestWorkerReports(stateDir);
   const retrospectData = collectSessionRetrospect({ brainDir, stateDir, persistAck: !dryRun });
+  const pipelineManifests = listPipelineManifests(stateDir);
 
   const snapshot = reduceStationSnapshot({
     timestamp: new Date().toISOString(),
@@ -148,6 +161,7 @@ export function buildStationSnapshot({
     retrospectData,
     autoPromoted,
     syncResult,
+    pipelineManifests,
   });
 
   if (!dryRun) {
