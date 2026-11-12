@@ -32,6 +32,13 @@ import {
   buildReplayWorldPool,
   evaluatePolicyReplay,
   comparePoliciesOnReplay,
+  AUTONOMY_LADDER,
+  MODEL_TIER_REGISTRY,
+  canAutoExecute,
+  collectProjectProfile,
+  saveProjectOverride,
+  loadProjectOverrides,
+  buildAutoDispatchQueue,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -738,5 +745,384 @@ describe('Dream-RSI Replay Simulator and Monotonic Gate', () => {
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Outer-Loop Autonomy Ladder and Model-Tier Scaling Invariants', () => {
+  it('exports frozen AUTONOMY_LADDER with L1-L4 levels and exact gate definitions', () => {
+    assert.deepEqual(Object.keys(AUTONOMY_LADDER), ['L1', 'L2', 'L3', 'L4']);
+    assert.deepEqual(AUTONOMY_LADDER.L1, {
+      level: 'L1',
+      name: 'Auto-Observe & Triage',
+      autoExecute: true,
+      blastRadius: 'read-only',
+      verificationGate: 'none',
+    });
+    assert.deepEqual(AUTONOMY_LADDER.L2, {
+      level: 'L2',
+      name: 'Auto-Heal & Sync OS',
+      autoExecute: true,
+      blastRadius: 'personal-os-config-and-code',
+      verificationGate: 'unit-tests-and-dream-replay',
+    });
+    assert.deepEqual(AUTONOMY_LADDER.L3, {
+      level: 'L3',
+      name: 'Auto-Branch, Code, Verify & PR',
+      autoExecute: true,
+      blastRadius: 'isolated-topic-branch',
+      verificationGate: 'project-standards-tests-and-outcome-review',
+    });
+    assert.deepEqual(AUTONOMY_LADDER.L4, {
+      level: 'L4',
+      name: 'Executive Human Gate',
+      autoExecute: false,
+      blastRadius: 'production-merge-or-external',
+      verificationGate: 'human-approval',
+    });
+
+    assert.equal(Object.isFrozen(AUTONOMY_LADDER), true);
+    assert.equal(Object.isFrozen(AUTONOMY_LADDER.L1), true);
+    assert.equal(Object.isFrozen(AUTONOMY_LADDER.L4), true);
+  });
+
+  it('exports frozen MODEL_TIER_REGISTRY including flash, pro, and carbon', () => {
+    assert.deepEqual(Object.keys(MODEL_TIER_REGISTRY), ['flash', 'pro', 'carbon']);
+    assert.deepEqual(MODEL_TIER_REGISTRY.flash, {
+      tier: 'flash',
+      description: 'High-speed triage, scanning, and runtime failure audits',
+      autonomousMaxLevel: 'L2',
+    });
+    assert.deepEqual(MODEL_TIER_REGISTRY.pro, {
+      tier: 'pro',
+      description: 'Deep engineering, architecture, and outcome reviews',
+      autonomousMaxLevel: 'L3',
+    });
+    assert.deepEqual(MODEL_TIER_REGISTRY.carbon, {
+      tier: 'carbon',
+      description: 'Next-gen frontier reasoning for full-autonomy multi-repo orchestration',
+      autonomousMaxLevel: 'L3',
+    });
+
+    assert.equal(Object.isFrozen(MODEL_TIER_REGISTRY), true);
+    assert.equal(Object.isFrozen(MODEL_TIER_REGISTRY.carbon), true);
+  });
+
+  it('canAutoExecute returns true only when action level is within maxAutoLevel and autoExecute is true', () => {
+    assert.equal(canAutoExecute('L1'), true);
+    assert.equal(canAutoExecute('L2'), true);
+    assert.equal(canAutoExecute('L3'), true);
+    assert.equal(canAutoExecute('L4'), false); // L4 autoExecute is false
+    assert.equal(canAutoExecute('L3', 'L2'), false); // L3 > L2
+    assert.equal(canAutoExecute('L2', 'L2'), true);
+    assert.equal(canAutoExecute('L1', 'L1'), true);
+    assert.equal(canAutoExecute('L2', 'L1'), false);
+    assert.equal(canAutoExecute('UNKNOWN'), false);
+  });
+
+  it('enriches each domain in DOMAIN_REGISTRY with maxAutoLevel, standardsFiles, and verifyCommand', () => {
+    for (const domain of Object.values(DOMAIN_REGISTRY)) {
+      assert.equal(domain.maxAutoLevel, 'L3');
+      assert.equal(Array.isArray(domain.standardsFiles), true);
+      assert.equal(Object.isFrozen(domain.standardsFiles), true);
+      assert.equal(typeof domain.verifyCommand, 'string');
+    }
+
+    assert.deepEqual(DOMAIN_REGISTRY.EXP.standardsFiles, [
+      'CONTRIBUTING.md',
+      'SPECS.md',
+      'README.md',
+      'firestore.rules',
+    ]);
+    assert.equal(DOMAIN_REGISTRY.EXP.verifyCommand, 'npm run check-all && npm run build');
+
+    assert.deepEqual(DOMAIN_REGISTRY.GAME.standardsFiles, [
+      'GDD.md',
+      'CONTRIBUTING.md',
+      'README.md',
+    ]);
+    assert.equal(DOMAIN_REGISTRY.GAME.verifyCommand, 'npm test');
+
+    assert.deepEqual(DOMAIN_REGISTRY.JOB.standardsFiles, ['RUBRIC.md', 'README.md']);
+    assert.equal(DOMAIN_REGISTRY.JOB.verifyCommand, 'npm test');
+
+    assert.deepEqual(DOMAIN_REGISTRY.BIZ.standardsFiles, ['VALIDATION.md', 'README.md']);
+    assert.equal(DOMAIN_REGISTRY.BIZ.verifyCommand, 'npm test');
+  });
+});
+
+describe('Project Collector and Standards Discovery', () => {
+  it('persists and loads project overrides to .state/projects.json', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'proj-overrides-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      assert.deepEqual(loadProjectOverrides(stateDir), {});
+
+      const saved = saveProjectOverride(stateDir, 'GAME', {
+        localPath: 'C:/games/my-game',
+        verifyCommand: 'cargo test',
+        defaultModelTier: 'carbon',
+      });
+
+      assert.equal(saved.localPath, 'C:/games/my-game');
+      assert.equal(saved.verifyCommand, 'cargo test');
+      assert.equal(saved.defaultModelTier, 'carbon');
+
+      const loaded = loadProjectOverrides(stateDir);
+      assert.equal(loaded.GAME.verifyCommand, 'cargo test');
+      assert.equal(loaded.GAME.defaultModelTier, 'carbon');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('collectProjectProfile discovers present standards files and verifies commands for existing repos', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-repo-'));
+    try {
+      fs.writeFileSync(path.join(tempRepo, 'CONTRIBUTING.md'), '# Contributing');
+      fs.writeFileSync(path.join(tempRepo, 'README.md'), '# Readme');
+      fs.writeFileSync(
+        path.join(tempRepo, 'package.json'),
+        JSON.stringify({
+          scripts: {
+            lint: 'eslint .',
+            typecheck: 'tsc --noEmit',
+            'check-all': 'npm run lint && npm run typecheck',
+            build: 'vite build',
+          },
+        })
+      );
+
+      const profile = collectProjectProfile({
+        id: 'TEST_DOM',
+        name: 'Test Domain',
+        localPath: tempRepo,
+        standardsFiles: ['CONTRIBUTING.md', 'SPECS.md', 'README.md', 'firestore.rules'],
+        verifyCommand: 'npm run check-all && npm run build',
+        defaultModelTier: 'pro',
+      });
+
+      assert.equal(profile.onboarded, true);
+      assert.deepEqual(profile.discoveredStandardsFiles, ['CONTRIBUTING.md', 'README.md']);
+      assert.equal(profile.verifyCommand, 'npm run check-all && npm run build');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('collectProjectProfile returns onboarded: false when directory does not exist', () => {
+    const profile = collectProjectProfile({
+      id: 'MISSING',
+      name: 'Missing Domain',
+      localPath: 'C:/does/not/exist/domain-path',
+      standardsFiles: ['README.md'],
+      verifyCommand: 'npm test',
+      defaultModelTier: 'pro',
+    });
+
+    assert.equal(profile.onboarded, false);
+    assert.deepEqual(profile.discoveredStandardsFiles, []);
+  });
+});
+
+describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
+  it('buildAutoDispatchQueue generates prioritized items: PRs first, active tickets, unlinked GH issues, then bootstrap items', () => {
+    const domains = [
+      {
+        id: 'EXP',
+        name: 'Expense Tracker',
+        defaultModelTier: 'pro',
+        repoOwner: 'imaerafukien',
+        repoName: 'expense-tracker',
+        standardsFiles: ['CONTRIBUTING.md', 'README.md'],
+        verifyCommand: 'npm run check-all && npm run build',
+      },
+      {
+        id: 'GAME',
+        name: 'Game Dev',
+        defaultModelTier: 'pro',
+        repoOwner: 'imaerafukien',
+        repoName: 'game-dev',
+        standardsFiles: ['GDD.md', 'README.md'],
+        verifyCommand: 'npm test',
+      },
+    ];
+
+    const projectProfiles = {
+      EXP: {
+        domainId: 'EXP',
+        onboarded: true,
+        discoveredStandardsFiles: ['CONTRIBUTING.md', 'README.md'],
+        verifyCommand: 'npm run check-all && npm run build',
+        defaultModelTier: 'pro',
+      },
+      GAME: {
+        domainId: 'GAME',
+        onboarded: false,
+        discoveredStandardsFiles: [],
+        verifyCommand: 'npm test',
+        defaultModelTier: 'pro',
+      },
+    };
+
+    const githubStatuses = [
+      {
+        domainId: 'EXP',
+        openPullRequests: [
+          {
+            number: 11,
+            title: 'feat(mobile): add installable PWA (Closes #10)',
+            url: 'https://github.com/imaerafukien/expense-tracker/pull/11',
+            headRefName: 'feat/issue-10-mobile-app-voice-flow',
+          },
+        ],
+        openIssues: [
+          { number: 10, title: 'FEATURE REQUEST - Mobile App', url: 'https://github.com/.../10' },
+          { number: 12, title: 'Investment Requests', url: 'https://github.com/.../12' },
+          { number: 13, title: 'Debt & Receivables', url: 'https://github.com/.../13' },
+        ],
+      },
+      {
+        domainId: 'GAME',
+        openPullRequests: [],
+        openIssues: [],
+      },
+    ];
+
+    const linearIssues = {
+      issues: [
+        {
+          id: 'AGE-6',
+          title: '[EXP] Review and ship PR #11: Mobile PWA & 1-tap voice record bar (GitHub #10)',
+          priority: 2,
+          priorityName: 'High',
+          status: 'In Progress',
+          domainId: 'EXP',
+          gitBranchName: 'marvenpmanzano/age-6-exp-review-and-ship-pr-11',
+        },
+        {
+          id: 'AGE-7',
+          title: '[EXP] Implement Investment Requests & ROI analytics (GitHub #12 / SPECS F9)',
+          priority: 3,
+          priorityName: 'Medium',
+          status: 'Todo',
+          domainId: 'EXP',
+          gitBranchName: 'marvenpmanzano/age-7-exp-implement-investment-requests',
+        },
+        {
+          id: 'AGE-8',
+          title: '[GAME] Author vertical slice GDD and core gameplay loop prototype spec',
+          priority: 3,
+          priorityName: 'Medium',
+          status: 'Todo',
+          domainId: 'GAME',
+          gitBranchName: 'marvenpmanzano/age-8-game-author-vertical-slice-gdd',
+        },
+      ],
+      byDomain: {},
+    };
+
+    const queue = buildAutoDispatchQueue({
+      domains,
+      githubStatuses,
+      linearIssues,
+      projectProfiles,
+    });
+
+    assert.equal(queue.length, 4);
+
+    // 1. Open PR review
+    assert.equal(queue[0].action, 'OUTCOME_REVIEW_PR');
+    assert.equal(queue[0].domainId, 'EXP');
+    assert.equal(queue[0].linkedLinearId, 'AGE-6');
+    assert.equal(queue[0].branch, 'feat/issue-10-mobile-app-voice-flow');
+    assert.equal(queue[0].worker, 'pro-coder');
+
+    // 2. Active Linear ticket on onboarded domain
+    assert.equal(queue[1].action, 'IMPLEMENT_TICKET_BRANCH_PR');
+    assert.equal(queue[1].domainId, 'EXP');
+    assert.equal(queue[1].ticketId, 'AGE-7');
+
+    // 3. Unlinked open GitHub issue (#13, since #10 is covered by PR 11 and #12 by AGE-7)
+    assert.equal(queue[2].action, 'TRIAGE_OR_IMPLEMENT_GH_ISSUE');
+    assert.equal(queue[2].domainId, 'EXP');
+    assert.equal(queue[2].githubIssueNumber, 13);
+
+    // 4. Non-onboarded domain ticket triggers bootstrap
+    assert.equal(queue[3].action, 'BOOTSTRAP_DOMAIN_WORKSPACE');
+    assert.equal(queue[3].domainId, 'GAME');
+    assert.equal(queue[3].ticketId, 'AGE-8');
+  });
+
+  it('reduceStationSnapshot includes autoDispatchQueue and projectProfile, and briefing renders table', () => {
+    const snapshot = reduceStationSnapshot({
+      domains: [DOMAIN_REGISTRY.EXP],
+      gitStatuses: [{ domainId: 'EXP', exists: true, isClean: true, branch: 'main' }],
+      githubStatuses: [{ domainId: 'EXP', openPullRequests: [], openIssues: [] }],
+      linearIssues: { issues: [], byDomain: { EXP: [] } },
+      projectProfiles: [
+        {
+          domainId: 'EXP',
+          onboarded: true,
+          discoveredStandardsFiles: ['CONTRIBUTING.md', 'README.md'],
+          verifyCommand: 'npm run check-all && npm run build',
+        },
+      ],
+    });
+
+    assert.equal(Array.isArray(snapshot.autoDispatchQueue), true);
+    assert.equal(snapshot.domains[0].projectProfile.onboarded, true);
+
+    const briefing = renderBriefingMarkdown(snapshot);
+    assert.equal(briefing.includes('## Autonomous Dispatch Queue (Outer Loop · L3)'), true);
+  });
+
+  it('buildSousPrompt stays under 500 characters and references the top dispatch queue item', () => {
+    const mockSnapshot = {
+      domains: [DOMAIN_REGISTRY.EXP, DOMAIN_REGISTRY.GAME],
+      totalLinearIssues: 5,
+      pendingProposals: [],
+      autoDispatchQueue: [
+        {
+          domainId: 'EXP',
+          action: 'OUTCOME_REVIEW_PR',
+          branch: 'feat/issue-10-mobile-app-voice-flow',
+          linkedLinearId: 'AGE-6',
+        },
+      ],
+    };
+
+    const prompt = buildSousPrompt(mockSnapshot, 'Review PR 11 now');
+    assert.equal(prompt.length < 500, true);
+    assert.equal(prompt.includes('EXP'), true);
+    assert.equal(prompt.includes('OUTCOME_REVIEW_PR'), true);
+    assert.equal(prompt.includes('AGE-6'), true);
+  });
+});
+
+describe('CLI Onboard Subcommand', () => {
+  it('parses onboard subcommand and value flags correctly', () => {
+    const parsed = parseArgs([
+      'onboard',
+      '--domain',
+      'GAME',
+      '--path',
+      'C:/games/my-game',
+      '--verify',
+      'npm test',
+      '--model',
+      'carbon',
+      '--autonomy',
+      'L3',
+      '--standards',
+      'GDD.md,CONTRIBUTING.md',
+    ]);
+
+    assert.equal(parsed.command, 'onboard');
+    assert.equal(parsed.values.domain, 'GAME');
+    assert.equal(parsed.values.path, 'C:/games/my-game');
+    assert.equal(parsed.values.verify, 'npm test');
+    assert.equal(parsed.values.model, 'carbon');
+    assert.equal(parsed.values.autonomy, 'L3');
+    assert.equal(parsed.values.standards, 'GDD.md,CONTRIBUTING.md');
   });
 });

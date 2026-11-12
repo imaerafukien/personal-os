@@ -13,11 +13,22 @@ import {
   launchSousSession,
   buildReplayWorldPool,
   evaluatePolicyReplay,
+  saveProjectOverride,
+  collectProjectProfile,
+  getDomainConfig,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BOOLEAN_FLAGS = new Set(['dry-run', 'status', 'json', 'help', 'all', 'branch']);
-const SUBCOMMANDS = new Set(['sync', 'report', 'promote', 'retrospect', 'status', 'dream']);
+const SUBCOMMANDS = new Set([
+  'sync',
+  'report',
+  'promote',
+  'retrospect',
+  'status',
+  'dream',
+  'onboard',
+]);
 const VALUE_FLAGS = new Set([
   'repo-root',
   'session',
@@ -31,6 +42,12 @@ const VALUE_FLAGS = new Set([
   'id',
   'ticket',
   'goal',
+  'path',
+  'repo',
+  'verify',
+  'model',
+  'autonomy',
+  'standards',
 ]);
 
 export function parseArgs(args) {
@@ -231,6 +248,72 @@ export async function runCli(args = process.argv.slice(2)) {
         `Promoted ${proposalId} to ${result.targetPath}. Archived: ${result.archivedTo || 'pending sibling proposals remain'}.`
       );
     }
+    return 0;
+  }
+
+  if (parsed.command === 'onboard') {
+    const domainId =
+      parsed.values.domain ||
+      (parsed.values.ticket ? parsed.values.ticket.toUpperCase() : null);
+    if (!domainId) {
+      console.error(
+        'Usage: mise onboard --domain <EXP|GAME|JOB|BIZ> [--path <dir>] [--repo <slug>] [--verify <cmd>] [--model <flash|pro|carbon>] [--autonomy <L1|L2|L3|L4>] [--standards <f1,f2>] [--dry-run]'
+      );
+      return 1;
+    }
+
+    const baseConfig = getDomainConfig(domainId) || { id: domainId, name: domainId };
+    const override = {};
+
+    if (parsed.values.path) {
+      override.localPath = parsed.values.path;
+    }
+    if (parsed.values.repo) {
+      const parts = parsed.values.repo.split('/');
+      if (parts.length === 2) {
+        override.repoOwner = parts[0];
+        override.repoName = parts[1];
+      } else {
+        override.repoName = parsed.values.repo;
+      }
+    }
+    if (parsed.values.verify) {
+      override.verifyCommand = parsed.values.verify;
+    }
+    if (parsed.values.model) {
+      override.defaultModelTier = parsed.values.model;
+    }
+    if (parsed.values.autonomy) {
+      override.maxAutoLevel = parsed.values.autonomy;
+    }
+    if (parsed.values.standards) {
+      override.standardsFiles = parsed.values.standards
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+
+    const dryRun = Boolean(parsed.flags['dry-run']);
+    let profile;
+    if (!dryRun) {
+      saveProjectOverride(stateDir, domainId, override);
+      profile = collectProjectProfile(baseConfig, { stateDir });
+    } else {
+      profile = collectProjectProfile({ ...baseConfig, ...override }, { stateDir });
+    }
+
+    const prefix = dryRun ? '[DRY RUN] ' : '';
+    console.log(`${prefix}Project profile for ${domainId} (${profile.name}):`);
+    console.log(`  Onboarded: ${profile.onboarded}`);
+    console.log(`  Local Path: ${profile.localPath || 'n/a'}`);
+    console.log(`  Repo: ${profile.repoSlug || 'n/a'}`);
+    console.log(`  Model Tier: ${profile.defaultModelTier}`);
+    console.log(`  Max Autonomy: ${profile.maxAutoLevel}`);
+    console.log(`  Verify Command: ${profile.verifyCommand}`);
+    console.log(
+      `  Discovered Standards: ${profile.discoveredStandardsFiles.join(', ') || 'none'}`
+    );
+
     return 0;
   }
 

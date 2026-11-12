@@ -16,6 +16,71 @@ export const SIGNAL_KINDS = Object.freeze([
   'RECOMMENDATION',
 ]);
 
+export const AUTONOMY_LADDER = Object.freeze({
+  L1: Object.freeze({
+    level: 'L1',
+    name: 'Auto-Observe & Triage',
+    autoExecute: true,
+    blastRadius: 'read-only',
+    verificationGate: 'none',
+  }),
+  L2: Object.freeze({
+    level: 'L2',
+    name: 'Auto-Heal & Sync OS',
+    autoExecute: true,
+    blastRadius: 'personal-os-config-and-code',
+    verificationGate: 'unit-tests-and-dream-replay',
+  }),
+  L3: Object.freeze({
+    level: 'L3',
+    name: 'Auto-Branch, Code, Verify & PR',
+    autoExecute: true,
+    blastRadius: 'isolated-topic-branch',
+    verificationGate: 'project-standards-tests-and-outcome-review',
+  }),
+  L4: Object.freeze({
+    level: 'L4',
+    name: 'Executive Human Gate',
+    autoExecute: false,
+    blastRadius: 'production-merge-or-external',
+    verificationGate: 'human-approval',
+  }),
+});
+
+export const MODEL_TIER_REGISTRY = Object.freeze({
+  flash: Object.freeze({
+    tier: 'flash',
+    description: 'High-speed triage, scanning, and runtime failure audits',
+    autonomousMaxLevel: 'L2',
+  }),
+  pro: Object.freeze({
+    tier: 'pro',
+    description: 'Deep engineering, architecture, and outcome reviews',
+    autonomousMaxLevel: 'L3',
+  }),
+  carbon: Object.freeze({
+    tier: 'carbon',
+    description: 'Next-gen frontier reasoning for full-autonomy multi-repo orchestration',
+    autonomousMaxLevel: 'L3',
+  }),
+});
+
+const AUTONOMY_RANKS = Object.freeze({
+  L1: 1,
+  L2: 2,
+  L3: 3,
+  L4: 4,
+});
+
+export function canAutoExecute(actionLevel, maxAutoLevel = 'L3') {
+  const actionRank = AUTONOMY_RANKS[actionLevel];
+  const maxRank = AUTONOMY_RANKS[maxAutoLevel];
+  if (!actionRank || !maxRank) return false;
+  const ladderItem = AUTONOMY_LADDER[actionLevel];
+  if (!ladderItem || !ladderItem.autoExecute) return false;
+  return actionRank <= maxRank;
+}
+
 export const WORKER_REGISTRY = Object.freeze({
   sous: Object.freeze({
     id: 'sous',
@@ -58,10 +123,13 @@ export const DOMAIN_REGISTRY = Object.freeze({
     linearWorkspace: 'agentic-akaera',
     teamKey: 'AGE',
     defaultModelTier: 'pro',
+    maxAutoLevel: 'L3',
     repoOwner: 'imaerafukien',
     repoName: 'expense-tracker',
     localPath: path.posix.join(PROJECTS_ROOT, 'expense-tracker'),
     requiredSkills: Object.freeze(['tdd', 'code-review', 'outcome-review', 'gemini-api-dev']),
+    standardsFiles: Object.freeze(['CONTRIBUTING.md', 'SPECS.md', 'README.md', 'firestore.rules']),
+    verifyCommand: 'npm run check-all && npm run build',
   }),
   GAME: Object.freeze({
     id: 'GAME',
@@ -71,10 +139,13 @@ export const DOMAIN_REGISTRY = Object.freeze({
     linearWorkspace: 'agentic-akaera',
     teamKey: 'AGE',
     defaultModelTier: 'pro',
+    maxAutoLevel: 'L3',
     repoOwner: 'imaerafukien',
     repoName: 'game-dev',
     localPath: path.posix.join(PROJECTS_ROOT, 'game-dev'),
     requiredSkills: Object.freeze(['domain-modeling', 'tdd']),
+    standardsFiles: Object.freeze(['GDD.md', 'CONTRIBUTING.md', 'README.md']),
+    verifyCommand: 'npm test',
   }),
   JOB: Object.freeze({
     id: 'JOB',
@@ -84,10 +155,13 @@ export const DOMAIN_REGISTRY = Object.freeze({
     linearWorkspace: 'agentic-akaera',
     teamKey: 'AGE',
     defaultModelTier: 'pro',
+    maxAutoLevel: 'L3',
     repoOwner: 'imaerafukien',
     repoName: 'career',
     localPath: path.posix.join(PROJECTS_ROOT, 'career'),
     requiredSkills: Object.freeze(['domain-modeling', 'outcome-review']),
+    standardsFiles: Object.freeze(['RUBRIC.md', 'README.md']),
+    verifyCommand: 'npm test',
   }),
   BIZ: Object.freeze({
     id: 'BIZ',
@@ -97,10 +171,13 @@ export const DOMAIN_REGISTRY = Object.freeze({
     linearWorkspace: 'agentic-akaera',
     teamKey: 'AGE',
     defaultModelTier: 'pro',
+    maxAutoLevel: 'L3',
     repoOwner: 'imaerafukien',
     repoName: 'business',
     localPath: path.posix.join(PROJECTS_ROOT, 'business'),
     requiredSkills: Object.freeze(['domain-modeling']),
+    standardsFiles: Object.freeze(['VALIDATION.md', 'README.md']),
+    verifyCommand: 'npm test',
   }),
 });
 
