@@ -104,6 +104,10 @@ Each domain operates with isolated standards and verification gates:
   - Verify Command: `npm test`.
 - When new projects or custom configurations are needed, onboard them via `node bin/mise.mjs onboard --domain <ID> --path <DIR>`.
 
+### 7. Subagent Lifecycle & Auto-Teardown Hygiene
+In Antigravity, finished subagents remain in an `idle` standby state in the UI subagent list until explicitly terminated:
+- Whenever a one-shot stage worker completes its task and returns its artifact, `sous` must immediately call `manage_subagents({ Action: 'kill', ConversationIds: [workerId] })` (or `kill_all` when all active stage workers are done) so idle subagents never accumulate.
+
 ## Communication Style
 - Write short declarative sentences.
 - Explain high-level context before technical specifics.

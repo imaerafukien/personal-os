@@ -53,18 +53,6 @@ As an external user-facing product, `EXP` maintains user-facing product specs in
 
 ---
 
-## 4. Investment Financing Classification & 30-Day XIRR Guard Invariant
-
-### High Level Context
-In `EXP`, investment portfolio operations (`/investments`) interact directly with double-entry leaf accounts and periodic financial statements (`/insights`).
-
-### Technical Specifics & Mathematical Bounds
-- **Capital Event Sync & Non-Operating Financing Classification**: When capital contributions are logged against a leaf bank/cash account, the synchronized ledger transaction in `transactions` must be classified under non-operating financing flows (`category: "Investments"`). This ensures the GAAP Income Statement on `/insights` does NOT treat investment principal deposits as operating living expenses.
-- **30-Day XIRR Guard**: True annualized compound rate of return (money-weighted XIRR via Newton-Raphson) becomes mathematically volatile or diverges when holding duration is short (< 30 days). The engine strictly returns `null` and the UI renders a protective countdown badge (`"XIRR in 30d"`) to prevent misleading annualized figures.
-- **Atomic Category Cascade**: Renaming or recoloring an asset category in `investment_categories` atomically cascades `categoryName` to all associated holding documents in `investments` via Firestore batch write.
-
----
-
 ## 5. Verification Commands & Quality Gates
 - **Project Verification**: `npm run check-all && npm run build` (runs linting, TypeScript compiler, and Vite production bundle).
 - **Investment Calculator Tests**: `npx tsx --test test/roiCalculator.test.mjs` (proportional share allocation, crypto fractions, XIRR bounds, trailing 12m dividend yield).

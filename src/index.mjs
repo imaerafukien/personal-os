@@ -22,6 +22,7 @@ import {
   collectProjectProfile,
   saveProjectOverride,
   loadProjectOverrides,
+  graduateLesson,
 } from './collectors/project-collector.mjs';
 import {
   validateProposalTarget,
@@ -74,6 +75,7 @@ export {
   collectProjectProfile,
   saveProjectOverride,
   loadProjectOverrides,
+  graduateLesson,
   validateProposalTarget,
   writeWorkerReport,
   ingestWorkerReports,

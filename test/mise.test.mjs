@@ -46,6 +46,7 @@ import {
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
+  graduateLesson,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -1765,5 +1766,205 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
     assert.equal(parsed.flags.tradeoffs, true);
     assert.equal(parsed.values.decision, 'Approved Approach A');
     assert.equal(parsed.values.constraints, 'Sync IndexedDB');
+  });
+});
+
+describe('Domain Lesson Graduation Lifecycle and Engine', () => {
+  it('parses graduate subcommand and value flags correctly', () => {
+    const parsed = parseArgs([
+      'graduate',
+      '--domain',
+      'EXP',
+      '--lesson',
+      'Investment Financing Classification',
+      '--into',
+      'src/utils/roiCalculator.ts',
+      '--issue',
+      'AGE-7 / GitHub #12',
+      '--url',
+      'https://github.com/imaerafukien/expense-tracker/pull/18',
+      '--summary',
+      'Graduated into roiCalculator tests and InsightsPage',
+      '--dry-run',
+    ]);
+
+    assert.equal(parsed.command, 'graduate');
+    assert.equal(parsed.values.domain, 'EXP');
+    assert.equal(parsed.values.lesson, 'Investment Financing Classification');
+    assert.equal(parsed.values.into, 'src/utils/roiCalculator.ts');
+    assert.equal(parsed.values.issue, 'AGE-7 / GitHub #12');
+    assert.equal(parsed.values.url, 'https://github.com/imaerafukien/expense-tracker/pull/18');
+    assert.equal(parsed.values.summary, 'Graduated into roiCalculator tests and InsightsPage');
+    assert.equal(parsed.flags['dry-run'], true);
+  });
+
+  it('manages graduateLesson lifecycle: dry-run, section removal, archive creation, and profile integration', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-graduate-test-'));
+    try {
+      const lessonsDir = path.join(tempDir, 'lessons');
+      fs.mkdirSync(lessonsDir, { recursive: true });
+      const expLessonPath = path.join(lessonsDir, 'TEST.md');
+
+      const initialContent = `# TEST Domain Technical Lessons
+
+Intro text here.
+
+---
+
+## 1. First Invariant
+
+Details of first invariant.
+
+---
+
+## 2. Volatile Formula Invariant
+
+### High Level Context
+Short explanation of volatile formula.
+
+### Technical Specifics
+- Always guard when holding duration < 30 days.
+
+---
+
+## 3. Third Invariant
+
+Details of third invariant.
+`;
+      fs.writeFileSync(expLessonPath, initialContent, 'utf8');
+
+      // Dry run
+      const dryResult = graduateLesson({
+        repoRoot: tempDir,
+        domainId: 'TEST',
+        lessonTitle: 'Volatile Formula Invariant',
+        graduatedInto: 'src/calc.ts & test/calc.test.ts',
+        issueRef: 'AGE-99',
+        mergeUrl: 'https://github.com/example/pr/1',
+        dryRun: true,
+      });
+
+      assert.equal(dryResult.dryRun, true);
+      assert.equal(dryResult.sectionTitle, '2. Volatile Formula Invariant');
+      assert.equal(fs.readFileSync(expLessonPath, 'utf8'), initialContent);
+      assert.equal(fs.existsSync(path.join(tempDir, 'lessons', 'graduated', 'TEST.md')), false);
+
+      // Real execution
+      const result = graduateLesson({
+        repoRoot: tempDir,
+        domainId: 'TEST',
+        lessonTitle: 'volatile formula',
+        graduatedInto: 'src/calc.ts & test/calc.test.ts',
+        issueRef: 'AGE-99',
+        mergeUrl: 'https://github.com/example/pr/1',
+        summary: 'Codified into automated tests and guard badge.',
+      });
+
+      assert.equal(result.graduated, true);
+      assert.equal(result.sectionTitle, '2. Volatile Formula Invariant');
+
+      // Verify active file has section removed
+      const updatedActive = fs.readFileSync(expLessonPath, 'utf8');
+      assert.equal(updatedActive.includes('Volatile Formula Invariant'), false);
+      assert.equal(updatedActive.includes('1. First Invariant'), true);
+      assert.equal(updatedActive.includes('3. Third Invariant'), true);
+
+      // Verify graduated file has audit record
+      const graduatedFile = path.join(tempDir, 'lessons', 'graduated', 'TEST.md');
+      assert.equal(fs.existsSync(graduatedFile), true);
+      const graduatedContent = fs.readFileSync(graduatedFile, 'utf8');
+      assert.equal(graduatedContent.includes('## [Graduated] 2. Volatile Formula Invariant'), true);
+      assert.equal(
+        graduatedContent.includes('**Graduated Into (Permanent Lever)**: src/calc.ts & test/calc.test.ts'),
+        true
+      );
+      assert.equal(graduatedContent.includes('**Issue Reference**: AGE-99'), true);
+      assert.equal(
+        graduatedContent.includes('**Merge / PR Link**: https://github.com/example/pr/1'),
+        true
+      );
+      assert.equal(graduatedContent.includes('Always guard when holding duration < 30 days.'), true);
+
+      // Verify project profile integration
+      const profile = collectProjectProfile(
+        { id: 'TEST', name: 'Test Domain' },
+        { repoRoot: tempDir, stateDir: path.join(tempDir, '.state') }
+      );
+      assert.equal(profile.hasGraduatedLessons, true);
+      assert.equal(profile.graduatedLessonFile, 'lessons/graduated/TEST.md');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('throws helpful errors when active lesson file or section is not found', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-graduate-err-'));
+    try {
+      assert.throws(() => {
+        graduateLesson({
+          repoRoot: tempDir,
+          domainId: 'NONEXISTENT',
+          lessonTitle: 'Foo',
+          graduatedInto: 'bar.ts',
+          issueRef: 'AGE-1',
+          mergeUrl: 'http://example.com',
+        });
+      }, /Active lesson file not found/);
+
+      fs.mkdirSync(path.join(tempDir, 'lessons'), { recursive: true });
+      fs.writeFileSync(path.join(tempDir, 'lessons', 'EXIST.md'), '# Title\n\n## 1. Foo\nBar\n');
+
+      assert.throws(() => {
+        graduateLesson({
+          repoRoot: tempDir,
+          domainId: 'EXIST',
+          lessonTitle: 'Nonexistent Heading',
+          graduatedInto: 'bar.ts',
+          issueRef: 'AGE-1',
+          mergeUrl: 'http://example.com',
+        });
+      }, /No section matching "Nonexistent Heading" found/);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ships skills/lesson-graduation/SKILL.md with valid YAML frontmatter and Mermaid flowchart', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+    const skillPath = path.join(repoRoot, 'skills', 'lesson-graduation', 'SKILL.md');
+    assert.equal(fs.existsSync(skillPath), true, 'Missing skills/lesson-graduation/SKILL.md');
+    const content = fs.readFileSync(skillPath, 'utf8');
+    assert.equal(content.includes('name: lesson-graduation'), true);
+    assert.equal(content.includes('description:'), true);
+    assert.equal(content.includes('mermaid'), true);
+  });
+
+  it('verifies lessons/graduated/EXP.md contains graduated Section 4 record', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+    const graduatedPath = path.join(repoRoot, 'lessons', 'graduated', 'EXP.md');
+    assert.equal(fs.existsSync(graduatedPath), true, 'Missing lessons/graduated/EXP.md');
+    const content = fs.readFileSync(graduatedPath, 'utf8');
+    assert.equal(
+      content.includes('## [Graduated] 4. Investment Financing Classification & 30-Day XIRR Guard Invariant'),
+      true
+    );
+    assert.equal(content.includes('**Issue Reference**: AGE-7 / GitHub #12'), true);
+    assert.equal(
+      content.includes(
+        '**Merge / PR Link**: https://github.com/imaerafukien/expense-tracker/pull/18 (commit 202b2df)'
+      ),
+      true
+    );
+    assert.equal(content.includes('30-Day XIRR Guard'), true);
+
+    const activeExpPath = path.join(repoRoot, 'lessons', 'EXP.md');
+    const activeContent = fs.readFileSync(activeExpPath, 'utf8');
+    assert.equal(activeContent.includes('4. Investment Financing Classification'), false);
   });
 });

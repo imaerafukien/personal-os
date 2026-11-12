@@ -59,6 +59,11 @@ export function collectProjectProfile(
   const lessonPath = path.resolve(repoRoot, lessonRelative);
   const hasLessonMemory = fs.existsSync(lessonPath);
 
+  const graduatedLessonRelative =
+    merged.graduatedLessonFile || `lessons/graduated/${domain.id}.md`;
+  const graduatedLessonPath = path.resolve(repoRoot, graduatedLessonRelative);
+  const hasGraduatedLessons = fs.existsSync(graduatedLessonPath);
+
   let discoveredStandardsFiles = [];
   let packageScripts = null;
   let verifyCommand = merged.verifyCommand || null;
@@ -104,8 +109,166 @@ export function collectProjectProfile(
     packageScripts,
     hasLessonMemory,
     lessonFile: lessonRelative,
+    hasGraduatedLessons,
+    graduatedLessonFile: graduatedLessonRelative,
     userFacing: Boolean(merged.userFacing),
     requiresHumanGateFor: merged.requiresHumanGateFor || [],
     requiredSkills: merged.requiredSkills || [],
+  };
+}
+
+export function graduateLesson({
+  repoRoot = process.cwd(),
+  domainId,
+  lessonTitle,
+  graduatedInto,
+  issueRef,
+  mergeUrl,
+  summary = '',
+  dryRun = false,
+}) {
+  if (!domainId || typeof domainId !== 'string') {
+    throw new Error('domainId must be a non-empty string');
+  }
+  if (!lessonTitle || typeof lessonTitle !== 'string') {
+    throw new Error('lessonTitle must be a non-empty string');
+  }
+  if (!graduatedInto || typeof graduatedInto !== 'string') {
+    throw new Error('graduatedInto must be a non-empty string');
+  }
+  if (!issueRef || typeof issueRef !== 'string') {
+    throw new Error('issueRef must be a non-empty string');
+  }
+  if (!mergeUrl || typeof mergeUrl !== 'string') {
+    throw new Error('mergeUrl must be a non-empty string');
+  }
+
+  const activeRelPath = path.join('lessons', `${domainId}.md`);
+  const activeFullPath = path.resolve(repoRoot, activeRelPath);
+
+  if (!fs.existsSync(activeFullPath)) {
+    throw new Error(`Active lesson file not found: ${activeRelPath}`);
+  }
+
+  const activeContent = fs.readFileSync(activeFullPath, 'utf8');
+  const lines = activeContent.split(/\r?\n/);
+
+  const h2Matches = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^##\s+(.+)$/);
+    if (match) {
+      h2Matches.push({ lineIndex: i, title: match[1].trim() });
+    }
+  }
+
+  const needle = lessonTitle.trim().toLowerCase();
+  let targetMatch = h2Matches.find((h) => h.title.toLowerCase() === needle);
+  if (!targetMatch) {
+    targetMatch = h2Matches.find(
+      (h) =>
+        h.title.toLowerCase().includes(needle) ||
+        needle.includes(h.title.toLowerCase())
+    );
+  }
+
+  if (!targetMatch) {
+    throw new Error(`No section matching "${lessonTitle}" found in ${activeRelPath}`);
+  }
+
+  const matchIdx = h2Matches.indexOf(targetMatch);
+  const startLine = targetMatch.lineIndex;
+  const nextH2Line =
+    matchIdx + 1 < h2Matches.length ? h2Matches[matchIdx + 1].lineIndex : lines.length;
+
+  const bodyLines = lines.slice(startLine + 1, nextH2Line);
+
+  while (
+    bodyLines.length > 0 &&
+    (bodyLines[bodyLines.length - 1].trim() === '' ||
+      bodyLines[bodyLines.length - 1].trim() === '---')
+  ) {
+    bodyLines.pop();
+  }
+  while (bodyLines.length > 0 && bodyLines[0].trim() === '') {
+    bodyLines.shift();
+  }
+  const extractedContent = bodyLines.join('\n');
+
+  let deleteStart = startLine;
+  let deleteEnd = nextH2Line;
+
+  if (matchIdx === h2Matches.length - 1 && startLine > 0) {
+    let prevIdx = startLine - 1;
+    while (prevIdx >= 0 && lines[prevIdx].trim() === '') {
+      prevIdx--;
+    }
+    if (prevIdx >= 0 && lines[prevIdx].trim() === '---') {
+      deleteStart = prevIdx;
+    }
+  }
+
+  const newLines = [...lines.slice(0, deleteStart), ...lines.slice(deleteEnd)];
+  let updatedActiveContent = newLines.join('\n');
+
+  updatedActiveContent = updatedActiveContent
+    .replace(/(?:^|\n)---\s*\n(?:\s*\n)*---\s*(?=\n|$)/g, '\n---\n')
+    .replace(/\n---\s*$/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim() + '\n';
+
+  const graduatedRelPath = path.join('lessons', 'graduated', `${domainId}.md`);
+  const graduatedFullPath = path.resolve(repoRoot, graduatedRelPath);
+  const graduatedAt = new Date().toISOString();
+
+  const archiveEntry = [
+    '---',
+    '',
+    `## [Graduated] ${targetMatch.title}`,
+    '',
+    `- **Graduated At**: ${graduatedAt}`,
+    `- **Graduated Into (Permanent Lever)**: ${graduatedInto}`,
+    `- **Issue Reference**: ${issueRef}`,
+    `- **Merge / PR Link**: ${mergeUrl}`,
+    ...(summary ? [`- **Summary**: ${summary}`] : []),
+    '',
+    '### Original Lesson Content',
+    '',
+    extractedContent,
+    '',
+  ].join('\n');
+
+  let fullGraduatedContent;
+  if (fs.existsSync(graduatedFullPath)) {
+    const existingArchive = fs.readFileSync(graduatedFullPath, 'utf8').trim();
+    fullGraduatedContent = `${existingArchive}\n\n${archiveEntry}`;
+  } else {
+    const archiveHeader = [
+      `# Graduated Lessons & Codified Invariants: ${domainId}`,
+      '',
+      'This archive records domain lessons and invariants that have been permanently codified into automated tests, type definitions, rules, or core modules. They have graduated out of active prompt memory into machine-enforced levers.',
+      '',
+    ].join('\n');
+    fullGraduatedContent = `${archiveHeader}${archiveEntry}`;
+  }
+
+  if (!dryRun) {
+    fs.mkdirSync(path.dirname(graduatedFullPath), { recursive: true });
+    fs.writeFileSync(activeFullPath, updatedActiveContent, 'utf8');
+    fs.writeFileSync(graduatedFullPath, fullGraduatedContent, 'utf8');
+  }
+
+  return {
+    domainId,
+    graduated: true,
+    sectionTitle: targetMatch.title,
+    graduatedFile: graduatedRelPath,
+    activeFile: activeRelPath,
+    graduatedInto,
+    issueRef,
+    mergeUrl,
+    summary,
+    graduatedAt,
+    extractedContent,
+    dryRun,
   };
 }
