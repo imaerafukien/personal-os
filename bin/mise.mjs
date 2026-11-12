@@ -20,6 +20,7 @@ import {
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
+  graduateLesson,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,6 +34,7 @@ const SUBCOMMANDS = new Set([
   'dream',
   'onboard',
   'pipeline',
+  'graduate',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -62,6 +64,10 @@ const VALUE_FLAGS = new Set([
   'agent',
   'gate',
   'bounced-reason',
+  'lesson',
+  'into',
+  'issue',
+  'url',
 ]);
 
 export function parseArgs(args) {
@@ -384,6 +390,42 @@ export async function runCli(args = process.argv.slice(2)) {
     console.log(`  Next Stage: ${manifest.nextStage || 'none'}`);
     console.log(
       `  Completed Stages: ${Object.keys(manifest.stages).join(', ') || 'none'}`
+    );
+    return 0;
+  }
+
+  if (parsed.command === 'graduate') {
+    const domainId =
+      parsed.values.domain ||
+      (parsed.values.ticket ? parsed.values.ticket.toUpperCase() : null);
+    const lessonTitle = parsed.values.lesson;
+    const graduatedInto = parsed.values.into;
+    const issueRef = parsed.values.issue;
+    const mergeUrl = parsed.values.url;
+    const summary = parsed.values.summary || '';
+    const dryRun = Boolean(parsed.flags['dry-run']);
+
+    if (!domainId || !lessonTitle || !graduatedInto || !issueRef || !mergeUrl) {
+      console.error(
+        'Usage: mise graduate --domain <ID> --lesson "<heading>" --into "<target>" --issue "<AGE-X>" --url "<PR/commit URL>" [--summary "<text>"] [--dry-run]'
+      );
+      return 1;
+    }
+
+    const result = graduateLesson({
+      repoRoot,
+      domainId,
+      lessonTitle,
+      graduatedInto,
+      issueRef,
+      mergeUrl,
+      summary,
+      dryRun,
+    });
+
+    const prefix = dryRun ? '[DRY RUN] ' : '';
+    console.log(
+      `${prefix}Graduated lesson "${result.sectionTitle}" for domain ${domainId} into ${graduatedInto} (${issueRef}).`
     );
     return 0;
   }
