@@ -7,7 +7,16 @@ const PROJECTS_ROOT = path.posix.join(
   'projects'
 );
 
-export const PROPOSAL_KINDS = Object.freeze(['rule', 'skill', 'agent', 'code']);
+export const PROPOSAL_KINDS = Object.freeze(['rule', 'skill', 'agent', 'code', 'lesson']);
+
+export const OS_AUTONOMY_POLICY = Object.freeze({
+  domainId: 'OS',
+  name: 'Personal OS (mise)',
+  userFacing: false,
+  maxAutoLevel: 'L4',
+  autoImprove: true,
+  verificationGate: 'unit-tests-and-dream-replay',
+});
 
 export const SIGNAL_KINDS = Object.freeze([
   'CORRECTION',
@@ -124,6 +133,9 @@ export const DOMAIN_REGISTRY = Object.freeze({
     teamKey: 'AGE',
     defaultModelTier: 'pro',
     maxAutoLevel: 'L3',
+    userFacing: true,
+    requiresHumanGateFor: Object.freeze(['product-scope-decisions', 'production-merge']),
+    lessonFile: 'lessons/EXP.md',
     repoOwner: 'imaerafukien',
     repoName: 'expense-tracker',
     localPath: path.posix.join(PROJECTS_ROOT, 'expense-tracker'),
@@ -140,6 +152,9 @@ export const DOMAIN_REGISTRY = Object.freeze({
     teamKey: 'AGE',
     defaultModelTier: 'pro',
     maxAutoLevel: 'L3',
+    userFacing: true,
+    requiresHumanGateFor: Object.freeze(['product-scope-decisions', 'production-merge']),
+    lessonFile: 'lessons/GAME.md',
     repoOwner: 'imaerafukien',
     repoName: 'game-dev',
     localPath: path.posix.join(PROJECTS_ROOT, 'game-dev'),
@@ -156,6 +171,8 @@ export const DOMAIN_REGISTRY = Object.freeze({
     teamKey: 'AGE',
     defaultModelTier: 'pro',
     maxAutoLevel: 'L3',
+    userFacing: false,
+    lessonFile: 'lessons/JOB.md',
     repoOwner: 'imaerafukien',
     repoName: 'career',
     localPath: path.posix.join(PROJECTS_ROOT, 'career'),
@@ -172,6 +189,9 @@ export const DOMAIN_REGISTRY = Object.freeze({
     teamKey: 'AGE',
     defaultModelTier: 'pro',
     maxAutoLevel: 'L3',
+    userFacing: true,
+    requiresHumanGateFor: Object.freeze(['product-scope-decisions', 'production-merge']),
+    lessonFile: 'lessons/BIZ.md',
     repoOwner: 'imaerafukien',
     repoName: 'business',
     localPath: path.posix.join(PROJECTS_ROOT, 'business'),

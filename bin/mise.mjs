@@ -48,6 +48,7 @@ const VALUE_FLAGS = new Set([
   'model',
   'autonomy',
   'standards',
+  'resolves',
 ]);
 
 export function parseArgs(args) {
@@ -174,10 +175,16 @@ export async function runCli(args = process.argv.slice(2)) {
     const target = parsed.values.target;
     const content = parsed.values.content;
     const why = parsed.values.why || '';
+    const resolves = parsed.values.resolves
+      ? parsed.values.resolves
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
 
     if (!workerId || !domainId || !kind || !title || !target || !content) {
       console.error(
-        'Usage: mise report --worker <id> --domain <domain> --kind <rule|skill|agent|code> --title <t> --target <path> --content <c> [--why <w>]'
+        'Usage: mise report --worker <id> --domain <domain> --kind <rule|skill|agent|code|lesson> --title <t> --target <path> --content <c> [--why <w>] [--resolves <ids>]'
       );
       return 1;
     }
@@ -194,6 +201,7 @@ export async function runCli(args = process.argv.slice(2)) {
           target,
           content,
           why,
+          resolves,
         },
       ],
     });

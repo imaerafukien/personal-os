@@ -63,6 +63,10 @@ export function buildAutoDispatchQueue({
         : (profile.standardsFiles || domain.standardsFiles || []);
     const verifyCommand = profile.verifyCommand || domain.verifyCommand || 'npm test';
 
+    const lessonFile = profile.hasLessonMemory
+      ? profile.lessonFile
+      : profile.lessonFile || domain.lessonFile || null;
+
     for (const pr of openPRs) {
       matchGhNumbers(pr.title);
       matchGhNumbers(pr.headRefName);
@@ -112,6 +116,7 @@ export function buildAutoDispatchQueue({
         verifyCommand,
         standardsFiles,
         linkedLinearId,
+        lessonFile,
       });
     }
   }
@@ -137,6 +142,9 @@ export function buildAutoDispatchQueue({
         ? profile.discoveredStandardsFiles
         : (profile.standardsFiles || domain?.standardsFiles || []);
     const verifyCommand = profile.verifyCommand || domain?.verifyCommand || 'npm test';
+    const lessonFile = profile.hasLessonMemory
+      ? profile.lessonFile
+      : profile.lessonFile || domain?.lessonFile || null;
 
     queue.push({
       action: isOnboarded ? 'IMPLEMENT_TICKET_BRANCH_PR' : 'BOOTSTRAP_DOMAIN_WORKSPACE',
@@ -151,6 +159,7 @@ export function buildAutoDispatchQueue({
       branch: issue.gitBranchName || null,
       verifyCommand,
       standardsFiles,
+      lessonFile,
     });
   }
 
@@ -166,6 +175,9 @@ export function buildAutoDispatchQueue({
         ? profile.discoveredStandardsFiles
         : (profile.standardsFiles || domain.standardsFiles || []);
     const verifyCommand = profile.verifyCommand || domain.verifyCommand || 'npm test';
+    const lessonFile = profile.hasLessonMemory
+      ? profile.lessonFile
+      : profile.lessonFile || domain.lessonFile || null;
 
     for (const ghIssue of openIssues) {
       if (coveredGhIssueNumbers.has(ghIssue.number)) continue;
@@ -181,6 +193,7 @@ export function buildAutoDispatchQueue({
         url: ghIssue.url,
         verifyCommand,
         standardsFiles,
+        lessonFile,
       });
     }
   }
@@ -382,8 +395,10 @@ export function renderBriefingMarkdown(snapshot) {
   if (queue.length === 0) {
     lines.push('No pending L3 items in dispatch queue. All domains and repositories are clear.');
   } else {
-    lines.push('| Domain | Action | Item / Target | Worker / Tier | Verification Gate | Discovered Standards |');
-    lines.push('|---|---|---|---|---|---|');
+    lines.push(
+      '| Domain | Action | Item / Target | Worker / Tier | Verification Gate | Discovered Standards | Lesson Memory |'
+    );
+    lines.push('|---|---|---|---|---|---|---|');
     for (const item of queue) {
       let targetDesc = '';
       if (item.action === 'OUTCOME_REVIEW_PR') {
@@ -398,9 +413,10 @@ export function renderBriefingMarkdown(snapshot) {
         Array.isArray(item.standardsFiles) && item.standardsFiles.length > 0
           ? item.standardsFiles.map((s) => `\`${s}\``).join(', ')
           : 'none';
+      const lessonDesc = item.lessonFile ? `\`${item.lessonFile}\`` : 'none';
       const gate = 'project-standards-tests-and-outcome-review';
       lines.push(
-        `| ${item.domainId} | \`${item.action}\` | ${targetDesc} | ${item.worker} (\`${item.modelTier}\`) | \`${gate}\` | ${standardsDesc} |`
+        `| ${item.domainId} | \`${item.action}\` | ${targetDesc} | ${item.worker} (\`${item.modelTier}\`) | \`${gate}\` | ${standardsDesc} | ${lessonDesc} |`
       );
     }
   }
@@ -430,14 +446,24 @@ export function renderBriefingMarkdown(snapshot) {
   const retro = snapshot.retrospect || {
     sessionsScanned: 0,
     humanSessionsCount: 0,
+    subagentSessionsCount: 0,
     errorCount: 0,
+    subagentErrorCount: 0,
     unacknowledgedErrorsCount: 0,
     unacknowledgedSignalsCount: 0,
     signals: [],
+    unresolvedMistakes: [],
   };
   lines.push(
-    `- Sessions scanned: ${retro.sessionsScanned}, Human sessions: ${retro.humanSessionsCount}, Step errors detected: ${retro.errorCount} (${retro.unacknowledgedErrorsCount ?? 0} new)`
+    `- Sessions scanned: ${retro.sessionsScanned} (${retro.humanSessionsCount} human, ${retro.subagentSessionsCount ?? 0} subagent), Step errors detected: ${retro.errorCount} (${retro.subagentErrorCount ?? 0} subagent, ${retro.unacknowledgedErrorsCount ?? 0} new)`
   );
+  if (Array.isArray(retro.unresolvedMistakes) && retro.unresolvedMistakes.length > 0) {
+    lines.push('');
+    lines.push('### Unresolved Mistakes & Cures Needed');
+    for (const m of retro.unresolvedMistakes.slice(0, 5)) {
+      lines.push(`- **\`${m.mistakeId}\`** [${m.type}]: ${m.summary}`);
+    }
+  }
   if (Array.isArray(retro.signals) && retro.signals.length > 0) {
     lines.push('');
     for (const sig of retro.signals.slice(0, 6)) {

@@ -107,6 +107,54 @@ function extractStepErrorSummary(step) {
   return `Step ${step.step_index ?? '?'} (${step.type || 'UNKNOWN'}) status=ERROR`;
 }
 
+export function loadAcknowledgedIds(ackFilePath) {
+  if (!ackFilePath || !fs.existsSync(ackFilePath)) return new Set();
+  try {
+    const parsedAck = JSON.parse(fs.readFileSync(ackFilePath, 'utf8'));
+    if (Array.isArray(parsedAck.ackedKeys)) {
+      return new Set(parsedAck.ackedKeys);
+    }
+  } catch {}
+  return new Set();
+}
+
+export function loadResolvedMistakes(stateDir = path.join(process.cwd(), '.state')) {
+  if (!stateDir) return { resolved: {} };
+  const filePath = path.join(stateDir, 'mistakes-resolved.json');
+  if (!fs.existsSync(filePath)) return { resolved: {} };
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed.resolved === 'object' ? parsed : { resolved: {} };
+  } catch {
+    return { resolved: {} };
+  }
+}
+
+export function resolveMistakes(
+  stateDir = path.join(process.cwd(), '.state'),
+  mistakeIds = [],
+  resolvedBy = 'manual'
+) {
+  if (!Array.isArray(mistakeIds) || mistakeIds.length === 0) return { resolved: {} };
+  const current = loadResolvedMistakes(stateDir);
+  const now = new Date().toISOString();
+  for (const id of mistakeIds) {
+    if (typeof id === 'string' && id.trim()) {
+      current.resolved[id.trim()] = {
+        resolvedBy,
+        resolvedAt: now,
+      };
+    }
+  }
+  const filePath = path.join(stateDir, 'mistakes-resolved.json');
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(current, null, 2), 'utf8');
+  fs.renameSync(tempPath, filePath);
+  return current;
+}
+
 export function collectSessionRetrospect({
   brainDir = null,
   brainDirs = null,
@@ -115,23 +163,16 @@ export function collectSessionRetrospect({
   stateDir = null,
   persistAck = false,
 } = {}) {
+  const ackFilePath = stateDir ? path.join(stateDir, 'retrospect-ack.json') : null;
+  const ackedIds = loadAcknowledgedIds(ackFilePath);
+  const resolvedMap = loadResolvedMistakes(stateDir).resolved || {};
+
   const signalsByKind = {
     CORRECTION: [],
     PREFERENCE: [],
     FRICTION: [],
     RECOMMENDATION: [],
   };
-
-  let ackedIds = new Set();
-  const ackFilePath = stateDir ? path.join(stateDir, 'retrospect-ack.json') : null;
-  if (ackFilePath && fs.existsSync(ackFilePath)) {
-    try {
-      const parsedAck = JSON.parse(fs.readFileSync(ackFilePath, 'utf8'));
-      if (Array.isArray(parsedAck.ackedKeys)) {
-        ackedIds = new Set(parsedAck.ackedKeys);
-      }
-    } catch {}
-  }
 
   const targetBrainDirs = Array.isArray(brainDirs)
     ? brainDirs
@@ -144,12 +185,15 @@ export function collectSessionRetrospect({
     return {
       sessionsScanned: 0,
       humanSessionsCount: 0,
+      subagentSessionsCount: 0,
       errorCount: 0,
+      subagentErrorCount: 0,
       unacknowledgedErrorsCount: 0,
       unacknowledgedSignalsCount: 0,
       recentErrors: [],
       signals: [],
       signalsByKind,
+      unresolvedMistakes: [],
     };
   }
 
@@ -182,7 +226,9 @@ export function collectSessionRetrospect({
   }
 
   let humanSessionsCount = 0;
+  let subagentSessionsCount = 0;
   let errorCount = 0;
+  let subagentErrorCount = 0;
   let unacknowledgedErrorsCount = 0;
   let unacknowledgedSignalsCount = 0;
   const recentErrors = [];
@@ -196,12 +242,34 @@ export function collectSessionRetrospect({
     let sessionErrors = 0;
     const sessionErrorRecords = [];
 
+    // Pre-check for human turns
+    for (const step of steps) {
+      const isUserTurn = step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT';
+      if (isUserTurn && step.content) {
+        const clean = stripPromptEnvelopes(step.content);
+        if (clean && !isIgnoredUserPrompt(clean)) {
+          hasHumanInput = true;
+          break;
+        }
+      }
+    }
+    const sessionRole = hasHumanInput ? 'human' : 'subagent';
+
+    if (hasHumanInput) {
+      humanSessionsCount += 1;
+    } else {
+      subagentSessionsCount += 1;
+    }
+
     for (const step of steps) {
       if (step.status === 'ERROR') {
         sessionErrors += 1;
         const summary = extractStepErrorSummary(step);
         const errKey = `err:${session.id}:${step.step_index ?? 0}`;
+        const mistakeId = `err:${session.id.slice(0, 8)}:${step.step_index ?? 0}`;
         const isAcked = ackedIds.has(errKey);
+        const isResolved = Boolean(resolvedMap[mistakeId]);
+        const resolvedBy = resolvedMap[mistakeId]?.resolvedBy || null;
         newlyAcked.add(errKey);
         if (summary && sessionErrorRecords.length < 5) {
           sessionErrorRecords.push({
@@ -209,7 +277,11 @@ export function collectSessionRetrospect({
             stepIndex: step.step_index ?? 0,
             createdAt: step.created_at || null,
             error: summary,
+            sessionRole,
+            mistakeId,
             acknowledged: isAcked,
+            resolved: isResolved,
+            resolvedBy,
           });
         }
       }
@@ -220,7 +292,6 @@ export function collectSessionRetrospect({
       const cleanText = stripPromptEnvelopes(step.content);
       if (!cleanText) continue;
 
-      hasHumanInput = true;
       if (isIgnoredUserPrompt(cleanText)) continue;
 
       const matchedKinds = classifyUserSignal(cleanText);
@@ -232,7 +303,10 @@ export function collectSessionRetrospect({
       seenExcerpts.add(dedupeKey);
 
       const sigKey = `sig:${session.id}:${step.step_index ?? 0}`;
+      const mistakeId = `sig:${session.id.slice(0, 8)}:${step.step_index ?? 0}`;
       const isSigAcked = ackedIds.has(sigKey);
+      const isResolved = Boolean(resolvedMap[mistakeId]);
+      const resolvedBy = resolvedMap[mistakeId]?.resolvedBy || null;
       newlyAcked.add(sigKey);
       if (!isSigAcked) {
         unacknowledgedSignalsCount += 1;
@@ -244,7 +318,10 @@ export function collectSessionRetrospect({
         createdAt: step.created_at || null,
         kinds: matchedKinds,
         excerpt,
+        mistakeId,
         acknowledged: isSigAcked,
+        resolved: isResolved,
+        resolvedBy,
       };
       signals.push(signalRecord);
 
@@ -255,17 +332,47 @@ export function collectSessionRetrospect({
       }
     }
 
-    if (hasHumanInput) {
-      humanSessionsCount += 1;
-      errorCount += sessionErrors;
-      for (const rec of sessionErrorRecords) {
-        if (!rec.acknowledged) {
-          unacknowledgedErrorsCount += 1;
-        }
-        if (recentErrors.length < 10) {
-          recentErrors.push(rec);
-        }
+    errorCount += sessionErrors;
+    if (!hasHumanInput) {
+      subagentErrorCount += sessionErrors;
+    }
+
+    for (const rec of sessionErrorRecords) {
+      if (!rec.acknowledged) {
+        unacknowledgedErrorsCount += 1;
       }
+      if (recentErrors.length < 10) {
+        recentErrors.push(rec);
+      }
+    }
+  }
+
+  const unresolvedMistakes = [];
+  for (const err of recentErrors) {
+    if (!err.resolved && unresolvedMistakes.length < 10) {
+      unresolvedMistakes.push({
+        mistakeId: err.mistakeId,
+        type: 'step_error',
+        sessionRole: err.sessionRole,
+        summary: err.error,
+        conversationId: err.conversationId,
+        stepIndex: err.stepIndex,
+        createdAt: err.createdAt,
+      });
+    }
+  }
+  for (const sig of signals) {
+    const isProblemSignal = sig.kinds.includes('CORRECTION') || sig.kinds.includes('FRICTION');
+    if (isProblemSignal && !sig.resolved && unresolvedMistakes.length < 10) {
+      unresolvedMistakes.push({
+        mistakeId: sig.mistakeId,
+        type: 'user_signal',
+        kinds: sig.kinds,
+        summary: sig.excerpt,
+        conversationId: sig.conversationId,
+        stepIndex: sig.stepIndex,
+        createdAt: sig.createdAt,
+      });
     }
   }
 
@@ -290,11 +397,14 @@ export function collectSessionRetrospect({
   return {
     sessionsScanned: candidateDirs.length,
     humanSessionsCount,
+    subagentSessionsCount,
     errorCount,
+    subagentErrorCount,
     unacknowledgedErrorsCount,
     unacknowledgedSignalsCount,
     recentErrors,
     signals,
     signalsByKind,
+    unresolvedMistakes,
   };
 }

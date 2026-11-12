@@ -9,6 +9,7 @@ import {
   LINEAR_BASELINE_ISSUES,
   AUTONOMY_LADDER,
   MODEL_TIER_REGISTRY,
+  OS_AUTONOMY_POLICY,
   canAutoExecute,
   getDomainConfig,
 } from './domain/registry.mjs';
@@ -30,6 +31,7 @@ import {
   stripPromptEnvelopes,
   classifyUserSignal,
   collectSessionRetrospect,
+  resolveMistakes,
 } from './collectors/retrospect-collector.mjs';
 import { promoteProposal, autoPromotePendingProposals } from './sync/promoter.mjs';
 import {
@@ -53,6 +55,7 @@ export {
   LINEAR_BASELINE_ISSUES,
   AUTONOMY_LADDER,
   MODEL_TIER_REGISTRY,
+  OS_AUTONOMY_POLICY,
   canAutoExecute,
   getDomainConfig,
   syncAssetsToGlobal,
@@ -69,6 +72,7 @@ export {
   stripPromptEnvelopes,
   classifyUserSignal,
   collectSessionRetrospect,
+  resolveMistakes,
   promoteProposal,
   autoPromotePendingProposals,
   reduceStationSnapshot,
@@ -126,7 +130,9 @@ export function buildStationSnapshot({
 
   const gitStatuses = domains.map((d) => collectGitStatus(d, execFn));
   const githubStatuses = domains.map((d) => collectGitHubStatus(d, execFn));
-  const projectProfiles = domains.map((d) => collectProjectProfile(d, { stateDir }));
+  const projectProfiles = domains.map((d) =>
+    collectProjectProfile(d, { stateDir, repoRoot })
+  );
   const linearIssues = collectLinearStatus({ stateDir });
   const reportData = ingestWorkerReports(stateDir);
   const retrospectData = collectSessionRetrospect({ brainDir, stateDir, persistAck: !dryRun });

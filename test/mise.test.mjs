@@ -39,6 +39,8 @@ import {
   saveProjectOverride,
   loadProjectOverrides,
   buildAutoDispatchQueue,
+  OS_AUTONOMY_POLICY,
+  resolveMistakes,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -57,7 +59,7 @@ describe('Domain and Worker Registry Invariants', () => {
       'retrospect',
     ]);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
-    assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code']);
+    assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
     assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
   });
 
@@ -1124,5 +1126,276 @@ describe('CLI Onboard Subcommand', () => {
     assert.equal(parsed.values.model, 'carbon');
     assert.equal(parsed.values.autonomy, 'L3');
     assert.equal(parsed.values.standards, 'GDD.md,CONTRIBUTING.md');
+  });
+
+  it('parses --resolves flag in mise report command', () => {
+    const parsed = parseArgs([
+      'report',
+      '--worker',
+      'pro-coder',
+      '--domain',
+      'EXP',
+      '--kind',
+      'lesson',
+      '--title',
+      'Record lesson',
+      '--target',
+      'lessons/EXP.md',
+      '--content',
+      '# Lessons',
+      '--resolves',
+      'err:12345678:1,sig:87654321:0',
+    ]);
+    assert.equal(parsed.command, 'report');
+    assert.equal(parsed.values.resolves, 'err:12345678:1,sig:87654321:0');
+  });
+});
+
+describe('Closed-Loop Retrospect and Mistake-Learning Invariants', () => {
+  it('exports frozen OS_AUTONOMY_POLICY and distinguishes full-autonomy OS from user-facing domains', () => {
+    assert.deepEqual(OS_AUTONOMY_POLICY, {
+      domainId: 'OS',
+      name: 'Personal OS (mise)',
+      userFacing: false,
+      maxAutoLevel: 'L4',
+      autoImprove: true,
+      verificationGate: 'unit-tests-and-dream-replay',
+    });
+    assert.equal(Object.isFrozen(OS_AUTONOMY_POLICY), true);
+
+    assert.equal(PROPOSAL_KINDS.includes('lesson'), true);
+
+    assert.equal(DOMAIN_REGISTRY.EXP.userFacing, true);
+    assert.deepEqual(DOMAIN_REGISTRY.EXP.requiresHumanGateFor, [
+      'product-scope-decisions',
+      'production-merge',
+    ]);
+    assert.equal(DOMAIN_REGISTRY.EXP.lessonFile, 'lessons/EXP.md');
+
+    assert.equal(DOMAIN_REGISTRY.GAME.userFacing, true);
+    assert.equal(DOMAIN_REGISTRY.GAME.lessonFile, 'lessons/GAME.md');
+
+    assert.equal(DOMAIN_REGISTRY.JOB.userFacing, false);
+    assert.equal(DOMAIN_REGISTRY.JOB.lessonFile, 'lessons/JOB.md');
+
+    assert.equal(DOMAIN_REGISTRY.BIZ.userFacing, true);
+    assert.equal(DOMAIN_REGISTRY.BIZ.lessonFile, 'lessons/BIZ.md');
+  });
+
+  it('mines step errors from both human sessions and background subagent sessions', () => {
+    const tempBrain = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-subagent-'));
+    try {
+      // 1 human session
+      const humanDir = path.join(tempBrain, 'human-session-1234');
+      const humanLogs = path.join(humanDir, '.system_generated', 'logs');
+      fs.mkdirSync(humanLogs, { recursive: true });
+      fs.writeFileSync(
+        path.join(humanLogs, 'transcript.jsonl'),
+        JSON.stringify({
+          source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>I prefer tests first</USER_REQUEST>',
+          step_index: 0,
+        }) +
+          '\n' +
+          JSON.stringify({
+            status: 'ERROR',
+            error: 'Command failed: git checkout',
+            step_index: 1,
+          }) +
+          '\n'
+      );
+
+      // 1 subagent session (no human turn)
+      const subDir = path.join(tempBrain, 'subagent-session-5678');
+      const subLogs = path.join(subDir, '.system_generated', 'logs');
+      fs.mkdirSync(subLogs, { recursive: true });
+      fs.writeFileSync(
+        path.join(subLogs, 'transcript.jsonl'),
+        JSON.stringify({
+          type: 'AGENT_THINKING',
+          content: 'Working on ticket',
+          step_index: 0,
+        }) +
+          '\n' +
+          JSON.stringify({
+            status: 'ERROR',
+            error: 'npm test failed with exit code 1',
+            step_index: 1,
+          }) +
+          '\n'
+      );
+
+      const retro = collectSessionRetrospect({
+        brainDir: tempBrain,
+        persistAck: false,
+      });
+
+      assert.equal(retro.sessionsScanned, 2);
+      assert.equal(retro.humanSessionsCount, 1);
+      assert.equal(retro.subagentSessionsCount, 1);
+      assert.equal(retro.errorCount, 2);
+      assert.equal(retro.subagentErrorCount, 1);
+
+      const roles = retro.recentErrors.map((e) => e.sessionRole);
+      assert.equal(roles.includes('human'), true);
+      assert.equal(roles.includes('subagent'), true);
+
+      for (const err of retro.recentErrors) {
+        assert.equal(err.mistakeId.startsWith('err:'), true);
+      }
+      for (const sig of retro.signals) {
+        assert.equal(sig.mistakeId.startsWith('sig:'), true);
+      }
+    } finally {
+      fs.rmSync(tempBrain, { recursive: true, force: true });
+    }
+  });
+
+  it('manages unresolved mistakes ledger and links resolution upon proposal promotion', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-ledger-'));
+    try {
+      const stateDir = path.join(tempRepo, '.state');
+      const mistakeId = 'err:12345678:1';
+
+      // Record mistake resolution directly
+      const resolvedRes = resolveMistakes(stateDir, [mistakeId], 'prop-pro-coder-123');
+      assert.equal(Boolean(resolvedRes.resolved[mistakeId]), true);
+      assert.equal(resolvedRes.resolved[mistakeId].resolvedBy, 'prop-pro-coder-123');
+
+      // Now create a pending proposal with resolves
+      const reportDir = path.join(stateDir, 'reports', 'pro-coder');
+      fs.mkdirSync(reportDir, { recursive: true });
+      const targetRule = path.join(tempRepo, 'rules', 'new-fix.md');
+      fs.mkdirSync(path.dirname(targetRule), { recursive: true });
+
+      const reportPath = path.join(reportDir, 'report-cure.json');
+      fs.writeFileSync(
+        reportPath,
+        JSON.stringify({
+          reportId: 'rep-cure',
+          workerId: 'pro-coder',
+          domainId: 'OS',
+          proposals: [
+            {
+              id: 'prop-cure-1',
+              kind: 'rule',
+              title: 'Cure hygiene issue',
+              target: 'rules/new-fix.md',
+              content: '# New Rule\nAlways test before editing.',
+              resolves: ['sig:87654321:0'],
+              state: 'PENDING',
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const promoResult = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-cure-1',
+        verifyTests: false,
+      });
+
+      assert.equal(promoResult.promoted, true);
+      const ledger = JSON.parse(
+        fs.readFileSync(path.join(stateDir, 'mistakes-resolved.json'), 'utf8')
+      );
+      assert.equal(Boolean(ledger.resolved['sig:87654321:0']), true);
+      assert.equal(ledger.resolved['sig:87654321:0'].resolvedBy, 'prop-cure-1');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('validates lesson proposals, auto-promotes lesson kind, and attaches lesson memory to project profile and dispatch queue', () => {
+    // 1. Target validation
+    assert.equal(validateProposalTarget('lesson', 'lessons/EXP.md'), 'lessons/EXP.md');
+    assert.throws(() => validateProposalTarget('lesson', 'rules/EXP.md'), Error);
+
+    // 2. Auto promotion for kind: lesson
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'lesson-promote-'));
+    try {
+      const stateDir = path.join(tempRepo, '.state');
+      const reportDir = path.join(stateDir, 'reports', 'pro-coder');
+      fs.mkdirSync(reportDir, { recursive: true });
+      const reportPath = path.join(reportDir, 'report-lesson.json');
+      fs.writeFileSync(
+        reportPath,
+        JSON.stringify({
+          reportId: 'rep-les',
+          workerId: 'pro-coder',
+          domainId: 'EXP',
+          proposals: [
+            {
+              id: 'prop-lesson-exp',
+              kind: 'lesson',
+              title: 'EXP Invariants Lesson',
+              target: 'lessons/EXP.md',
+              content: '# EXP Lessons\n1. Leaf-Account Invariant',
+              state: 'PENDING',
+              autoApply: true,
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const batch = autoPromotePendingProposals({
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: false,
+      });
+
+      assert.equal(batch.promoted.length, 1);
+      assert.equal(fs.existsSync(path.join(tempRepo, 'lessons', 'EXP.md')), true);
+
+      // 3. Project profile collects lessonFile
+      const profile = collectProjectProfile(
+        {
+          id: 'EXP',
+          name: 'Expense Tracker',
+          lessonFile: 'lessons/EXP.md',
+          standardsFiles: [],
+        },
+        { stateDir, repoRoot: tempRepo }
+      );
+      assert.equal(profile.hasLessonMemory, true);
+      assert.equal(profile.lessonFile, 'lessons/EXP.md');
+
+      // 4. Dispatch queue includes lessonFile
+      const queue = buildAutoDispatchQueue({
+        domains: [{ id: 'EXP', defaultModelTier: 'pro', lessonFile: 'lessons/EXP.md' }],
+        projectProfiles: [profile],
+        githubStatuses: [
+          {
+            domainId: 'EXP',
+            openPullRequests: [
+              { number: 11, title: 'feat: voice', url: 'https://...', headRefName: 'feat-10' },
+            ],
+            openIssues: [],
+          },
+        ],
+        linearIssues: { issues: [] },
+      });
+
+      assert.equal(queue.length, 1);
+      assert.equal(queue[0].lessonFile, 'lessons/EXP.md');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies lessons/EXP.md exists in repository with real domain lessons', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+    const lessonPath = path.join(repoRoot, 'lessons', 'EXP.md');
+    assert.equal(fs.existsSync(lessonPath), true);
+    const content = fs.readFileSync(lessonPath, 'utf8');
+    assert.equal(content.includes('Leaf-Account Default Invariant'), true);
+    assert.equal(content.includes('Mobile WebAudio Gesture Invariant'), true);
+    assert.equal(content.includes('Spec Hygiene'), true);
   });
 });

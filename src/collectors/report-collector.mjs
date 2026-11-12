@@ -8,6 +8,7 @@ const SAFE_RULE_TARGET = /^rules\/[a-zA-Z0-9_-]+\.md$/;
 const SAFE_SKILL_TARGET = /^skills\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_./-]+$/;
 const SAFE_AGENT_TARGET = /^agents\/[a-zA-Z0-9_-]+\.md$/;
 const SAFE_CODE_TARGET = /^(src\/[a-zA-Z0-9_./-]+\.mjs|bin\/[a-zA-Z0-9_-]+\.mjs|test\/[a-zA-Z0-9_./-]+\.test\.mjs)$/;
+const SAFE_LESSON_TARGET = /^lessons\/[a-zA-Z0-9_-]+\.md$/;
 
 export function validateProposalTarget(kind, target) {
   if (!PROPOSAL_KINDS.includes(kind)) {
@@ -31,6 +32,9 @@ export function validateProposalTarget(kind, target) {
   }
   if (kind === 'code' && !SAFE_CODE_TARGET.test(normalized)) {
     throw new Error(`Code proposal target must match src/**/*.mjs, bin/*.mjs, or test/**/*.test.mjs: ${target}`);
+  }
+  if (kind === 'lesson' && !SAFE_LESSON_TARGET.test(normalized)) {
+    throw new Error(`Lesson proposal target must match lessons/<name>.md: ${target}`);
   }
   return normalized;
 }
@@ -78,6 +82,9 @@ export function writeWorkerReport({
       throw new Error(`Proposal at index ${index} must have string content`);
     }
     const normalizedTarget = validateProposalTarget(prop.kind, prop.target);
+    const resolves = Array.isArray(prop.resolves)
+      ? prop.resolves.filter((r) => typeof r === 'string' && r.trim().length > 0)
+      : [];
 
     const proposalId = prop.id || `prop-${workerId}-${Date.now()}-${index}`;
     return {
@@ -87,6 +94,7 @@ export function writeWorkerReport({
       target: normalizedTarget,
       content: prop.content,
       why: prop.why || '',
+      resolves,
       autoApply: Boolean(prop.autoApply ?? prop.kind !== 'code'),
       state: 'PENDING',
     };

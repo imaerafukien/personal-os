@@ -40,7 +40,10 @@ export function saveProjectOverride(stateDir = path.join(process.cwd(), '.state'
   return updated;
 }
 
-export function collectProjectProfile(domain, { stateDir = path.join(process.cwd(), '.state') } = {}) {
+export function collectProjectProfile(
+  domain,
+  { stateDir = path.join(process.cwd(), '.state'), repoRoot = process.cwd() } = {}
+) {
   const overrides = loadProjectOverrides(stateDir);
   const override = overrides[domain.id] || {};
   const merged = { ...domain, ...override };
@@ -51,6 +54,10 @@ export function collectProjectProfile(domain, { stateDir = path.join(process.cwd
   const configuredStandards = Array.isArray(merged.standardsFiles)
     ? merged.standardsFiles
     : [];
+
+  const lessonRelative = merged.lessonFile || `lessons/${domain.id}.md`;
+  const lessonPath = path.resolve(repoRoot, lessonRelative);
+  const hasLessonMemory = fs.existsSync(lessonPath);
 
   let discoveredStandardsFiles = [];
   let packageScripts = null;
@@ -95,6 +102,10 @@ export function collectProjectProfile(domain, { stateDir = path.join(process.cwd
     discoveredStandardsFiles: exists ? discoveredStandardsFiles : [],
     verifyCommand: verifyCommand || (exists ? 'npm test' : null),
     packageScripts,
+    hasLessonMemory,
+    lessonFile: lessonRelative,
+    userFacing: Boolean(merged.userFacing),
+    requiresHumanGateFor: merged.requiresHumanGateFor || [],
     requiredSkills: merged.requiredSkills || [],
   };
 }
