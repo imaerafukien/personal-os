@@ -3,7 +3,7 @@ name: self-healer
 description: Background self-healing worker pinned to flash tier for runtime failure audits and proactive repair proposals.
 mainAgent: false
 subagent: true
-model: gemini-3.8-flash-high
+model: gemini-4-hydrogen-high
 inheritCustomizations: true
 inheritMcp: true
 tools:

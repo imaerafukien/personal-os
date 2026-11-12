@@ -3,7 +3,7 @@ name: flash-scanner
 description: Background triage worker pinned to flash model tier for repository checks, backlog hygiene, and receipt scanning.
 mainAgent: false
 subagent: true
-model: gemini-3.8-flash-high
+model: gemini-4-hydrogen-high
 inheritCustomizations: true
 inheritMcp: true
 tools:

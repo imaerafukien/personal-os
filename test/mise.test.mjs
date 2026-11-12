@@ -79,7 +79,8 @@ describe('Domain and Worker Registry Invariants', () => {
       'retrospect',
     ]);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
-    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-3.8-flash-high');
+    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
     assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
     assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
   });
@@ -2028,7 +2029,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       },
     });
     assert.equal(fallback.slugs.length > 0, true);
-    assert.equal(fallback.slugs.includes('gemini-3.8-flash-high'), true);
+    assert.equal(fallback.slugs.includes('gemini-4-hydrogen-xhigh'), true);
   });
 
   it('resolves best effort slug with Effort Ladder Fallback and future model upgrade malleability', () => {

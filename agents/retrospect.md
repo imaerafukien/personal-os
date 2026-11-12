@@ -3,7 +3,7 @@ name: retrospect
 description: Background reflection worker inspecting transcripts and operator feedback to propose workspace improvements.
 mainAgent: false
 subagent: true
-model: gemini-3.8-flash-high
+model: gemini-4-hydrogen-high
 inheritCustomizations: true
 inheritMcp: true
 tools:
