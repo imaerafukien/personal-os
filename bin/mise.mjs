@@ -21,6 +21,10 @@ import {
   recordExecutiveDecision,
   listPipelineManifests,
   graduateLesson,
+  resolveAllWorkerModels,
+  saveModelConfig,
+  loadModelConfig,
+  applyPinnedModelsToAgents,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,6 +39,7 @@ const SUBCOMMANDS = new Set([
   'onboard',
   'pipeline',
   'graduate',
+  'models',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -68,6 +73,9 @@ const VALUE_FLAGS = new Set([
   'into',
   'issue',
   'url',
+  'family',
+  'effort',
+  'slug',
 ]);
 
 export function parseArgs(args) {
@@ -427,6 +435,65 @@ export async function runCli(args = process.argv.slice(2)) {
     console.log(
       `${prefix}Graduated lesson "${result.sectionTitle}" for domain ${domainId} into ${graduatedInto} (${issueRef}).`
     );
+    return 0;
+  }
+
+  if (parsed.command === 'models') {
+    const isDryRun = Boolean(parsed.flags['dry-run']);
+    const family = parsed.values.family;
+    const slug = parsed.values.slug;
+    const workerId = parsed.values.worker;
+    const effort = parsed.values.effort;
+
+    if (family && slug && !workerId) {
+      saveModelConfig(stateDir, { families: { [family]: slug } });
+      console.log(`Saved family override in .state/models.json: ${family} -> ${slug}`);
+    }
+
+    if (workerId) {
+      const workerUpdate = {};
+      if (family) workerUpdate.family = family;
+      if (effort) workerUpdate.targetEffort = effort;
+      if (slug) workerUpdate.pinnedSlug = slug;
+      if (Object.keys(workerUpdate).length > 0) {
+        saveModelConfig(stateDir, { workers: { [workerId]: workerUpdate } });
+        console.log(`Saved worker override for ${workerId}: ${JSON.stringify(workerUpdate)}`);
+      }
+    }
+
+    const resolved = resolveAllWorkerModels({ stateDir, repoRoot });
+
+    console.log('=== Dedicated Pinned Agents & Malleable Model Resolution ===');
+    console.log('');
+    console.log('| Worker ID | Role / Stage | Family | Target Effort | Resolved Pinned Slug | Downgraded |');
+    console.log('|---|---|---|---|---|---|');
+    for (const [wId, w] of Object.entries(resolved.workers)) {
+      const stageOrRole = w.stageId || w.role;
+      const downgradedStr = w.downgraded ? 'YES (Fallback)' : 'no';
+      console.log(
+        `| ${wId} | ${stageOrRole} | ${w.family} | ${w.targetEffort} | \`${w.resolvedSlug}\` | ${downgradedStr} |`
+      );
+    }
+    console.log('');
+
+    if (!isDryRun) {
+      const applied = applyPinnedModelsToAgents({
+        repoRoot,
+        stateDir,
+        resolvedWorkers: resolved.workers,
+        dryRun: false,
+      });
+      const synced = syncAssetsToGlobal({ repoRoot, dryRun: false });
+      console.log(
+        `Pinned models applied to ${applied.updatedFiles.length} agent files (${applied.unchangedFiles.length} unchanged).`
+      );
+      console.log(
+        `Synced assets to global config (${synced.copiedFiles.length} copied, ${synced.unchangedFiles.length} unchanged).`
+      );
+    } else {
+      console.log('[DRY RUN] Skipped writing agent files and global config sync.');
+    }
+
     return 0;
   }
 

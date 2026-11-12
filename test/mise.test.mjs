@@ -47,6 +47,15 @@ import {
   recordExecutiveDecision,
   listPipelineManifests,
   graduateLesson,
+  EFFORT_LADDER,
+  DEFAULT_MODEL_FAMILIES,
+  parseAgyModelsOutput,
+  detectAvailableModels,
+  resolveBestEffortSlug,
+  loadModelConfig,
+  saveModelConfig,
+  resolveAllWorkerModels,
+  applyPinnedModelsToAgents,
 } from '../src/index.mjs';
 import { parseArgs } from '../bin/mise.mjs';
 
@@ -59,12 +68,18 @@ describe('Domain and Worker Registry Invariants', () => {
 
     assert.deepEqual(Object.keys(WORKER_REGISTRY), [
       'sous',
+      'context-enricher',
+      'spec-architect',
+      'flash-implementer',
+      'outcome-reviewer',
+      'app-verifier',
       'pro-coder',
       'flash-scanner',
       'self-healer',
       'retrospect',
     ]);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
+    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-3.8-flash-high');
     assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
     assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
   });
@@ -97,7 +112,7 @@ describe('Domain and Worker Registry Invariants', () => {
       assert.equal(fs.existsSync(agentPath), true, `Missing agent file: ${agentId}.md`);
       const content = fs.readFileSync(agentPath, 'utf8');
       assert.equal(content.includes(`name: ${agentId}`), true);
-      assert.equal(content.includes(`model: ${WORKER_REGISTRY[agentId].modelTier}`), true);
+      assert.equal(content.includes(`model: ${WORKER_REGISTRY[agentId].pinnedSlug}`), true);
       assert.equal(content.includes('subagent: true'), true);
       assert.equal(content.includes('inheritCustomizations: true'), true);
       assert.equal(content.includes('inheritMcp: true'), true);
@@ -1043,13 +1058,16 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[0].domainId, 'EXP');
     assert.equal(queue[0].linkedLinearId, 'AGE-6');
     assert.equal(queue[0].branch, 'feat/issue-10-mobile-app-voice-flow');
-    assert.equal(queue[0].worker, 'pro-coder');
+    assert.equal(queue[0].worker, 'outcome-reviewer');
+    assert.equal(queue[0].pinnedSlug, 'gemini-4-argon-high');
 
     // 2. Active Linear ticket on onboarded domain defaults to STAGE_1_CONTEXT
     assert.equal(queue[1].action, 'STAGE_1_CONTEXT');
     assert.equal(queue[1].stageId, 'STAGE_1_CONTEXT');
     assert.equal(queue[1].domainId, 'EXP');
     assert.equal(queue[1].ticketId, 'AGE-7');
+    assert.equal(queue[1].worker, 'context-enricher');
+    assert.equal(queue[1].pinnedSlug, 'gemini-4-argon-medium');
     assert.equal(queue[1].thinkingEffort, 'medium');
     assert.equal(queue[1].preferredModelSeries, 'argon-or-carbon');
 
@@ -1058,11 +1076,15 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[2].stageId, 'STAGE_1_CONTEXT');
     assert.equal(queue[2].domainId, 'EXP');
     assert.equal(queue[2].githubIssueNumber, 13);
+    assert.equal(queue[2].worker, 'context-enricher');
+    assert.equal(queue[2].pinnedSlug, 'gemini-4-argon-medium');
 
     // 4. Non-onboarded domain ticket triggers bootstrap
     assert.equal(queue[3].action, 'BOOTSTRAP_DOMAIN_WORKSPACE');
     assert.equal(queue[3].domainId, 'GAME');
     assert.equal(queue[3].ticketId, 'AGE-8');
+    assert.equal(queue[3].worker, 'pro-coder');
+    assert.equal(queue[3].pinnedSlug, 'gemini-4-argon-high');
   });
 
   it('reduceStationSnapshot includes autoDispatchQueue and projectProfile, and briefing renders table', () => {
@@ -1966,5 +1988,229 @@ Details of third invariant.
     const activeExpPath = path.join(repoRoot, 'lessons', 'EXP.md');
     const activeContent = fs.readFileSync(activeExpPath, 'utf8');
     assert.equal(activeContent.includes('4. Investment Financing Classification'), false);
+  });
+});
+
+describe('Dedicated Pinned Agents & Malleable Model/Effort Resolver', () => {
+  it('parses real agy models stdout with parseAgyModelsOutput', () => {
+    const rawAgy = `
+Fetching available models...
+gemini-4-argon-medium\tGemini 4 Argon (Medium)
+gemini-4-argon-high\tGemini 4 Argon (High)
+gemini-4-argon-low\tGemini 4 Argon (Low)
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+gemini-3.8-flash-high\tGemini 3.8 Flash (High)
+gemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)
+gemini-3.8-flash-low\tGemini 3.8 Flash (Low)
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)
+gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
+`;
+    const parsed = parseAgyModelsOutput(rawAgy);
+    assert.equal(parsed.slugs.length, 17);
+    assert.equal(parsed.slugs.includes('gemini-3.8-flash-high'), true);
+    assert.equal(parsed.slugs.includes('gpt-oss-120b-medium'), true);
+    assert.deepEqual(parsed.byBaseSlug['gemini-3.8-flash'], ['high', 'medium', 'low']);
+    assert.deepEqual(parsed.byBaseSlug['gemini-4-hydrogen'], ['high', 'xhigh', 'medium', 'low']);
+    assert.deepEqual(parsed.byBaseSlug['gemini-4-argon'], ['medium', 'high', 'low']);
+
+    // Fallback detection when execFn fails
+    const fallback = detectAvailableModels({
+      execFn: () => {
+        throw new Error('CLI missing');
+      },
+    });
+    assert.equal(fallback.slugs.length > 0, true);
+    assert.equal(fallback.slugs.includes('gemini-3.8-flash-high'), true);
+  });
+
+  it('resolves best effort slug with Effort Ladder Fallback and future model upgrade malleability', () => {
+    const liveAvailable = [
+      'gemini-3.8-flash-high',
+      'gemini-3.8-flash-medium',
+      'gemini-3.8-flash-low',
+    ];
+
+    // Today: targetEffort 'xhigh' on Flash 3.8 walks down ladder to 'high' with downgraded: true
+    const todayRes = resolveBestEffortSlug({
+      family: 'flash',
+      targetEffort: 'xhigh',
+      availableSlugs: liveAvailable,
+    });
+    assert.deepEqual(todayRes, {
+      resolvedSlug: 'gemini-3.8-flash-high',
+      resolvedBaseSlug: 'gemini-3.8-flash',
+      targetEffort: 'xhigh',
+      resolvedEffort: 'high',
+      downgraded: true,
+    });
+
+    // Tomorrow: gemini-4-flash-xhigh appears in available models
+    const futureAvailable = [
+      'gemini-4-flash-xhigh',
+      'gemini-4-flash-high',
+      ...liveAvailable,
+    ];
+    const futureRes = resolveBestEffortSlug({
+      family: 'flash',
+      targetEffort: 'xhigh',
+      availableSlugs: futureAvailable,
+    });
+    assert.deepEqual(futureRes, {
+      resolvedSlug: 'gemini-4-flash-xhigh',
+      resolvedBaseSlug: 'gemini-4-flash',
+      targetEffort: 'xhigh',
+      resolvedEffort: 'xhigh',
+      downgraded: false,
+    });
+
+    // Target max walks down to highest available
+    const maxRes = resolveBestEffortSlug({
+      family: 'flash',
+      targetEffort: 'max',
+      availableSlugs: liveAvailable,
+    });
+    assert.equal(maxRes.resolvedSlug, 'gemini-3.8-flash-high');
+    assert.equal(maxRes.downgraded, true);
+
+    // Target low matches exact low
+    const lowRes = resolveBestEffortSlug({
+      family: 'flash',
+      targetEffort: 'low',
+      availableSlugs: liveAvailable,
+    });
+    assert.equal(lowRes.resolvedSlug, 'gemini-3.8-flash-low');
+    assert.equal(lowRes.downgraded, false);
+  });
+
+  it('manages model config persistence and family override malleability', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-models-test-'));
+    try {
+      const emptyConfig = loadModelConfig(tempDir);
+      assert.deepEqual(emptyConfig, { families: {}, workers: {} });
+
+      // Save family override
+      saveModelConfig(tempDir, { families: { flash: 'gemini-4-flash' } });
+      const loaded = loadModelConfig(tempDir);
+      assert.equal(loaded.families.flash, 'gemini-4-flash');
+
+      // Test resolveAllWorkerModels with family override
+      const availableSlugs = [
+        'gemini-4-flash-high',
+        'gemini-4-flash-medium',
+        'gemini-3.8-flash-high',
+        'gemini-4-argon-high',
+        'gemini-4-argon-medium',
+      ];
+      const allRes = resolveAllWorkerModels({
+        stateDir: tempDir,
+        availableSlugs,
+      });
+
+      assert.equal(
+        allRes.workers['flash-implementer'].resolvedBaseSlug,
+        'gemini-4-flash'
+      );
+      assert.equal(
+        allRes.workers['flash-implementer'].resolvedSlug,
+        'gemini-4-flash-high'
+      );
+      assert.equal(
+        allRes.workers['flash-scanner'].resolvedBaseSlug,
+        'gemini-4-flash'
+      );
+      assert.equal(
+        allRes.workers['spec-architect'].resolvedBaseSlug,
+        'gemini-4-argon'
+      );
+
+      // Worker specific override
+      saveModelConfig(tempDir, {
+        workers: {
+          'spec-architect': { targetEffort: 'medium', family: 'pro' },
+        },
+      });
+      const workerRes = resolveAllWorkerModels({
+        stateDir: tempDir,
+        availableSlugs,
+      });
+      assert.equal(workerRes.workers['spec-architect'].resolvedEffort, 'medium');
+      assert.equal(
+        workerRes.workers['spec-architect'].resolvedSlug,
+        'gemini-4-argon-medium'
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('applies pinned models to agents and verifies global asset synchronization', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-agents-repo-'));
+    const tempGlobal = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-agents-global-'));
+    try {
+      const agentsDir = path.join(tempRepo, 'agents');
+      fs.mkdirSync(agentsDir, { recursive: true });
+
+      // Seed 2 mock agents
+      fs.writeFileSync(
+        path.join(agentsDir, 'sous.md'),
+        '---\nname: sous\nmodel: old-model-high\nsubagent: true\n---\n# Instructions'
+      );
+      fs.writeFileSync(
+        path.join(agentsDir, 'flash-implementer.md'),
+        '---\nname: flash-implementer\nmodel: gemini-3.8-flash-high\nsubagent: true\n---\n# Instructions'
+      );
+
+      const resolvedWorkers = {
+        sous: { resolvedSlug: 'gemini-4-argon-high' },
+        'flash-implementer': { resolvedSlug: 'gemini-4-flash-xhigh' },
+      };
+
+      const applied = applyPinnedModelsToAgents({
+        repoRoot: tempRepo,
+        resolvedWorkers,
+        dryRun: false,
+      });
+
+      assert.equal(applied.updatedFiles.length, 2);
+      const sousContent = fs.readFileSync(path.join(agentsDir, 'sous.md'), 'utf8');
+      assert.equal(sousContent.includes('model: gemini-4-argon-high'), true);
+      const flashContent = fs.readFileSync(path.join(agentsDir, 'flash-implementer.md'), 'utf8');
+      assert.equal(flashContent.includes('model: gemini-4-flash-xhigh'), true);
+
+      // Sync to global
+      const syncRes = syncAssetsToGlobal({
+        repoRoot: tempRepo,
+        globalConfigDir: tempGlobal,
+        dryRun: false,
+      });
+      assert.equal(syncRes.copiedFiles.length, 2);
+      const syncedSous = fs.readFileSync(path.join(tempGlobal, 'agents', 'sous.md'), 'utf8');
+      assert.equal(syncedSous.includes('model: gemini-4-argon-high'), true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempGlobal, { recursive: true, force: true });
+    }
+  });
+
+  it('parses models CLI subcommand and options', () => {
+    const args1 = ['models', '--family', 'flash', '--slug', 'gemini-4-flash'];
+    const p1 = parseArgs(args1);
+    assert.equal(p1.command, 'models');
+    assert.equal(p1.values.family, 'flash');
+    assert.equal(p1.values.slug, 'gemini-4-flash');
+
+    const args2 = ['models', '--worker', 'flash-implementer', '--effort', 'xhigh'];
+    const p2 = parseArgs(args2);
+    assert.equal(p2.command, 'models');
+    assert.equal(p2.values.worker, 'flash-implementer');
+    assert.equal(p2.values.effort, 'xhigh');
   });
 });

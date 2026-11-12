@@ -11,6 +11,8 @@ import {
   MODEL_TIER_REGISTRY,
   OS_AUTONOMY_POLICY,
   PIPELINE_STAGES,
+  EFFORT_LADDER,
+  DEFAULT_MODEL_FAMILIES,
   canAutoExecute,
   getDomainConfig,
 } from './domain/registry.mjs';
@@ -54,6 +56,15 @@ import {
   recordExecutiveDecision,
   listPipelineManifests,
 } from './engine/pipeline.mjs';
+import {
+  parseAgyModelsOutput,
+  detectAvailableModels,
+  resolveBestEffortSlug,
+  loadModelConfig,
+  saveModelConfig,
+  resolveAllWorkerModels,
+  applyPinnedModelsToAgents,
+} from './engine/model-resolver.mjs';
 
 export {
   DOMAIN_REGISTRY,
@@ -65,6 +76,8 @@ export {
   MODEL_TIER_REGISTRY,
   OS_AUTONOMY_POLICY,
   PIPELINE_STAGES,
+  EFFORT_LADDER,
+  DEFAULT_MODEL_FAMILIES,
   canAutoExecute,
   getDomainConfig,
   syncAssetsToGlobal,
@@ -98,6 +111,13 @@ export {
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
+  parseAgyModelsOutput,
+  detectAvailableModels,
+  resolveBestEffortSlug,
+  loadModelConfig,
+  saveModelConfig,
+  resolveAllWorkerModels,
+  applyPinnedModelsToAgents,
 };
 
 function writeFileAtomically(filePath, content) {
