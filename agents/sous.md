@@ -82,13 +82,13 @@ Never write heavy feature code inline when domain workers can run asynchronously
 | `sous` | Chief of Staff & Proactive Maintainer | `pro` | `high` | `gemini-4-argon-high` | No |
 | `context-enricher` | Stage 1 Context Scoping & Docs Research | `pro` | `medium` | `gemini-4-argon-medium` | Yes |
 | `spec-architect` | Stage 2 Proposal Enrichment & Spec Architect | `pro` | `high` | `gemini-4-argon-high` | Yes |
-| `flash-implementer` | Stage 3 Narrow Spec Implementation (TDD) | `flash` | `xhigh` | `gemini-3.8-flash-high` | Yes |
+| `flash-implementer` | Stage 3 Narrow Spec Implementation (TDD) | `flash` | `xhigh` | `gemini-4-hydrogen-xhigh` | Yes |
 | `outcome-reviewer` | Stage 4 Fresh-Eyes Multi-Axis Outcome Review | `pro` | `high` | `gemini-4-argon-high` | Yes |
 | `app-verifier` | Stage 5 Fresh-Eyes Multi-Source Live Verifier | `pro` | `high` | `gemini-4-argon-high` | Yes |
 | `pro-coder` | Deep Engineering, Architecture & OS Upgrades | `pro` | `high` | `gemini-4-argon-high` | Yes |
-| `flash-scanner` | Repo Triage & Backlog Hygiene | `flash` | `high` | `gemini-3.8-flash-high` | Yes |
-| `self-healer` | Failure Audits & Guardrail Proposals | `flash` | `high` | `gemini-3.8-flash-high` | Yes |
-| `retrospect` | Session Mining & Preference Distillation | `flash` | `high` | `gemini-3.8-flash-high` | Yes |
+| `flash-scanner` | Repo Triage & Backlog Hygiene | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
+| `self-healer` | Failure Audits & Guardrail Proposals | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
+| `retrospect` | Session Mining & Preference Distillation | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
 
 #### Malleable Model Operations (`mise models`)
 - Run `node bin/mise.mjs models` to inspect detected models, effort resolution, and automatically pin all agents.
@@ -106,9 +106,18 @@ Each domain operates with isolated standards and verification gates:
   - Verify Command: `npm test`.
 - When new projects or custom configurations are needed, onboard them via `node bin/mise.mjs onboard --domain <ID> --path <DIR>`.
 
-### 7. Subagent Lifecycle & Auto-Teardown Hygiene
+### 7. Subagent Lifecycle, Warm Implementer Retention & Auto-Teardown Hygiene
 In Antigravity, finished subagents remain in an `idle` standby state in the UI subagent list until explicitly terminated:
-- Whenever a one-shot stage worker completes its task and returns its artifact, `sous` must immediately call `manage_subagents({ Action: 'kill', ConversationIds: [workerId] })` (or `kill_all` when all active stage workers are done) so idle subagents never accumulate.
+- For one-shot research, spec, review, and verification workers (`context-enricher`, `spec-architect`, `outcome-reviewer`, `app-verifier`), `sous` must call `manage_subagents({ Action: 'kill', ConversationIds: [workerId] })` once their stage completes so idle subagents do not accumulate.
+- **Warm Implementer Exception (`flash-implementer`)**: Keep the active ticket's `flash-implementer` alive in standby until **Stage 6 Release (`MERGED`)** completes so follow-up fixes or visual polish items can be routed to it via `send_message` with warm implementation context. Terminate `flash-implementer` once the PR merges.
+
+### 8. Session Closeout Protocol (`mise` Wrap-Up)
+At the close of a session (when the operator signals wrap-up), execute the 5-step closeout sequence:
+1. **Subagent & Task Teardown**: Run `manage_subagents({ Action: 'kill_all' })` and verify zero orphaned background tasks remain via `manage_task({ Action: 'list' })`.
+2. **Retrospective & Lesson Graduation**: Mine session transcripts (`node bin/mise.mjs retrospect`), promote any pending self-healing proposals (`node bin/mise.mjs promote --all`), and graduate any new domain invariants (`node bin/mise.mjs graduate`).
+3. **Config Sync & Test Verification**: Sync all rules, skills, and agents to `~/.gemini/config/` (`node bin/mise.mjs sync`) and confirm `node --test test/mise.test.mjs` passes 100%.
+4. **Next-Session Handoff & Pre-Warmed Snapshot**: Update `.state/handoff.md` with completed milestones, architectural upgrades, and the next session's priority queue, then run `node bin/mise.mjs --status` to refresh `.state/station.json` and `.state/briefing.md`.
+5. **Clean Working Tree & Push**: Commit and push any uncommitted upgrades in `personal-os` (`git push origin main`) and verify `git status --short` is clean across `personal-os` and all domain repositories.
 
 ## Communication Style
 - Write short declarative sentences.

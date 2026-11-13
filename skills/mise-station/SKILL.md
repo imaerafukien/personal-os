@@ -64,3 +64,11 @@ node bin/mise.mjs promote --id <proposal-id>
 node bin/mise.mjs promote --all
 ```
 For `code` proposals, `mise` runs `node --test test/mise.test.mjs` and rolls back the change automatically if any test fails.
+
+### 6. Session Closeout Protocol (End-of-Day Wrap-Up)
+When wrapping up an interactive session, run the 5-step closeout sequence so the workstation starts clean and warm next session:
+1. **Teardown**: Terminate any remaining subagents (`manage_subagents({ Action: 'kill_all' })`) and verify no background tasks are running (`manage_task({ Action: 'list' })`).
+2. **Graduations & Retrospectives**: Graduate newly codified domain lessons (`node bin/mise.mjs graduate ...`), mine the session transcript (`node bin/mise.mjs retrospect`), and promote any pending proposals (`node bin/mise.mjs promote --all`).
+3. **Sync & Test**: Run `node bin/mise.mjs sync` and `node --test test/mise.test.mjs`.
+4. **Handoff & Pre-Warm**: Update `.state/handoff.md` with session accomplishments and next-session notes, then run `node bin/mise.mjs --status` to refresh `.state/station.json` and `.state/briefing.md`.
+5. **Git Cleanliness**: Commit and push all changes in `personal-os` to `origin/main` and confirm `git status --short` is empty across `personal-os` and domain repositories.

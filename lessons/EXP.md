@@ -55,5 +55,5 @@ As an external user-facing product, `EXP` maintains user-facing product specs in
 
 ## 5. Verification Commands & Quality Gates
 - **Project Verification**: `npm run check-all && npm run build` (runs linting, TypeScript compiler, and Vite production bundle).
-- **Investment Calculator Tests**: `npx tsx --test test/roiCalculator.test.mjs` (proportional share allocation, crypto fractions, XIRR bounds, trailing 12m dividend yield).
+- **Investment & Debt Unit Tests**: `npm test` (proportional share allocation, crypto fractions, XIRR bounds, trailing 12m dividend yield, linked debt/receivable balance deltas, and Shopwise split receivable reconciliation).
 - **Mandatory Review**: Run `outcome-review` against user journey, off-script flows, and leaf account invariants before PR sign-off.
