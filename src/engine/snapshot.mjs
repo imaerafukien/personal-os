@@ -391,6 +391,7 @@ export function reduceStationSnapshot({
   syncResult = { changed: false, copiedFiles: [], unchangedFiles: [] },
   projectProfiles = [],
   pipelineManifests = {},
+  modelConfig = {},
 }) {
   const gitMap = new Map(gitStatuses.map((s) => [s.domainId, s]));
   const ghMap = new Map(githubStatuses.map((s) => [s.domainId, s]));
@@ -458,6 +459,21 @@ export function reduceStationSnapshot({
     pipelineManifests,
   });
 
+  const activeCooldowns = {};
+  const ledger = (modelConfig && modelConfig.cooldownLedger) || {};
+  const now = Date.now();
+  for (const [slug, entry] of Object.entries(ledger)) {
+    if (entry && entry.retryAfter) {
+      const retryTime = new Date(entry.retryAfter).getTime();
+      if (!Number.isNaN(retryTime) && retryTime > now) {
+        activeCooldowns[slug] = {
+          ...entry,
+          remainingMs: retryTime - now,
+        };
+      }
+    }
+  }
+
   return {
     timestamp,
     domains: domainSummaries,
@@ -465,6 +481,7 @@ export function reduceStationSnapshot({
     totalLinearIssues: linearIssues.totalIssues || (linearIssues.issues ? linearIssues.issues.length : 0),
     autoDispatchQueue,
     pipelineManifests,
+    modelCooldowns: activeCooldowns,
     pendingProposals: reportData.pendingProposals || [],
     autoPromoted,
     recentReportsCount: (reportData.reports || []).length,
@@ -527,6 +544,19 @@ export function renderBriefingMarkdown(snapshot) {
 
   lines.push('## Domain Overview');
   lines.push('');
+
+  if (snapshot.modelCooldowns && Object.keys(snapshot.modelCooldowns).length > 0) {
+    lines.push('### Active Model Cooldowns');
+    lines.push('');
+    lines.push('| Model | Throttled At | Resets In | Reason |');
+    lines.push('|---|---|---|---|');
+    for (const [slug, cd] of Object.entries(snapshot.modelCooldowns)) {
+      const minutesLeft = Math.ceil(cd.remainingMs / 60000);
+      lines.push(`| \`${slug}\` | ${cd.throttledAt} | ~${minutesLeft}m | ${cd.reason || 'Quota exhaustion'} |`);
+    }
+    lines.push('');
+  }
+
   lines.push('| Domain | Project | Model | Branch | Git Status | Open PRs | Linear Items |');
   lines.push('|---|---|---|---|---|---|---|');
   for (const d of snapshot.domains) {

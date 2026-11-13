@@ -13,6 +13,9 @@ import {
   PIPELINE_STAGES,
   EFFORT_LADDER,
   DEFAULT_MODEL_FAMILIES,
+  DEFAULT_COOLDOWN_TTL_MS,
+  DEFAULT_ROLE_POOLS,
+  MODEL_BASE_EFFORTS,
   canAutoExecute,
   getDomainConfig,
 } from './domain/registry.mjs';
@@ -43,7 +46,7 @@ import {
   renderBriefingMarkdown,
   buildAutoDispatchQueue,
 } from './engine/snapshot.mjs';
-import { buildSousPrompt, launchSousSession } from './engine/launcher.mjs';
+import { buildSousPrompt, launchSousSession, buildSousLaunchArgs } from './engine/launcher.mjs';
 import {
   GOLDEN_REPLAY_WORLDS,
   buildReplayWorldPool,
@@ -64,6 +67,15 @@ import {
   saveModelConfig,
   resolveAllWorkerModels,
   applyPinnedModelsToAgents,
+  parseCooldownDuration,
+  isModelInCooldown,
+  cleanExpiredCooldowns,
+  recordModelCooldown,
+  clearModelCooldown,
+  extractQuotaFailureTelemetry,
+  resolveModelWithFallback,
+  normalizeModelConfig,
+  loadExtendedModelConfig,
 } from './engine/model-resolver.mjs';
 import {
   collectProofImages,
@@ -86,6 +98,9 @@ export {
   PIPELINE_STAGES,
   EFFORT_LADDER,
   DEFAULT_MODEL_FAMILIES,
+  DEFAULT_COOLDOWN_TTL_MS,
+  DEFAULT_ROLE_POOLS,
+  MODEL_BASE_EFFORTS,
   canAutoExecute,
   getDomainConfig,
   syncAssetsToGlobal,
@@ -111,6 +126,7 @@ export {
   buildAutoDispatchQueue,
   buildSousPrompt,
   launchSousSession,
+  buildSousLaunchArgs,
   GOLDEN_REPLAY_WORLDS,
   buildReplayWorldPool,
   evaluatePolicyReplay,
@@ -126,6 +142,15 @@ export {
   saveModelConfig,
   resolveAllWorkerModels,
   applyPinnedModelsToAgents,
+  parseCooldownDuration,
+  isModelInCooldown,
+  cleanExpiredCooldowns,
+  recordModelCooldown,
+  clearModelCooldown,
+  extractQuotaFailureTelemetry,
+  resolveModelWithFallback,
+  normalizeModelConfig,
+  loadExtendedModelConfig,
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
@@ -198,6 +223,7 @@ export function buildStationSnapshot({
     autoPromoted,
     syncResult,
     pipelineManifests,
+    modelConfig: loadExtendedModelConfig(stateDir),
   });
 
   if (!dryRun) {

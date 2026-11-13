@@ -5,7 +5,337 @@ import {
   EFFORT_LADDER,
   DEFAULT_MODEL_FAMILIES,
   WORKER_REGISTRY,
+  DEFAULT_ROLE_POOLS,
+  MODEL_BASE_EFFORTS,
+  DEFAULT_COOLDOWN_TTL_MS,
 } from '../domain/registry.mjs';
+
+/**
+ * Parses a cooldown duration string into milliseconds.
+ * Supports 'Xd Yh Zm', '5h', '30m', 'resets in 2h 15m', ISO dates,
+ * and defaults untimed / invalid values to DEFAULT_COOLDOWN_TTL_MS (5h = 18000000 ms).
+ *
+ * @param {string} [durationStr]
+ * @returns {number} duration in milliseconds
+ */
+export function parseCooldownDuration(durationStr) {
+  if (!durationStr || typeof durationStr !== 'string') {
+    return DEFAULT_COOLDOWN_TTL_MS;
+  }
+  const trimmed = durationStr.trim();
+  if (!trimmed) {
+    return DEFAULT_COOLDOWN_TTL_MS;
+  }
+
+  // Check if it's an ISO date string in the future
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const targetTime = new Date(trimmed).getTime();
+    if (!Number.isNaN(targetTime)) {
+      const diff = targetTime - Date.now();
+      return diff > 0 ? diff : DEFAULT_COOLDOWN_TTL_MS;
+    }
+  }
+
+  // Regex to extract time units (e.g. 2d, 3h, 15m, 30s)
+  const pattern = /(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:(?:ou)?rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)\b/gi;
+  let totalMs = 0;
+  let match;
+  let matchedAny = false;
+
+  while ((match = pattern.exec(trimmed)) !== null) {
+    matchedAny = true;
+    const val = parseFloat(match[1]);
+    const unit = match[2].toLowerCase();
+    if (unit.startsWith('d')) {
+      totalMs += val * 24 * 60 * 60 * 1000;
+    } else if (unit.startsWith('h')) {
+      totalMs += val * 60 * 60 * 1000;
+    } else if (unit.startsWith('m')) {
+      totalMs += val * 60 * 1000;
+    } else if (unit.startsWith('s')) {
+      totalMs += val * 1000;
+    }
+  }
+
+  if (matchedAny && totalMs > 0) {
+    return Math.round(totalMs);
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const num = parseInt(trimmed, 10);
+    return num > 0 ? num : DEFAULT_COOLDOWN_TTL_MS;
+  }
+
+  return DEFAULT_COOLDOWN_TTL_MS;
+}
+
+/**
+ * Mines quota failure signals (429 / RESOURCE_EXHAUSTED / quota exceeded)
+ * and returns telemetry containing model slug and retry information.
+ *
+ * @param {string} [errorText]
+ * @returns {{ isQuota: boolean, baseSlug: string|null, retryAfterMs: number|null, reason: string|null }}
+ */
+export function extractQuotaFailureTelemetry(errorText) {
+  if (!errorText || typeof errorText !== 'string') {
+    return { isQuota: false, baseSlug: null, retryAfterMs: null, reason: null };
+  }
+
+  const isQuota = /\b(429|RESOURCE_EXHAUSTED|Quota exceeded|rate limit|Too Many Requests|exhausted)\b/i.test(
+    errorText
+  );
+  if (!isQuota) {
+    return { isQuota: false, baseSlug: null, retryAfterMs: null, reason: null };
+  }
+
+  let baseSlug = null;
+  const allKnownBases = [
+    ...Object.keys(MODEL_BASE_EFFORTS),
+    'gemini-4-hydrogen',
+    'gemini-4-argon',
+    'gemini-4-carbon',
+    'gemini-4-flash',
+    'gemini-3.8-flash',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+  ];
+
+  for (const base of allKnownBases) {
+    const reg = new RegExp(`\\b${base}\\b`, 'i');
+    if (reg.test(errorText)) {
+      baseSlug = base;
+      break;
+    }
+  }
+
+  let retryAfterMs = null;
+  const retryMatch = errorText.match(/retry-after:\s*([^\r\n]+)|resets in\s*([^\r\n.]+)/i);
+  if (retryMatch) {
+    retryAfterMs = parseCooldownDuration(retryMatch[1] || retryMatch[2]);
+  }
+
+  return {
+    isQuota: true,
+    baseSlug,
+    retryAfterMs,
+    reason: errorText.slice(0, 300),
+  };
+}
+
+/**
+ * Checks if a given model base slug is in an active cooldown window.
+ *
+ * @param {string} baseSlug
+ * @param {object} [cooldownLedger={}]
+ * @param {number} [now=Date.now()]
+ * @returns {{ inCooldown: boolean, retryAfter: string|null, remainingMs: number, reason: string|null }}
+ */
+export function isModelInCooldown(baseSlug, cooldownLedger = {}, now = Date.now()) {
+  if (!baseSlug || !cooldownLedger || !cooldownLedger[baseSlug]) {
+    return { inCooldown: false, retryAfter: null, remainingMs: 0, reason: null };
+  }
+  const entry = cooldownLedger[baseSlug];
+  const retryTime = new Date(entry.retryAfter).getTime();
+  if (Number.isNaN(retryTime) || retryTime <= now) {
+    return { inCooldown: false, retryAfter: entry.retryAfter, remainingMs: 0, reason: entry.reason || null };
+  }
+  return {
+    inCooldown: true,
+    retryAfter: entry.retryAfter,
+    remainingMs: retryTime - now,
+    reason: entry.reason || 'Quota cooldown',
+  };
+}
+
+/**
+ * Removes expired cooldown entries from the ledger.
+ *
+ * @param {object} [cooldownLedger={}]
+ * @param {number} [now=Date.now()]
+ * @returns {object} cleaned ledger
+ */
+export function cleanExpiredCooldowns(cooldownLedger = {}, now = Date.now()) {
+  if (!cooldownLedger || typeof cooldownLedger !== 'object') return {};
+  const cleaned = {};
+  for (const [slug, entry] of Object.entries(cooldownLedger)) {
+    if (entry && entry.retryAfter) {
+      const retryTime = new Date(entry.retryAfter).getTime();
+      if (!Number.isNaN(retryTime) && retryTime > now) {
+        cleaned[slug] = entry;
+      }
+    }
+  }
+  return cleaned;
+}
+
+/**
+ * Normalizes raw models.json configuration by supplying baseline rolePools,
+ * catalog, and cooldownLedger defaults without mutating raw input.
+ *
+ * @param {object} [rawConfig={}]
+ * @returns {object} normalized configuration
+ */
+export function normalizeModelConfig(rawConfig = {}) {
+  return {
+    version: rawConfig.version || 2,
+    rolePools: rawConfig.rolePools
+      ? { ...DEFAULT_ROLE_POOLS, ...rawConfig.rolePools }
+      : { ...DEFAULT_ROLE_POOLS },
+    catalog: rawConfig.catalog || {},
+    families: rawConfig.families || {},
+    workers: rawConfig.workers || {},
+    cooldownLedger: rawConfig.cooldownLedger || {},
+  };
+}
+
+/**
+ * Loads raw model configuration from .state/models.json.
+ * MUST return EXACTLY { families: {}, workers: {} } if models.json is missing on disk
+ * to satisfy test/mise.test.mjs line 2105.
+ *
+ * @param {string} stateDir
+ * @returns {object} raw or loaded configuration
+ */
+export function loadModelConfig(stateDir) {
+  if (!stateDir) return { families: {}, workers: {} };
+  const configPath = path.join(stateDir, 'models.json');
+  if (!fs.existsSync(configPath)) {
+    return { families: {}, workers: {} };
+  }
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return {
+      families: parsed.families || {},
+      workers: parsed.workers || {},
+      ...(parsed.rolePools ? { rolePools: parsed.rolePools } : {}),
+      ...(parsed.catalog ? { catalog: parsed.catalog } : {}),
+      ...(parsed.cooldownLedger ? { cooldownLedger: parsed.cooldownLedger } : {}),
+      ...(parsed.version ? { version: parsed.version } : {}),
+    };
+  } catch {
+    return { families: {}, workers: {} };
+  }
+}
+
+/**
+ * Helper to load and normalize model configuration.
+ *
+ * @param {string} stateDir
+ * @returns {object} normalized config
+ */
+export function loadExtendedModelConfig(stateDir) {
+  return normalizeModelConfig(loadModelConfig(stateDir));
+}
+
+/**
+ * Save model configuration to .state/models.json atomically.
+ *
+ * @param {string} stateDir
+ * @param {object} [configUpdate={}]
+ * @returns {object} updated config
+ */
+export function saveModelConfig(stateDir, configUpdate = {}) {
+  if (!stateDir) return { families: {}, workers: {} };
+  fs.mkdirSync(stateDir, { recursive: true });
+  const existing = loadModelConfig(stateDir);
+
+  const updated = {
+    version: configUpdate.version || existing.version || 2,
+    rolePools: configUpdate.rolePools || existing.rolePools || { ...DEFAULT_ROLE_POOLS },
+    catalog: {
+      ...(existing.catalog || {}),
+      ...(configUpdate.catalog || {}),
+    },
+    families: {
+      ...existing.families,
+      ...(configUpdate.families || {}),
+    },
+    workers: {
+      ...existing.workers,
+      ...(configUpdate.workers || {}),
+    },
+    cooldownLedger:
+      configUpdate.cooldownLedger !== undefined
+        ? configUpdate.cooldownLedger
+        : (existing.cooldownLedger || {}),
+  };
+
+  const configPath = path.join(stateDir, 'models.json');
+  const tempPath = `${configPath}.tmp.${Date.now()}`;
+  fs.writeFileSync(tempPath, JSON.stringify(updated, null, 2), 'utf8');
+  fs.renameSync(tempPath, configPath);
+
+  return updated;
+}
+
+/**
+ * Records a model cooldown in the persistent cooldown ledger.
+ *
+ * @param {object} params
+ * @param {string} [params.stateDir]
+ * @param {string} params.baseSlug
+ * @param {string} [params.duration='5h']
+ * @param {string} [params.reason='Quota exhaustion']
+ * @param {number} [params.now=Date.now()]
+ * @returns {object} updated cooldown ledger
+ */
+export function recordModelCooldown({
+  stateDir,
+  baseSlug,
+  duration = '5h',
+  reason = 'Quota exhaustion',
+  now = Date.now(),
+}) {
+  if (!baseSlug) throw new Error('recordModelCooldown requires baseSlug');
+  const ttlMs = parseCooldownDuration(duration);
+  const throttledAt = new Date(now).toISOString();
+  const retryAfter = new Date(now + ttlMs).toISOString();
+
+  const currentConfig = stateDir ? loadModelConfig(stateDir) : {};
+  const currentLedger = currentConfig.cooldownLedger || {};
+  const existingEntry = currentLedger[baseSlug] || {};
+
+  const updatedLedger = {
+    ...currentLedger,
+    [baseSlug]: {
+      throttledAt,
+      retryAfter,
+      reason,
+      failureCount: (existingEntry.failureCount || 0) + 1,
+    },
+  };
+
+  if (stateDir) {
+    saveModelConfig(stateDir, { cooldownLedger: updatedLedger });
+  }
+  return updatedLedger;
+}
+
+/**
+ * Clears a specific model cooldown or all cooldowns from the ledger.
+ *
+ * @param {object} params
+ * @param {string} [params.stateDir]
+ * @param {string} params.baseSlug - model slug or 'all'
+ * @returns {object} updated cooldown ledger
+ */
+export function clearModelCooldown({ stateDir, baseSlug }) {
+  if (!baseSlug) throw new Error('clearModelCooldown requires baseSlug or "all"');
+  const currentConfig = stateDir ? loadModelConfig(stateDir) : {};
+  let updatedLedger = { ...(currentConfig.cooldownLedger || {}) };
+
+  if (baseSlug === 'all') {
+    updatedLedger = {};
+  } else {
+    delete updatedLedger[baseSlug];
+  }
+
+  if (stateDir) {
+    saveModelConfig(stateDir, { cooldownLedger: updatedLedger });
+  }
+  return updatedLedger;
+}
 
 /**
  * Parses the stdout of `agy models`.
@@ -38,7 +368,6 @@ export function parseAgyModelsOutput(rawOutput) {
       if (!byBaseSlug[baseSlug]) byBaseSlug[baseSlug] = [];
       if (!byBaseSlug[baseSlug].includes(effort)) byBaseSlug[baseSlug].push(effort);
     } else {
-      // Slug without effort
       if (!slugs.includes(token)) slugs.push(token);
       if (!byBaseSlug[token]) byBaseSlug[token] = [];
     }
@@ -85,11 +414,20 @@ export function detectAvailableModels({ execFn } = {}) {
 }
 
 /**
- * Resolves best effort slug for a family / target effort given available slugs.
+ * Resolves best effort slug matching existing test assertions.
+ * MUST return EXACTLY { resolvedSlug, resolvedBaseSlug, targetEffort, resolvedEffort, downgraded }
+ * with ZERO extra properties to satisfy test/mise.test.mjs lines 2055-2080.
+ *
+ * @param {object} params
+ * @param {string} params.family
+ * @param {string} [params.targetEffort='high']
+ * @param {string[]} [params.availableSlugs=[]]
+ * @param {object} [params.familyOverrides={}]
+ * @returns {{ resolvedSlug: string, resolvedBaseSlug: string, targetEffort: string, resolvedEffort: string, downgraded: boolean }}
  */
 export function resolveBestEffortSlug({
   family,
-  targetEffort,
+  targetEffort = 'high',
   availableSlugs = [],
   familyOverrides = {},
 }) {
@@ -126,7 +464,6 @@ export function resolveBestEffortSlug({
   }
 
   if (!resolvedBaseSlug) {
-    // Fallback if availableSlugs is empty or none matched
     resolvedBaseSlug =
       candidatePrefixes[0] || (defaultFamily ? defaultFamily.defaultBaseSlug : family);
     availableEfforts = defaultFamily
@@ -135,12 +472,10 @@ export function resolveBestEffortSlug({
   }
 
   // Step 3: Effort Ladder Fallback
-  // EFFORT_LADDER: ['max', 'xhigh', 'high', 'medium', 'low']
   const ladderIndex = EFFORT_LADDER.indexOf(targetEffort);
-  const startIndex = ladderIndex >= 0 ? ladderIndex : 2; // default high
+  const startIndex = ladderIndex >= 0 ? ladderIndex : 2;
 
   let resolvedEffort = null;
-  // Walk down the ladder
   for (let i = startIndex; i < EFFORT_LADDER.length; i++) {
     const candidateEffort = EFFORT_LADDER[i];
     if (availableEfforts.includes(candidateEffort)) {
@@ -149,7 +484,6 @@ export function resolveBestEffortSlug({
     }
   }
 
-  // If none below exist, pick highest available effort for that base slug
   if (!resolvedEffort) {
     for (let i = 0; i < EFFORT_LADDER.length; i++) {
       const candidateEffort = EFFORT_LADDER[i];
@@ -177,58 +511,194 @@ export function resolveBestEffortSlug({
 }
 
 /**
- * Load model configuration from .state/models.json
+ * Resolves best model slug using priority role chains, cooldown ledger filtering,
+ * available agy models matching, and the Funnel Effort Invariant.
+ *
+ * @param {object} params
+ * @param {string} [params.workerId]
+ * @param {string} [params.rolePool]
+ * @param {string} [params.family]
+ * @param {string} [params.targetEffort='high']
+ * @param {string[]} [params.availableSlugs=[]]
+ * @param {object} [params.config={}]
+ * @param {object} [params.cooldownLedger={}]
+ * @param {object} [params.catalog={}]
+ * @param {number} [params.now=Date.now()]
+ * @returns {{
+ *   resolvedSlug: string,
+ *   resolvedBaseSlug: string,
+ *   targetEffort: string,
+ *   resolvedEffort: string,
+ *   downgraded: boolean,
+ *   activeFallback: boolean,
+ *   priorityIndex: number,
+ *   chainUsed: string[],
+ *   reason: string
+ * }}
  */
-export function loadModelConfig(stateDir) {
-  if (!stateDir) return { families: {}, workers: {} };
-  const configPath = path.join(stateDir, 'models.json');
-  if (!fs.existsSync(configPath)) {
-    return { families: {}, workers: {} };
-  }
-  try {
-    const raw = fs.readFileSync(configPath, 'utf8');
-    const parsed = JSON.parse(raw);
-    return {
-      families: parsed.families || {},
-      workers: parsed.workers || {},
-    };
-  } catch {
-    return { families: {}, workers: {} };
-  }
-}
+export function resolveModelWithFallback({
+  workerId,
+  rolePool,
+  family,
+  targetEffort = 'high',
+  availableSlugs = [],
+  config = {},
+  cooldownLedger = {},
+  catalog = {},
+  now = Date.now(),
+} = {}) {
+  let effectivePool = rolePool;
+  const workerDef = workerId ? WORKER_REGISTRY[workerId] : null;
 
-/**
- * Save model configuration to .state/models.json atomically.
- */
-export function saveModelConfig(stateDir, configUpdate = {}) {
-  if (!stateDir) return { families: {}, workers: {} };
-  fs.mkdirSync(stateDir, { recursive: true });
-  const existing = loadModelConfig(stateDir);
+  if (!effectivePool) {
+    if (workerDef && workerDef.rolePool) {
+      effectivePool = workerDef.rolePool;
+    } else if (family && (DEFAULT_ROLE_POOLS[family] || config.rolePools?.[family])) {
+      effectivePool = family;
+    } else {
+      effectivePool = 'flash';
+    }
+  }
 
-  const updated = {
-    families: {
-      ...existing.families,
-      ...(configUpdate.families || {}),
-    },
-    workers: {
-      ...existing.workers,
-      ...(configUpdate.workers || {}),
-    },
+  const poolChain =
+    (config.rolePools && config.rolePools[effectivePool]) ||
+    DEFAULT_ROLE_POOLS[effectivePool] ||
+    (family && DEFAULT_MODEL_FAMILIES[family]?.preferredPrefixes) ||
+    ['gemini-4-hydrogen', 'gemini-4-argon'];
+
+  const candidates = [...poolChain];
+
+  const familyKey = family || (workerDef ? workerDef.modelFamily || workerDef.modelTier : null);
+  if (familyKey && config.families && config.families[familyKey]) {
+    const familyOverride = config.families[familyKey];
+    if (!candidates.includes(familyOverride)) {
+      candidates.unshift(familyOverride);
+    } else {
+      const idx = candidates.indexOf(familyOverride);
+      candidates.splice(idx, 1);
+      candidates.unshift(familyOverride);
+    }
+  }
+
+  const hasAvailableSlugs = Array.isArray(availableSlugs) && availableSlugs.length > 0;
+  const parsedAgy = hasAvailableSlugs ? parseAgyModelsOutput(availableSlugs.join('\n')) : null;
+
+  const effectiveLedger = cleanExpiredCooldowns(
+    cooldownLedger || config.cooldownLedger || {},
+    now
+  );
+
+  let selectedCandidate = null;
+  let selectedIndex = 0;
+  let activeFallback = false;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    const inCooldown = isModelInCooldown(candidate, effectiveLedger, now).inCooldown;
+    if (inCooldown) {
+      continue;
+    }
+
+    if (hasAvailableSlugs) {
+      const isAvailableInAgy = parsedAgy.byBaseSlug[candidate] && parsedAgy.byBaseSlug[candidate].length > 0;
+      if (!isAvailableInAgy) {
+        continue;
+      }
+    }
+
+    selectedCandidate = candidate;
+    selectedIndex = i;
+    activeFallback = i > 0;
+    break;
+  }
+
+  if (!selectedCandidate) {
+    selectedCandidate = candidates[0];
+    selectedIndex = 0;
+    activeFallback = candidates.length > 1;
+  }
+
+  let candidateEfforts = null;
+  if (hasAvailableSlugs && parsedAgy.byBaseSlug[selectedCandidate]) {
+    candidateEfforts = parsedAgy.byBaseSlug[selectedCandidate];
+  } else if (catalog && catalog[selectedCandidate]?.efforts) {
+    candidateEfforts = catalog[selectedCandidate].efforts;
+  } else if (config.catalog && config.catalog[selectedCandidate]?.efforts) {
+    candidateEfforts = config.catalog[selectedCandidate].efforts;
+  } else if (MODEL_BASE_EFFORTS[selectedCandidate]) {
+    candidateEfforts = [...MODEL_BASE_EFFORTS[selectedCandidate]];
+  } else if (DEFAULT_MODEL_FAMILIES[selectedCandidate]?.supportedEfforts) {
+    candidateEfforts = [...DEFAULT_MODEL_FAMILIES[selectedCandidate].supportedEfforts];
+  } else {
+    candidateEfforts = ['high', 'medium', 'low'];
+  }
+
+  let resolvedEffort = null;
+  // Funnel Effort Invariant: any change funnel worker resolving to gemini-4-hydrogen forced to xhigh
+  if (selectedCandidate === 'gemini-4-hydrogen') {
+    resolvedEffort = 'xhigh';
+  } else {
+    const ladderIndex = EFFORT_LADDER.indexOf(targetEffort);
+    const startIndex = ladderIndex >= 0 ? ladderIndex : 2;
+    for (let i = startIndex; i < EFFORT_LADDER.length; i++) {
+      if (candidateEfforts.includes(EFFORT_LADDER[i])) {
+        resolvedEffort = EFFORT_LADDER[i];
+        break;
+      }
+    }
+    if (!resolvedEffort) {
+      for (let i = 0; i < EFFORT_LADDER.length; i++) {
+        if (candidateEfforts.includes(EFFORT_LADDER[i])) {
+          resolvedEffort = EFFORT_LADDER[i];
+          break;
+        }
+      }
+    }
+    if (!resolvedEffort) {
+      resolvedEffort = targetEffort;
+    }
+  }
+
+  const resolvedSlug = `${selectedCandidate}-${resolvedEffort}`;
+  const downgraded = resolvedEffort !== targetEffort;
+  const reason = activeFallback
+    ? `Fallback to ${selectedCandidate} (priority ${selectedIndex})`
+    : 'Primary model resolved';
+
+  return {
+    resolvedSlug,
+    resolvedBaseSlug: selectedCandidate,
+    targetEffort,
+    resolvedEffort,
+    downgraded,
+    activeFallback,
+    priorityIndex: selectedIndex,
+    chainUsed: candidates,
+    reason,
   };
-
-  const configPath = path.join(stateDir, 'models.json');
-  const tempPath = `${configPath}.tmp.${Date.now()}`;
-  fs.writeFileSync(tempPath, JSON.stringify(updated, null, 2), 'utf8');
-  fs.renameSync(tempPath, configPath);
-
-  return updated;
 }
 
 /**
- * Resolves model and effort for all workers in WORKER_REGISTRY.
+ * Resolves model assignments for all workers in WORKER_REGISTRY.
+ * Uses loadExtendedModelConfig(stateDir) internally to populate pools.
+ *
+ * @param {object} params
+ * @param {string} [params.stateDir]
+ * @param {string} [params.repoRoot]
+ * @param {string[]} [params.availableSlugs]
+ * @param {Function} [params.execFn]
+ * @returns {{
+ *   detectedSlugs: string[],
+ *   families: Record<string, string>,
+ *   rolePools: Record<string, string[]>,
+ *   catalog: Record<string, object>,
+ *   cooldownLedger: Record<string, object>,
+ *   workers: Record<string, object>,
+ *   timestamp: string
+ * }}
  */
-export function resolveAllWorkerModels({ stateDir, availableSlugs, execFn } = {}) {
-  const config = stateDir ? loadModelConfig(stateDir) : { families: {}, workers: {} };
+export function resolveAllWorkerModels({ stateDir, repoRoot, availableSlugs, execFn } = {}) {
+  const config = stateDir ? loadExtendedModelConfig(stateDir) : normalizeModelConfig({});
 
   let detectedSlugs = availableSlugs;
   if (!detectedSlugs || !Array.isArray(detectedSlugs)) {
@@ -240,6 +710,7 @@ export function resolveAllWorkerModels({ stateDir, availableSlugs, execFn } = {}
   for (const [workerId, workerDef] of Object.entries(WORKER_REGISTRY)) {
     const workerOverride = config.workers?.[workerId] || {};
     const family = workerOverride.family || workerDef.modelFamily || workerDef.modelTier;
+    const rolePool = workerOverride.rolePool || workerDef.rolePool || 'flash';
     const targetEffort = workerOverride.targetEffort || workerDef.targetEffort || 'high';
 
     let resolved;
@@ -253,13 +724,21 @@ export function resolveAllWorkerModels({ stateDir, availableSlugs, execFn } = {}
         targetEffort,
         resolvedEffort: resEffort,
         downgraded: resEffort !== targetEffort,
+        activeFallback: false,
+        priorityIndex: 0,
+        chainUsed: [resBase],
+        reason: 'Explicit pinnedSlug override',
       };
     } else {
-      resolved = resolveBestEffortSlug({
+      resolved = resolveModelWithFallback({
+        workerId,
+        rolePool,
         family,
         targetEffort,
         availableSlugs: detectedSlugs,
-        familyOverrides: config.families || {},
+        config,
+        cooldownLedger: config.cooldownLedger,
+        catalog: config.catalog,
       });
     }
 
@@ -270,24 +749,48 @@ export function resolveAllWorkerModels({ stateDir, availableSlugs, execFn } = {}
       stageId: workerDef.stageId || null,
       isBackground: workerDef.isBackground,
       family,
+      rolePool,
       targetEffort,
       resolvedEffort: resolved.resolvedEffort,
       resolvedBaseSlug: resolved.resolvedBaseSlug,
       resolvedSlug: resolved.resolvedSlug,
       downgraded: resolved.downgraded,
+      activeFallback: Boolean(resolved.activeFallback),
+      priorityIndex: resolved.priorityIndex ?? 0,
+      chainUsed: resolved.chainUsed || [],
+      reason: resolved.reason || '',
     };
   }
 
   return {
     detectedSlugs,
     families: config.families || {},
+    rolePools: config.rolePools || DEFAULT_ROLE_POOLS,
+    catalog: config.catalog || {},
+    cooldownLedger: config.cooldownLedger || {},
     workers,
+    timestamp: new Date().toISOString(),
   };
 }
 
 /**
- * Updates YAML frontmatter in agents/<workerId>.md preserving model: <modelTier>
- * and recording # pinnedSlug: <resolvedSlug> and # targetEffort: <targetEffort>.
+ * Writes resolved models to agents/*.md frontmatter with strict cooldown fallback preservation.
+ *
+ * COOLDOWN FALLBACK PRESERVATION CONTRACT:
+ * 1. If workerInfo.activeFallback === true:
+ *    - DO NOT overwrite # pinnedSlug: <baselinePinnedSlug>. Retain baseline!
+ *    - Append or update # activeSlug: <resolvedSlug> and # fallbackReason: <reason>.
+ * 2. If !workerInfo.activeFallback:
+ *    - Update # pinnedSlug: <resolvedSlug>.
+ *    - Remove any stale # activeSlug or # fallbackReason lines.
+ * 3. Frontmatter model: field MUST ALWAYS be valid (pro, flash, inherit).
+ *
+ * @param {object} params
+ * @param {string} [params.repoRoot=process.cwd()]
+ * @param {string} [params.stateDir]
+ * @param {Record<string, object>} [params.resolvedWorkers]
+ * @param {boolean} [params.dryRun=false]
+ * @returns {{ updatedFiles: string[], unchangedFiles: string[] }}
  */
 export function applyPinnedModelsToAgents({
   repoRoot = process.cwd(),
@@ -309,20 +812,26 @@ export function applyPinnedModelsToAgents({
     if (!fs.existsSync(agentPath)) continue;
 
     const content = fs.readFileSync(agentPath, 'utf8');
-    const slug = workerInfo.resolvedSlug || WORKER_REGISTRY[workerId]?.pinnedSlug;
-    if (!slug) continue;
-
-    const modelTier =
-      workerInfo.modelTier || WORKER_REGISTRY[workerId]?.modelTier || 'pro';
+    const workerDef = WORKER_REGISTRY[workerId];
+    const modelTier = workerInfo.modelTier || workerDef?.modelTier || 'pro';
     const targetEffort =
       workerInfo.targetEffort ||
       workerInfo.resolvedEffort ||
-      WORKER_REGISTRY[workerId]?.targetEffort ||
+      workerDef?.targetEffort ||
       'high';
 
     const newline = content.includes('\r\n') ? '\r\n' : '\n';
-    const regex = /^model:\s*[^\r\n]+(?:\r?\n#\s*(?:pinnedSlug|targetEffort):\s*[^\r\n]+){0,2}/m;
-    const replacement = `model: ${modelTier}${newline}# pinnedSlug: ${slug}${newline}# targetEffort: ${targetEffort}`;
+    const regex = /^model:\s*[^\r\n]+(?:\r?\n#\s*(?:pinnedSlug|targetEffort|activeSlug|fallbackReason):\s*[^\r\n]+)*/m;
+
+    let replacement;
+    if (workerInfo.activeFallback) {
+      const baselineSlug = workerDef?.pinnedSlug || workerInfo.resolvedSlug;
+      replacement = `model: ${modelTier}${newline}# pinnedSlug: ${baselineSlug}${newline}# targetEffort: ${targetEffort}${newline}# activeSlug: ${workerInfo.resolvedSlug}${newline}# fallbackReason: ${workerInfo.reason || 'Cooldown fallback'}`;
+    } else {
+      const activeSlug = workerInfo.resolvedSlug || workerDef?.pinnedSlug;
+      replacement = `model: ${modelTier}${newline}# pinnedSlug: ${activeSlug}${newline}# targetEffort: ${targetEffort}`;
+    }
+
     const updatedContent = content.replace(regex, replacement);
     const relPath = path.posix.join('agents', `${workerId}.md`);
 

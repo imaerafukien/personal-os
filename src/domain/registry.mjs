@@ -97,6 +97,29 @@ export const DEFAULT_MODEL_FAMILIES = Object.freeze({
   }),
 });
 
+/** Default 5-hour cooldown TTL matching Google AI Pro rolling lockout window */
+export const DEFAULT_COOLDOWN_TTL_MS = 5 * 60 * 60 * 1000;
+
+/** Default Priority Role Pools */
+export const DEFAULT_ROLE_POOLS = Object.freeze({
+  breadth: Object.freeze(['gemini-4-hydrogen', 'gemini-4-argon', 'claude-opus-5-5']),
+  depth: Object.freeze(['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen']),
+  orchestrator: Object.freeze(['gemini-4-argon', 'gemini-4-hydrogen']),
+  flash: Object.freeze(['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash']),
+});
+
+/** Supported reasoning efforts per model base prefix */
+export const MODEL_BASE_EFFORTS = Object.freeze({
+  'gemini-4-hydrogen': Object.freeze(['xhigh', 'high', 'medium', 'low']),
+  'gemini-4-argon': Object.freeze(['high', 'medium', 'low']),
+  'gemini-4-carbon': Object.freeze(['xhigh', 'high', 'medium', 'low']),
+  'gemini-4-flash': Object.freeze(['xhigh', 'high', 'medium', 'low']),
+  'gemini-3.8-flash': Object.freeze(['high', 'medium', 'low']),
+  'claude-opus-5-5': Object.freeze(['high', 'medium', 'low']),
+  'claude-sonnet-5-5': Object.freeze(['high', 'medium', 'low']),
+  'gpt-oss-120b': Object.freeze(['medium']),
+});
+
 export const PIPELINE_STAGES = Object.freeze({
   STAGE_1_CONTEXT: Object.freeze({
     id: 'STAGE_1_CONTEXT',
@@ -208,16 +231,18 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'pro',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-argon-high',
+    rolePool: 'orchestrator',
     stageId: null,
     isBackground: false,
   }),
   'context-enricher': Object.freeze({
     id: 'context-enricher',
     role: 'Stage 1 Broad Context Scoping, Codebase & External Docs Researcher',
-    modelTier: 'pro',
-    modelFamily: 'pro',
-    targetEffort: 'medium',
-    pinnedSlug: 'gemini-4-argon-medium',
+    modelTier: 'flash',
+    modelFamily: 'flash',
+    targetEffort: 'xhigh',
+    pinnedSlug: 'gemini-4-hydrogen-xhigh',
+    rolePool: 'breadth',
     stageId: 'STAGE_1_CONTEXT',
     isBackground: true,
   }),
@@ -228,6 +253,7 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'pro',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-argon-high',
+    rolePool: 'depth',
     stageId: 'STAGE_2_SPEC',
     isBackground: true,
   }),
@@ -238,6 +264,7 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'flash',
     targetEffort: 'xhigh',
     pinnedSlug: 'gemini-4-hydrogen-xhigh',
+    rolePool: 'flash',
     stageId: 'STAGE_3_IMPLEMENTATION',
     isBackground: true,
   }),
@@ -248,16 +275,18 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'pro',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-argon-high',
+    rolePool: 'depth',
     stageId: 'STAGE_4_REVIEW',
     isBackground: true,
   }),
   'app-verifier': Object.freeze({
     id: 'app-verifier',
     role: 'Stage 5 Fresh-Eyes Multi-Source Live Verifier (Browser + DB + Logs)',
-    modelTier: 'pro',
-    modelFamily: 'pro',
-    targetEffort: 'high',
-    pinnedSlug: 'gemini-4-argon-high',
+    modelTier: 'flash',
+    modelFamily: 'flash',
+    targetEffort: 'xhigh',
+    pinnedSlug: 'gemini-4-hydrogen-xhigh',
+    rolePool: 'breadth',
     stageId: 'STAGE_5_VERIFICATION',
     isBackground: true,
   }),
@@ -268,6 +297,7 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'pro',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-argon-high',
+    rolePool: 'depth',
     stageId: null,
     isBackground: true,
   }),
@@ -278,6 +308,7 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'flash',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-hydrogen-high',
+    rolePool: 'flash',
     stageId: null,
     isBackground: true,
   }),
@@ -288,6 +319,7 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'flash',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-hydrogen-high',
+    rolePool: 'flash',
     stageId: null,
     isBackground: true,
   }),
@@ -298,6 +330,7 @@ export const WORKER_REGISTRY = Object.freeze({
     modelFamily: 'flash',
     targetEffort: 'high',
     pinnedSlug: 'gemini-4-hydrogen-high',
+    rolePool: 'flash',
     stageId: null,
     isBackground: true,
   }),

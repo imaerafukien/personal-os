@@ -24,12 +24,30 @@ import {
   resolveAllWorkerModels,
   saveModelConfig,
   loadModelConfig,
+  loadExtendedModelConfig,
   applyPinnedModelsToAgents,
   publishVerificationProof,
+  recordModelCooldown,
+  clearModelCooldown,
+  DEFAULT_ROLE_POOLS,
+  MODEL_BASE_EFFORTS,
+  DEFAULT_MODEL_FAMILIES,
+  EFFORT_LADDER,
+  WORKER_REGISTRY,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BOOLEAN_FLAGS = new Set(['dry-run', 'status', 'json', 'help', 'all', 'branch', 'tradeoffs']);
+const BOOLEAN_FLAGS = new Set([
+  'dry-run',
+  'status',
+  'json',
+  'help',
+  'all',
+  'branch',
+  'tradeoffs',
+  'allow-unlisted',
+  'fallback',
+]);
 const SUBCOMMANDS = new Set([
   'sync',
   'report',
@@ -81,11 +99,22 @@ const VALUE_FLAGS = new Set([
   'images-dir',
   'pr',
   'issue-number',
+  'role',
+  'models',
+  'ttl',
+  'reason',
+  'position',
+  'replace',
+  'efforts',
+  'resolved-slug',
+  'resolved-base',
+  'resolved-effort',
 ]);
 
 export function parseArgs(args) {
   const parsed = {
     command: null,
+    positionals: [],
     flags: {},
     values: {},
   };
@@ -112,10 +141,10 @@ export function parseArgs(args) {
       parsed.flags[key] = true;
       i += 1;
     } else {
-      if (!parsed.command && SUBCOMMANDS.has(arg)) {
+      if (!parsed.command) {
         parsed.command = arg;
-      } else if (!parsed.command) {
-        parsed.command = arg;
+      } else {
+        parsed.positionals.push(arg);
       }
       i += 1;
     }
@@ -388,6 +417,10 @@ export async function runCli(args = process.argv.slice(2)) {
         agentId: parsed.values.agent || null,
         hasTradeoffs: Boolean(parsed.flags.tradeoffs),
         bouncedReason: parsed.values['bounced-reason'] || null,
+        resolvedSlug: parsed.values['resolved-slug'] || null,
+        resolvedBaseSlug: parsed.values['resolved-base'] || null,
+        resolvedEffort: parsed.values['resolved-effort'] || null,
+        activeFallback: Boolean(parsed.flags.fallback),
       });
       console.log(
         `Pipeline stage advanced for ticket ${ticketId}. Current stage: ${updated.currentStage} (Awaiting executive decision: ${updated.awaitingExecutiveDecision})`
@@ -445,6 +478,364 @@ export async function runCli(args = process.argv.slice(2)) {
 
   if (parsed.command === 'models') {
     const isDryRun = Boolean(parsed.flags['dry-run']);
+    const isJson = Boolean(parsed.flags.json);
+    const sub = parsed.positionals[0];
+
+    const ALLOWED_SUBCOMMANDS = new Set([
+      'status',
+      'chain',
+      'add',
+      'remove',
+      'pin',
+      'unpin',
+      'cooldown',
+      'clear-cooldown',
+      'sync',
+    ]);
+    const ALLOWED_ROLES = ['breadth', 'depth', 'orchestrator', 'flash'];
+    const ALLOWED_WORKERS = Object.keys(WORKER_REGISTRY);
+
+    if (parsed.flags.help || sub === 'help') {
+      console.log('Usage: node bin/mise.mjs models <subcommand> [options]');
+      console.log('');
+      console.log('Agent-Optimized Subcommands:');
+      console.log('  status [--json]');
+      console.log('    Displays configured role pools, catalog entries, cooldowns, and resolved workers.');
+      console.log('    Example: node bin/mise.mjs models status');
+      console.log('');
+      console.log('  chain --role <breadth|depth|orchestrator|flash> (--models <m1,m2,...> | --replace <old=new>) [--dry-run]');
+      console.log('    Configures role priority chains or replaces a model in the chain.');
+      console.log('    Example: node bin/mise.mjs models chain --role depth --replace gemini-4-argon=gemini-4-carbon');
+      console.log('');
+      console.log('  add --model <baseSlug> [--efforts <e1,e2,...>] [--role <breadth|depth|orchestrator|flash>] [--position <start|end>] [--allow-unlisted] [--dry-run]');
+      console.log('    Registers a model into the catalog and/or assigns it to a role pool.');
+      console.log('    Example: node bin/mise.mjs models add --model gemini-5-pro --efforts max,xhigh,high,medium,low --role depth');
+      console.log('');
+      console.log('  remove --role <breadth|depth|orchestrator|flash> --model <baseSlug> [--dry-run]');
+      console.log('    Removes a model from a role pool.');
+      console.log('    Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon');
+      console.log('');
+      console.log('  pin --worker <workerId> (--slug <slug> | --effort <effort> | --role <role>) [--dry-run]');
+      console.log('    Pins an override for a specific worker.');
+      console.log('    Example: node bin/mise.mjs models pin --worker flash-implementer --effort xhigh');
+      console.log('');
+      console.log('  unpin --worker <workerId> [--dry-run]');
+      console.log('    Removes a worker-specific override.');
+      console.log('    Example: node bin/mise.mjs models unpin --worker spec-architect');
+      console.log('');
+      console.log('  cooldown --model <baseSlug> [--ttl <duration>] [--reason <text>] [--dry-run]');
+      console.log('    Places a model on cooldown in the ledger.');
+      console.log('    Example: node bin/mise.mjs models cooldown --model gemini-4-argon --ttl 5h --reason "429 quota exhaustion"');
+      console.log('');
+      console.log('  clear-cooldown (--model <baseSlug> | --all) [--dry-run]');
+      console.log('    Clears a model cooldown or all active cooldowns.');
+      console.log('    Example: node bin/mise.mjs models clear-cooldown --model gemini-4-argon');
+      console.log('');
+      console.log('  sync [--dry-run]');
+      console.log('    Re-resolves all workers, updates agent frontmatter comments, and syncs assets.');
+      console.log('    Example: node bin/mise.mjs models sync');
+      console.log('');
+      console.log('Allowed roles: breadth, depth, orchestrator, flash');
+      console.log('Allowed efforts: max, xhigh, high, medium, low');
+      console.log(`Allowed workers: ${ALLOWED_WORKERS.join(', ')}`);
+      return 0;
+    }
+
+    if (sub && !ALLOWED_SUBCOMMANDS.has(sub)) {
+      console.error(
+        `Error: Unknown models subcommand '${sub}'.\n` +
+        `Allowed subcommands: status, chain, add, remove, pin, unpin, cooldown, clear-cooldown, sync.\n` +
+        `Example: node bin/mise.mjs models status`
+      );
+      return 1;
+    }
+
+    if (sub === 'chain') {
+      const role = parsed.values.role;
+      if (!role || !ALLOWED_ROLES.includes(role)) {
+        console.error(
+          `Error: Invalid role '${role || ''}'.\n` +
+          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-argon,gemini-4-hydrogen`
+        );
+        return 1;
+      }
+      const modelsStr = parsed.values.models;
+      const replaceStr = parsed.values.replace;
+      if (!modelsStr && !replaceStr) {
+        console.error(
+          `Error: Missing required flag --models or --replace.\n` +
+          `Provide a comma-separated list of model base slugs or an old=new replacement pair.\n` +
+          `Example: node bin/mise.mjs models chain --role depth --replace gemini-4-argon=gemini-4-carbon`
+        );
+        return 1;
+      }
+      const currentCfg = loadExtendedModelConfig(stateDir);
+      let pool = [...(currentCfg.rolePools[role] || DEFAULT_ROLE_POOLS[role] || [])];
+
+      if (replaceStr) {
+        if (!replaceStr.includes('=')) {
+          console.error(
+            `Error: Invalid --replace format '${replaceStr}'. Expected format: oldModel=newModel.\n` +
+            `Example: node bin/mise.mjs models chain --role depth --replace gemini-4-argon=gemini-4-carbon`
+          );
+          return 1;
+        }
+        const [oldM, newM] = replaceStr.split('=');
+        if (pool.includes(oldM)) {
+          pool = pool.map((m) => (m === oldM ? newM : m));
+        } else {
+          pool.push(newM);
+        }
+        console.log(`Replaced '${oldM}' with '${newM}' in role pool '${role}'. New chain: [${pool.join(', ')}]`);
+      } else if (modelsStr) {
+        pool = modelsStr.split(',').map((s) => s.trim()).filter(Boolean);
+        console.log(`Set role pool '${role}' chain: [${pool.join(', ')}]`);
+      }
+
+      if (!isDryRun) {
+        saveModelConfig(stateDir, { rolePools: { ...currentCfg.rolePools, [role]: pool } });
+      } else {
+        console.log('[DRY RUN] Skipped saving models configuration.');
+      }
+      return 0;
+    }
+
+    if (sub === 'add') {
+      const modelSlug = parsed.values.model;
+      if (!modelSlug) {
+        console.error(
+          `Error: Missing required flag --model.\n` +
+          `Specify the model base slug to add.\n` +
+          `Example: node bin/mise.mjs models add --model gemini-5-pro --efforts max,xhigh,high,medium,low --role depth`
+        );
+        return 1;
+      }
+      const effortsStr = parsed.values.efforts;
+      const allowUnlisted = Boolean(parsed.flags['allow-unlisted']);
+      const isListed = Boolean(MODEL_BASE_EFFORTS[modelSlug] || DEFAULT_MODEL_FAMILIES[modelSlug]);
+      if (!isListed && !effortsStr && !allowUnlisted) {
+        console.error(
+          `Error: Unlisted model '${modelSlug}' requires --efforts or --allow-unlisted.\n` +
+          `Provide supported efforts or allow unlisted.\n` +
+          `Example: node bin/mise.mjs models add --model gemini-5-pro --efforts max,xhigh,high,medium,low --role depth`
+        );
+        return 1;
+      }
+
+      let parsedEfforts = null;
+      if (effortsStr) {
+        parsedEfforts = effortsStr.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+        for (const eff of parsedEfforts) {
+          if (!EFFORT_LADDER.includes(eff)) {
+            console.error(
+              `Error: Invalid effort '${eff}'.\n` +
+              `Allowed efforts: max, xhigh, high, medium, low.\n` +
+              `Example: node bin/mise.mjs models add --model ${modelSlug} --efforts max,xhigh,high,medium,low --role depth`
+            );
+            return 1;
+          }
+        }
+      }
+
+      const role = parsed.values.role;
+      if (role && !ALLOWED_ROLES.includes(role)) {
+        console.error(
+          `Error: Invalid role '${role}'.\n` +
+          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-argon,gemini-4-hydrogen`
+        );
+        return 1;
+      }
+
+      const currentCfg = loadExtendedModelConfig(stateDir);
+      const catalogUpdate = { ...(currentCfg.catalog || {}) };
+      if (parsedEfforts) {
+        catalogUpdate[modelSlug] = { efforts: parsedEfforts };
+      }
+
+      const rolePoolsUpdate = { ...(currentCfg.rolePools || {}) };
+      if (role) {
+        let pool = [...(rolePoolsUpdate[role] || DEFAULT_ROLE_POOLS[role] || [])];
+        const position = parsed.values.position === 'end' ? 'end' : 'start';
+        if (!pool.includes(modelSlug)) {
+          if (position === 'start') {
+            pool.unshift(modelSlug);
+          } else {
+            pool.push(modelSlug);
+          }
+        }
+        rolePoolsUpdate[role] = pool;
+      }
+
+      if (!isDryRun) {
+        saveModelConfig(stateDir, { catalog: catalogUpdate, rolePools: rolePoolsUpdate });
+        console.log(`Added model '${modelSlug}' to configuration.`);
+      } else {
+        console.log(`[DRY RUN] Would add model '${modelSlug}' to configuration.`);
+      }
+      return 0;
+    }
+
+    if (sub === 'remove') {
+      const role = parsed.values.role;
+      const modelSlug = parsed.values.model;
+      if (!role || !ALLOWED_ROLES.includes(role)) {
+        console.error(
+          `Error: Invalid role '${role || ''}'.\n` +
+          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon`
+        );
+        return 1;
+      }
+      if (!modelSlug) {
+        console.error(
+          `Error: Missing required flag --model.\n` +
+          `Specify the model base slug to remove from role '${role}'.\n` +
+          `Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon`
+        );
+        return 1;
+      }
+      const currentCfg = loadExtendedModelConfig(stateDir);
+      const pool = (currentCfg.rolePools[role] || DEFAULT_ROLE_POOLS[role] || []).filter(
+        (m) => m !== modelSlug
+      );
+      if (!isDryRun) {
+        saveModelConfig(stateDir, { rolePools: { ...currentCfg.rolePools, [role]: pool } });
+        console.log(`Removed model '${modelSlug}' from role pool '${role}'. New chain: [${pool.join(', ')}]`);
+      } else {
+        console.log(`[DRY RUN] Would remove model '${modelSlug}' from role pool '${role}'.`);
+      }
+      return 0;
+    }
+
+    if (sub === 'pin') {
+      const workerId = parsed.values.worker;
+      if (!workerId || !ALLOWED_WORKERS.includes(workerId)) {
+        console.error(
+          `Error: Unknown worker '${workerId || ''}'.\n` +
+          `Allowed workers: sous, context-enricher, spec-architect, flash-implementer, outcome-reviewer, app-verifier, pro-coder, flash-scanner, self-healer, retrospect.\n` +
+          `Example: node bin/mise.mjs models pin --worker spec-architect --effort high`
+        );
+        return 1;
+      }
+      const effort = parsed.values.effort;
+      if (effort && !EFFORT_LADDER.includes(effort.toLowerCase())) {
+        console.error(
+          `Error: Invalid effort '${effort}'.\n` +
+          `Allowed efforts: max, xhigh, high, medium, low.\n` +
+          `Example: node bin/mise.mjs models pin --worker flash-implementer --effort xhigh`
+        );
+        return 1;
+      }
+      const role = parsed.values.role;
+      if (role && !ALLOWED_ROLES.includes(role)) {
+        console.error(
+          `Error: Invalid role '${role}'.\n` +
+          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Example: node bin/mise.mjs models pin --worker ${workerId} --role depth`
+        );
+        return 1;
+      }
+      const workerUpdate = {};
+      if (parsed.values.family) workerUpdate.family = parsed.values.family;
+      if (effort) workerUpdate.targetEffort = effort.toLowerCase();
+      if (parsed.values.slug) workerUpdate.pinnedSlug = parsed.values.slug;
+      if (role) workerUpdate.rolePool = role;
+
+      if (!isDryRun) {
+        saveModelConfig(stateDir, { workers: { [workerId]: workerUpdate } });
+        console.log(`Pinned override for worker '${workerId}': ${JSON.stringify(workerUpdate)}`);
+      } else {
+        console.log(`[DRY RUN] Would pin override for worker '${workerId}': ${JSON.stringify(workerUpdate)}`);
+      }
+      return 0;
+    }
+
+    if (sub === 'unpin') {
+      const workerId = parsed.values.worker;
+      if (!workerId || !ALLOWED_WORKERS.includes(workerId)) {
+        console.error(
+          `Error: Unknown worker '${workerId || ''}'.\n` +
+          `Allowed workers: sous, context-enricher, spec-architect, flash-implementer, outcome-reviewer, app-verifier, pro-coder, flash-scanner, self-healer, retrospect.\n` +
+          `Example: node bin/mise.mjs models unpin --worker spec-architect`
+        );
+        return 1;
+      }
+      const currentCfg = loadModelConfig(stateDir);
+      const updatedWorkers = { ...(currentCfg.workers || {}) };
+      delete updatedWorkers[workerId];
+      if (!isDryRun) {
+        saveModelConfig(stateDir, { workers: updatedWorkers });
+        console.log(`Unpinned overrides for worker '${workerId}'.`);
+      } else {
+        console.log(`[DRY RUN] Would unpin overrides for worker '${workerId}'.`);
+      }
+      return 0;
+    }
+
+    if (sub === 'cooldown') {
+      const modelSlug = parsed.values.model;
+      if (!modelSlug) {
+        console.error(
+          `Error: Missing required flag --model.\n` +
+          `Specify the model base slug to place on cooldown.\n` +
+          `Example: node bin/mise.mjs models cooldown --model gemini-4-argon --ttl 5h --reason "429 quota exhaustion"`
+        );
+        return 1;
+      }
+      const ttl = parsed.values.ttl || '5h';
+      const reason = parsed.values.reason || 'Proactive operator cooldown';
+      if (!isDryRun) {
+        recordModelCooldown({ stateDir, baseSlug: modelSlug, duration: ttl, reason });
+        console.log(`Placed '${modelSlug}' on cooldown for ${ttl}. Reason: ${reason}`);
+      } else {
+        console.log(`[DRY RUN] Would place '${modelSlug}' on cooldown for ${ttl}. Reason: ${reason}`);
+      }
+      return 0;
+    }
+
+    if (sub === 'clear-cooldown') {
+      const target = parsed.flags.all ? 'all' : parsed.values.model;
+      if (!target) {
+        console.error(
+          `Error: Missing target model to clear. Specify --model <baseSlug> or --all.\n` +
+          `Example: node bin/mise.mjs models clear-cooldown --model gemini-4-argon`
+        );
+        return 1;
+      }
+      if (!isDryRun) {
+        clearModelCooldown({ stateDir, baseSlug: target });
+        console.log(`Cleared cooldown for '${target}'.`);
+      } else {
+        console.log(`[DRY RUN] Would clear cooldown for '${target}'.`);
+      }
+      return 0;
+    }
+
+    if (sub === 'sync') {
+      const resolved = resolveAllWorkerModels({ stateDir, repoRoot });
+      if (!isDryRun) {
+        const applied = applyPinnedModelsToAgents({
+          repoRoot,
+          stateDir,
+          resolvedWorkers: resolved.workers,
+          dryRun: false,
+        });
+        const synced = syncAssetsToGlobal({ repoRoot, dryRun: false });
+        console.log(
+          `Pinned models applied to ${applied.updatedFiles.length} agent files (${applied.unchangedFiles.length} unchanged).`
+        );
+        console.log(
+          `Synced assets to global config (${synced.copiedFiles.length} copied, ${synced.unchangedFiles.length} unchanged).`
+        );
+      } else {
+        console.log('[DRY RUN] Skipped writing agent files and global config sync.');
+      }
+      return 0;
+    }
+
+    // Default status inspection or legacy flag support
     const family = parsed.values.family;
     const slug = parsed.values.slug;
     const workerId = parsed.values.worker;
@@ -468,20 +859,37 @@ export async function runCli(args = process.argv.slice(2)) {
 
     const resolved = resolveAllWorkerModels({ stateDir, repoRoot });
 
+    if (isJson) {
+      console.log(JSON.stringify(resolved, null, 2));
+      return 0;
+    }
+
     console.log('=== Dedicated Pinned Agents & Malleable Model Resolution ===');
     console.log('');
-    console.log('| Worker ID | Role / Stage | Family | Target Effort | Resolved Pinned Slug | Downgraded |');
-    console.log('|---|---|---|---|---|---|');
+    console.log('| Worker ID | Role / Stage | Family | Target Effort | Resolved Pinned Slug | Downgraded | Fallback |');
+    console.log('|---|---|---|---|---|---|---|');
     for (const [wId, w] of Object.entries(resolved.workers)) {
       const stageOrRole = w.stageId || w.role;
-      const downgradedStr = w.downgraded ? 'YES (Fallback)' : 'no';
+      const downgradedStr = w.downgraded ? 'YES' : 'no';
+      const fallbackStr = w.activeFallback ? 'YES (Cooldown)' : 'no';
       console.log(
-        `| ${wId} | ${stageOrRole} | ${w.family} | ${w.targetEffort} | \`${w.resolvedSlug}\` | ${downgradedStr} |`
+        `| ${wId} | ${stageOrRole} | ${w.family} | ${w.targetEffort} | \`${w.resolvedSlug}\` | ${downgradedStr} | ${fallbackStr} |`
       );
     }
     console.log('');
 
-    if (!isDryRun) {
+    if (resolved.cooldownLedger && Object.keys(resolved.cooldownLedger).length > 0) {
+      console.log('=== Active Model Cooldowns ===');
+      console.log('');
+      console.log('| Model Base Slug | Throttled At | Retry After | Reason |');
+      console.log('|---|---|---|---|');
+      for (const [modelBase, cd] of Object.entries(resolved.cooldownLedger)) {
+        console.log(`| \`${modelBase}\` | ${cd.throttledAt} | ${cd.retryAfter} | ${cd.reason || 'Quota'} |`);
+      }
+      console.log('');
+    }
+
+    if ((family || workerId) && !isDryRun) {
       const applied = applyPinnedModelsToAgents({
         repoRoot,
         stateDir,
@@ -495,8 +903,6 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log(
         `Synced assets to global config (${synced.copiedFiles.length} copied, ${synced.unchangedFiles.length} unchanged).`
       );
-    } else {
-      console.log('[DRY RUN] Skipped writing agent files and global config sync.');
     }
 
     return 0;
