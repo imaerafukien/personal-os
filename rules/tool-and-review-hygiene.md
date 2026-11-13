@@ -17,6 +17,11 @@
 ## 5. Custom Agent Frontmatter Tool Registry
 - In `agents/*.md`, `inheritMcp: true` automatically binds MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`). Never list `call_mcp_tool`, `list_resources`, or `read_resource` explicitly under the `tools:` YAML array, as `agy` rejects them with `unknown component: tool call_mcp_tool not found in registry`. Always verify changes to `agents/*.md` by running `agy --agent sous -p Reply`.
 
-## 6. Subagent Lifecycle & Auto-Teardown
+## 6. Subagent Lifecycle, Warm Implementer Retention & Auto-Teardown
 - In Antigravity, finished subagents remain in an `idle` standby state in the UI subagent list until explicitly terminated.
-- Whenever a one-shot stage worker completes its task and returns its artifact, `sous` must immediately call `manage_subagents({ Action: 'kill', ConversationIds: [workerId] })` (or `kill_all` when all active stage workers are done) so idle subagents never accumulate.
+- For one-shot research, spec, review, and verification workers (`context-enricher`, `spec-architect`, `outcome-reviewer`, `app-verifier`), `sous` must call `manage_subagents({ Action: 'kill', ConversationIds: [workerId] })` once their stage completes so idle subagents do not accumulate.
+- **Warm Implementer Exception (`flash-implementer`)**: Keep the active ticket's `flash-implementer` subagent alive in standby until **Stage 6 Release (`MERGED`)** completes (never use `kill_all` while `flash-implementer` is warm). If Stage 4 review, Stage 5 verification, or the Executive Operator identifies a follow-up fix or visual polish item (such as GitHub Issue #21) before merge, `sous` must `send_message` directly to that warm `flash-implementer` conversation ID so it reuses its cached implementation context. Terminate `flash-implementer` once Stage 6 merges the PR.
+
+## 7. PowerShell Inline Script Execution Guardrail
+- Never run multi-line `npx tsx -e "..."` commands in Windows PowerShell; `tsx` blocks waiting on `stdin` when passed multi-line quoted strings in PowerShell.
+- To inspect Firestore Emulator documents or run verification queries, always use `node .cursor/skills/verify-expense-tracker/scripts/verify-stack.mjs firestore-query <collection-path>`, `node` with a `.mjs` script, or Chrome DevTools `evaluate_script`.
