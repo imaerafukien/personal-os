@@ -29,6 +29,7 @@ import {
   publishVerificationProof,
   recordModelCooldown,
   clearModelCooldown,
+  parseCooldownDuration,
   DEFAULT_ROLE_POOLS,
   MODEL_BASE_EFFORTS,
   DEFAULT_MODEL_FAMILIES,
@@ -783,6 +784,17 @@ export async function runCli(args = process.argv.slice(2)) {
           `Example: node bin/mise.mjs models cooldown --model gemini-4-argon --ttl 5h --reason "429 quota exhaustion"`
         );
         return 1;
+      }
+      if (parsed.values.ttl !== undefined) {
+        const parsedTtl = parseCooldownDuration(parsed.values.ttl, { strict: true });
+        if (parsedTtl === null) {
+          console.error(
+            `Error: Invalid cooldown duration '${parsed.values.ttl}'.\n` +
+            `Allowed formats: '15m', '5h', '3h20m', '7d', positive integer ms, or future ISO-8601 timestamp.\n` +
+            `Example: node bin/mise.mjs models cooldown --model ${modelSlug} --ttl 5h --reason "${parsed.values.reason || '429 quota exhaustion'}"`
+          );
+          return 1;
+        }
       }
       const ttl = parsed.values.ttl || '5h';
       const reason = parsed.values.reason || 'Proactive operator cooldown';

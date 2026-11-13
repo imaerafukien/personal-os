@@ -10,50 +10,93 @@ import {
   DEFAULT_COOLDOWN_TTL_MS,
 } from '../domain/registry.mjs';
 
+const UNIT_MS = Object.freeze({
+  days: 24 * 60 * 60 * 1000,
+  day: 24 * 60 * 60 * 1000,
+  d: 24 * 60 * 60 * 1000,
+  hours: 60 * 60 * 1000,
+  hour: 60 * 60 * 1000,
+  hrs: 60 * 60 * 1000,
+  hr: 60 * 60 * 1000,
+  h: 60 * 60 * 1000,
+  minutes: 60 * 1000,
+  minute: 60 * 1000,
+  mins: 60 * 1000,
+  min: 60 * 1000,
+  m: 60 * 1000,
+  seconds: 1000,
+  second: 1000,
+  secs: 1000,
+  sec: 1000,
+  s: 1000,
+});
+
+const STRICT_DURATION_RE =
+  /^(?:\s*\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec|d|h|m|s)(?![a-z]))+\s*$/i;
+
+const TOKEN_PATTERN =
+  /(\d+(?:\.\d+)?)\s*(days?|hours?|hrs?|hr|minutes?|mins?|min|seconds?|secs?|sec|d|h|m|s)(?![a-z])/gi;
+
 /**
  * Parses a cooldown duration string into milliseconds.
- * Supports 'Xd Yh Zm', '5h', '30m', 'resets in 2h 15m', ISO dates,
- * and defaults untimed / invalid values to DEFAULT_COOLDOWN_TTL_MS (5h = 18000000 ms).
+ * Supports 'Xd Yh Zm', '5h', '30m', 'resets in 2h 15m', compound '3h20m', '1d2h30m',
+ * ISO dates, and defaults untimed / invalid values to DEFAULT_COOLDOWN_TTL_MS (5h = 18000000 ms).
+ *
+ * When options.strict === true, returns null if unparseable, invalid, or non-positive.
  *
  * @param {string} [durationStr]
- * @returns {number} duration in milliseconds
+ * @param {object} [options]
+ * @param {boolean} [options.strict=false]
+ * @param {number} [options.now=Date.now()]
+ * @returns {number|null} duration in milliseconds or null if strict and invalid
  */
-export function parseCooldownDuration(durationStr) {
+export function parseCooldownDuration(durationStr, { strict = false, now = Date.now() } = {}) {
   if (!durationStr || typeof durationStr !== 'string') {
-    return DEFAULT_COOLDOWN_TTL_MS;
+    return strict ? null : DEFAULT_COOLDOWN_TTL_MS;
   }
   const trimmed = durationStr.trim();
   if (!trimmed) {
-    return DEFAULT_COOLDOWN_TTL_MS;
+    return strict ? null : DEFAULT_COOLDOWN_TTL_MS;
   }
 
-  // Check if it's an ISO date string in the future
-  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+  // 1. ISO-8601 future timestamp check
+  if (/^\d{4}-\d{2}-\d{2}T/i.test(trimmed)) {
     const targetTime = new Date(trimmed).getTime();
     if (!Number.isNaN(targetTime)) {
-      const diff = targetTime - Date.now();
-      return diff > 0 ? diff : DEFAULT_COOLDOWN_TTL_MS;
+      const diff = targetTime - now;
+      if (diff > 0) return diff;
+      return strict ? null : DEFAULT_COOLDOWN_TTL_MS;
+    }
+    return strict ? null : DEFAULT_COOLDOWN_TTL_MS;
+  }
+
+  // 2. Positive integer milliseconds check
+  if (/^\d+$/.test(trimmed)) {
+    const num = parseInt(trimmed, 10);
+    if (num > 0) return num;
+    return strict ? null : DEFAULT_COOLDOWN_TTL_MS;
+  }
+
+  // 3. Strict mode validation: entire string must match valid duration tokens
+  if (strict) {
+    if (!STRICT_DURATION_RE.test(trimmed)) {
+      return null;
     }
   }
 
-  // Regex to extract time units (e.g. 2d, 3h, 15m, 30s)
-  const pattern = /(\d+(?:\.\d+)?)\s*(d(?:ays?)?|h(?:(?:ou)?rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)\b/gi;
+  // 4. Token parsing
   let totalMs = 0;
-  let match;
   let matchedAny = false;
+  let match;
+  const tokenRegex = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
 
-  while ((match = pattern.exec(trimmed)) !== null) {
+  while ((match = tokenRegex.exec(trimmed)) !== null) {
     matchedAny = true;
     const val = parseFloat(match[1]);
     const unit = match[2].toLowerCase();
-    if (unit.startsWith('d')) {
-      totalMs += val * 24 * 60 * 60 * 1000;
-    } else if (unit.startsWith('h')) {
-      totalMs += val * 60 * 60 * 1000;
-    } else if (unit.startsWith('m')) {
-      totalMs += val * 60 * 1000;
-    } else if (unit.startsWith('s')) {
-      totalMs += val * 1000;
+    const mult = UNIT_MS[unit];
+    if (mult) {
+      totalMs += val * mult;
     }
   }
 
@@ -61,12 +104,7 @@ export function parseCooldownDuration(durationStr) {
     return Math.round(totalMs);
   }
 
-  if (/^\d+$/.test(trimmed)) {
-    const num = parseInt(trimmed, 10);
-    return num > 0 ? num : DEFAULT_COOLDOWN_TTL_MS;
-  }
-
-  return DEFAULT_COOLDOWN_TTL_MS;
+  return strict ? null : DEFAULT_COOLDOWN_TTL_MS;
 }
 
 /**

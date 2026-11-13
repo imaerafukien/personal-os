@@ -2252,6 +2252,16 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     assert.equal(parseCooldownDuration('resets in 2h 15m'), (2 * 3600 + 15 * 60) * 1000);
     assert.equal(parseCooldownDuration('invalid'), 18000000);
 
+    // Compound untokenized durations
+    assert.equal(parseCooldownDuration('3h20m'), 12000000);
+    assert.equal(parseCooldownDuration('1d2h30m'), 95400000);
+
+    // Loose fallback preserved vs strict validation
+    assert.equal(parseCooldownDuration('notattl'), 18000000);
+    assert.equal(parseCooldownDuration('notattl', { strict: true }), null);
+    assert.equal(parseCooldownDuration('5hbogus', { strict: true }), null);
+    assert.equal(parseCooldownDuration('3h20m', { strict: true }), 12000000);
+
     const telemetry = extractQuotaFailureTelemetry('RESOURCE_EXHAUSTED: Quota exceeded for gemini-4-argon');
     assert.equal(telemetry.isQuota, true);
     assert.equal(telemetry.baseSlug, 'gemini-4-argon');
@@ -2323,6 +2333,19 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       clearModelCooldown({ stateDir: tempDir, baseSlug: 'all' });
       const clearedAll = loadExtendedModelConfig(tempDir);
       assert.deepEqual(clearedAll.cooldownLedger, {});
+
+      recordModelCooldown({
+        stateDir: tempDir,
+        baseSlug: 'gemini-4-carbon',
+        duration: '3h20m',
+        reason: 'Compound duration test',
+        now,
+      });
+      const compoundRecorded = loadExtendedModelConfig(tempDir);
+      assert.equal(
+        new Date(compoundRecorded.cooldownLedger['gemini-4-carbon'].retryAfter).getTime(),
+        now + 12000000
+      );
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2504,6 +2527,16 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
 
     const code3 = await runCli(['models', 'chain', '--role', 'invalid-pool']);
     assert.equal(code3, 1);
+
+    const codeInvalidTtl = await runCli([
+      'models',
+      'cooldown',
+      '--model',
+      'gemini-4-argon',
+      '--ttl',
+      'notattl',
+    ]);
+    assert.equal(codeInvalidTtl, 1);
   });
 
   it('Test 8: injects CLI launcher arguments and records resolution in pipeline manifest', () => {
