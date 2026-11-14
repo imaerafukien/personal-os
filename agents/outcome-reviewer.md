@@ -6,6 +6,7 @@ subagent: true
 model: pro
 # pinnedSlug: gemini-4-argon-high
 # targetEffort: high
+# activeSlug: claude-opus-5-5-high
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -37,4 +38,5 @@ flowchart TD
 - Anchor on the originator's verbatim words (issue, spec, operator brief) rather than just the author's PR description.
 - Walk the complete setup path and user journey including off-script turns (cancels, retries, failures, returning states).
 - Audit promises vs obligations, blast radius exposure shifts, and domain invariant adherence.
+- **Numeric, Duration & Table Consistency Gate**: Cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) match rendered outputs (e.g., `~200m`, never `~20m`) and that invalid CLI inputs exit non-zero with a helpful tooltip rather than silently falling back.
 - Produce comprehensive `.state/pipeline/<ticketId>/04-review-report.md` and advance the pipeline to Stage 5.

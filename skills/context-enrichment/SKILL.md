@@ -37,7 +37,7 @@ Before diving into technical code or schemas, an autonomous worker must understa
 
 ### 2. Module & Data Sources
 
-Workers must systematically review four primary sources:
+Workers must systematically review five primary sources:
 1. **Repository & Architecture**:
    - Inspect existing domain code and standards (`CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`).
 2. **Domain Lesson Memory**:
@@ -46,6 +46,8 @@ Workers must systematically review four primary sources:
    - Crawl and reference official platform documentation defined in `DOMAIN_REGISTRY.externalDocs` (e.g., `https://adk.dev` and `https://firebase.google.com/docs` for `EXP`).
 4. **Modern Software Engineering Standards**:
    - Evaluate maintainability, loose coupling, strict typing, and runtime predictability.
+5. **Empirical Local CLI & Runtime Probe Gate**:
+   - Whenever a ticket integrates with a local CLI binary, SDK, or runtime tool (such as `agy`, `firebase`, `gh`, `node`, etc.), the worker MUST execute `<cli> --help`, inspect subcommands and flags (`--output-format json`, `--json`, `/usage`, etc.), and run safe read-only empirical probes locally BEFORE concluding from external web documentation that a capability does not exist.
 
 ---
 
@@ -67,6 +69,10 @@ The worker writes `.state/pipeline/<ticketId>/01-context-enrichment.md` with the
 - Relevant domain invariants from `lessons/<DOMAIN>.md`.
 - Blast radius: which collections, stores, components, or sibling domains could be impacted.
 - Migration risks, security implications, or external dependency failures.
+
+### Empirical CLI & Runtime Probes Executed
+- When local CLIs, SDKs, or runtimes are in scope (e.g. `agy`, `firebase`, `gh`, `node`), include an explicit section listing the exact commands run locally, flags discovered (e.g. `--output-format json`, `--json`, `/usage`), and observed outputs or output schemas.
+- Documents empirical proof of runtime capabilities discovered before finalizing approaches.
 
 #### Executive Alignment Questions for `sous`
 - Concise, non-technical decision questions that `sous` can present directly to the Operator (e.g. *"Do you prefer instant optimistic UI updates with eventual rollback, or a blocking modal during financial reconciliations?"*).

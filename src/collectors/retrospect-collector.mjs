@@ -98,6 +98,9 @@ function extractStepErrorSummary(step) {
   if (typeof step.error === 'string' && step.error.trim()) {
     return step.error.trim().replace(/\s+/g, ' ').slice(0, 240);
   }
+  if (step.error && typeof step.error.message === 'string' && step.error.message.trim()) {
+    return step.error.message.trim().replace(/\s+/g, ' ').slice(0, 240);
+  }
   if (typeof step.content === 'string' && step.content.trim()) {
     return step.content.trim().replace(/\s+/g, ' ').slice(0, 240);
   }

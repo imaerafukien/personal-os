@@ -69,6 +69,9 @@ import {
   saveModelConfig,
   resolveAllWorkerModels,
   applyPinnedModelsToAgents,
+  parseAgyUsageOutput,
+  probeAgyUsageQuota,
+  mapQuotaBucketToModels,
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
@@ -2570,6 +2573,312 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       assert.equal(stageRec.resolvedBaseSlug, 'gemini-4-hydrogen');
       assert.equal(stageRec.resolvedEffort, 'xhigh');
       assert.equal(stageRec.activeFallback, true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('Test 9: parses live agy /usage output and maps groups and buckets to base slugs', () => {
+    const rawFixture = JSON.stringify({
+      status: 'SUCCESS',
+      num_turns: 0,
+      usage: { total_tokens: 0 },
+      command: {
+        name: 'usage',
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              description: 'Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash',
+              buckets: [
+                {
+                  id: 'gemini-weekly',
+                  name: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining_fraction: 1,
+                  reset_time: '2026-11-21T10:36:28Z',
+                },
+                {
+                  id: 'gemini-5h',
+                  name: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remaining_fraction: 0.85,
+                  reset_time: '2026-11-14T15:36:28Z',
+                },
+              ],
+            },
+            {
+              name: 'Claude and GPT models',
+              description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-OSS 120B',
+              buckets: [
+                {
+                  id: '3p-weekly',
+                  name: 'Weekly Limit Remaining',
+                  window: 'weekly',
+                  remaining_fraction: 1,
+                  reset_time: '2026-11-21T10:36:28Z',
+                },
+                {
+                  id: '3p-5h',
+                  name: 'Five Hour Limit Remaining',
+                  window: '5h',
+                  remaining_fraction: 0.12,
+                  reset_time: '2026-11-14T15:36:28Z',
+                },
+              ],
+            },
+            {
+              name: 'Gemini 4 Argon',
+              description: 'For paid Pro plans, Argon quota is separate.',
+              buckets: [
+                {
+                  id: 'gemini-argon-wtu-weekly',
+                  name: 'Gemini 4 Argon Weekly Limit',
+                  window: 'weekly',
+                  remaining_fraction: 0.9798666834831238,
+                  reset_time: '2026-11-21T10:34:22Z',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+
+    const parsed = parseAgyUsageOutput(rawFixture);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.groups.length, 3);
+
+    // Group 0: Gemini Models
+    assert.equal(parsed.groups[0].name, 'Gemini Models');
+    assert.deepEqual(parsed.groups[0].buckets[0].models, [
+      'gemini-4-hydrogen',
+      'gemini-4-flash',
+      'gemini-3.8-flash',
+    ]);
+
+    // Group 1: Claude & GPT Models
+    assert.equal(parsed.groups[1].name, 'Claude and GPT models');
+    assert.deepEqual(parsed.groups[1].buckets[0].models, [
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'gpt-oss-120b',
+    ]);
+
+    // Group 2: Gemini 4 Argon
+    assert.equal(parsed.groups[2].name, 'Gemini 4 Argon');
+    assert.deepEqual(parsed.groups[2].buckets[0].models, ['gemini-4-argon']);
+
+    // Empty or invalid input handling
+    assert.equal(parseAgyUsageOutput(null).ok, false);
+    assert.equal(parseAgyUsageOutput('not-json').ok, false);
+  });
+
+  it('Test 10: probes live agy usage quota, records cooldowns for exhausted buckets, and clears stale cooldowns when quota recovers', () => {
+    const tempState = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-quota-probe-test-'));
+    try {
+      const now = Date.parse('2026-11-14T12:00:00Z');
+      const resetTimeFuture = '2026-11-14T15:36:28Z';
+
+      // 1. Quota Exhaustion for Claude & GPT group (3p-5h at 0% quota)
+      const exhaustedFixture = {
+        status: 'SUCCESS',
+        num_turns: 0,
+        usage: { total_tokens: 0 },
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Claude and GPT models',
+                buckets: [
+                  {
+                    id: '3p-5h',
+                    name: 'Five Hour Limit Remaining',
+                    window: '5h',
+                    remaining_fraction: 0.0,
+                    reset_time: resetTimeFuture,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
+
+      const probe1 = probeAgyUsageQuota({
+        stateDir: tempState,
+        execFn: () => JSON.stringify(exhaustedFixture),
+        reserveThreshold: 0.0,
+        now,
+      });
+
+      assert.equal(probe1.ok, true);
+      assert.equal(probe1.triggeredCooldowns.length, 3);
+      const triggeredSlugs = probe1.triggeredCooldowns.map((t) => t.baseSlug).sort();
+      assert.deepEqual(triggeredSlugs, ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b']);
+
+      // Verify cooldown ledger persisted on disk
+      const config1 = loadExtendedModelConfig(tempState);
+      assert.equal(Boolean(config1.cooldownLedger['claude-opus-5-5']), true);
+      assert.equal(
+        config1.cooldownLedger['claude-opus-5-5'].retryAfter,
+        new Date(resetTimeFuture).toISOString()
+      );
+
+      // 2. Recovery: Quota resets (remaining_fraction = 1.0 > 0.0)
+      const recoveredFixture = {
+        status: 'SUCCESS',
+        num_turns: 0,
+        usage: { total_tokens: 0 },
+        command: {
+          name: 'usage',
+          data: {
+            groups: [
+              {
+                name: 'Claude and GPT models',
+                buckets: [
+                  {
+                    id: '3p-5h',
+                    name: 'Five Hour Limit Remaining',
+                    window: '5h',
+                    remaining_fraction: 1.0,
+                    reset_time: '2026-11-14T20:36:28Z',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      };
+
+      const probe2 = probeAgyUsageQuota({
+        stateDir: tempState,
+        execFn: () => JSON.stringify(recoveredFixture),
+        reserveThreshold: 0.0,
+        now,
+      });
+
+      assert.equal(probe2.ok, true);
+      assert.equal(probe2.triggeredCooldowns.length, 0);
+      assert.equal(probe2.clearedCooldowns.length, 3);
+      const clearedSlugs = probe2.clearedCooldowns.map((c) => c.baseSlug).sort();
+      assert.deepEqual(clearedSlugs, ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b']);
+
+      const config2 = loadExtendedModelConfig(tempState);
+      assert.equal(Boolean(config2.cooldownLedger['claude-opus-5-5']), false);
+    } finally {
+      fs.rmSync(tempState, { recursive: true, force: true });
+    }
+  });
+
+  it('Test 11: executes models probe CLI and models sync --probe with reserve thresholds', async () => {
+    const codeProbe = await runCli(['models', 'probe', '--reserve', '0.05', '--dry-run']);
+    assert.equal(codeProbe, 0);
+
+    const codeProbeJson = await runCli(['models', 'probe', '--json', '--dry-run']);
+    assert.equal(codeProbeJson, 0);
+
+    const codeSyncProbe = await runCli(['models', 'sync', '--probe', '--reserve', '0.05', '--dry-run']);
+    assert.equal(codeSyncProbe, 0);
+  });
+
+  it('Test 12: auto-persists unacknowledged isQuota retrospect errors in buildStationSnapshot', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-station-quota-test-'));
+    const tempState = path.join(tempRepo, '.state');
+    const tempBrain = path.join(tempRepo, '.brain');
+    fs.mkdirSync(tempState, { recursive: true });
+    fs.mkdirSync(tempBrain, { recursive: true });
+
+    try {
+      const convoId = 'session-429-test-12345678';
+      const sessionDir = path.join(tempBrain, convoId);
+      fs.mkdirSync(sessionDir, { recursive: true });
+
+      const logsDir = path.join(sessionDir, '.system_generated', 'logs');
+      fs.mkdirSync(logsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(logsDir, 'transcript.jsonl'),
+        JSON.stringify({
+          source: 'USER_EXPLICIT',
+          content: 'Run developer task',
+          step_index: 0,
+        }) +
+          '\n' +
+          JSON.stringify({
+            step_index: 1,
+            type: 'TOOL_INVOCATION',
+            status: 'ERROR',
+            created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+            error: '429 RESOURCE_EXHAUSTED: Quota exceeded for gemini-4-argon, retry-after: 2h',
+          })
+      );
+
+      const snapshot = buildStationSnapshot({
+        repoRoot: tempRepo,
+        stateDir: tempState,
+        brainDir: tempBrain,
+        dryRun: false,
+      });
+
+      // Verify auto-persisted cooldown in snapshot and disk ledger
+      assert.equal(Boolean(snapshot.modelCooldowns['gemini-4-argon']), true);
+      const cfg = loadExtendedModelConfig(tempState);
+      assert.equal(Boolean(cfg.cooldownLedger['gemini-4-argon']), true);
+      assert.equal(cfg.cooldownLedger['gemini-4-argon'].reason.includes('Auto-detected 429'), true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('Test 13: evaluates effortUpgraded vs downgraded semantics and verifies applyPinnedModelsToAgents baseline preservation on sync', () => {
+    // 1. Effort upgraded vs downgraded semantics
+    // Target 'high', hydrogen forced to 'xhigh' by Funnel Effort Invariant -> upgrade!
+    const upgraded = resolveModelWithFallback({
+      workerId: 'flash-scanner',
+      rolePool: 'breadth',
+      targetEffort: 'high',
+      availableSlugs: ['gemini-4-hydrogen-xhigh'],
+    });
+    assert.equal(upgraded.resolvedEffort, 'xhigh');
+    assert.equal(upgraded.effortUpgraded, true);
+    assert.equal(upgraded.effortAdjusted, true);
+    assert.equal(upgraded.downgraded, true); // backward-compatible flag
+
+    // Target 'high', resolved to 'medium' -> downgraded, not upgraded
+    const lowered = resolveModelWithFallback({
+      workerId: 'spec-architect',
+      rolePool: 'depth',
+      targetEffort: 'high',
+      availableSlugs: ['claude-opus-5-5-medium'],
+    });
+    assert.equal(lowered.resolvedEffort, 'medium');
+    assert.equal(lowered.effortUpgraded, false);
+    assert.equal(lowered.downgraded, true);
+
+    // 2. applyPinnedModelsToAgents baseline preservation
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-baseline-preservation-test-'));
+    const tempState = path.join(tempRepo, '.state');
+    const agentsDir = path.join(tempRepo, 'agents');
+    fs.mkdirSync(tempState, { recursive: true });
+    fs.mkdirSync(agentsDir, { recursive: true });
+
+    try {
+      fs.writeFileSync(
+        path.join(agentsDir, 'spec-architect.md'),
+        '---\nname: spec-architect\nmodel: pro\n# pinnedSlug: gemini-4-argon-high\n# targetEffort: high\nsubagent: true\n---\n# Instructions'
+      );
+
+      // When called without explicit resolvedWorkers, applyPinnedModelsToAgents preserves baseline
+      applyPinnedModelsToAgents({
+        repoRoot: tempRepo,
+        stateDir: tempState,
+        dryRun: false,
+      });
+
+      const updatedSpec = fs.readFileSync(path.join(agentsDir, 'spec-architect.md'), 'utf8');
+      assert.equal(updatedSpec.includes('# pinnedSlug: gemini-4-argon-high'), true);
+      assert.equal(updatedSpec.includes('# activeSlug: claude-opus-5-5-high'), true);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
     }

@@ -52,6 +52,7 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
 5. **Evidence audit**: list every claim of working behavior (PR body, summaries, comments). Find the executed command and output behind each, and place it on the evidence ladder below. Then ask **where the behavior lives** (prompt/LLM, CSS on a device, DB rules, a third party, the OS) and whether any proof touched that layer. Check that proof was captured **after** the final relevant commit.
 6. **Fix regression**: identify changes made *in response to* earlier reviews or feedback. Re-run the journey walk on each one. Review fixes get less scrutiny than original code, and they can quietly undo the vision.
 7. **Environment fit**: is every new artifact placed, named, and configured where its runtime discovers and honors it (loader paths, discovery dirs, build inclusion, platform-specific behavior of new runtime surfaces)?
+8. **Numeric, Duration & Table Consistency Gate**: cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) strictly match rendered outputs (e.g., `~200m`, never `~20m` from naive single-token matching). Verify that duration calculations, unit conversions, and table column numbers align accurately with inputs, and that invalid CLI inputs exit non-zero with an actionable tooltip rather than silently falling back.
 
 **Blind subagents.** For large changes, split lenses across parallel read-only subagents: (1+6), (2+4), (3+7), (5). Each subagent prompt contains **only**:
 - the verbatim anchor

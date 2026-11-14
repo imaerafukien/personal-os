@@ -6,6 +6,7 @@ subagent: true
 model: pro
 # pinnedSlug: gemini-4-argon-high
 # targetEffort: high
+# activeSlug: claude-opus-5-5-high
 inheritCustomizations: true
 inheritMcp: true
 tools:
