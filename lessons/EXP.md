@@ -53,6 +53,19 @@ As an external user-facing product, `EXP` maintains user-facing product specs in
 
 ---
 
+## 4. Full-Stack Production & Staging Deployment Invariant (`deploy.ps1`)
+
+### High Level Context
+`EXP` (`expense-tracker`) is a dual-tier application consisting of a React/Vite frontend on Firebase Hosting (`https://meowie-accounts-b85ee.web.app`) and an Express/ADK MCP backend on Google Cloud Run (`expense-tracker-mcp` / `expense-tracker-mcp-staging`), with local development `.env.local` pointing to local emulators (`VITE_USE_FIREBASE_EMULATOR=true`, `VITE_MCP_SERVER_URL=http://localhost:8080`).
+
+### Technical Specifics & Domain Invariant
+- Never deploy `EXP` using bare `npm run build && npx firebase deploy --only hosting`. A bare build/deploy skips the Cloud Run MCP backend (`mcp-server`) and risks baking `.env.local` development variables into `dist/` if `.env.production` is out of sync.
+- **Mandatory Deployment Commands**:
+  - **Staging**: `.\deploy.ps1 -Environment staging` (deploys `expense-tracker-mcp-staging` to Cloud Run, temporarily swaps `.env.local` with staging config during `npm run build` and restores `.env.local`, deploys `firestore:rules` & `firestore:indexes`, and deploys to the `staging` Firebase Hosting channel).
+  - **Production**: `.\deploy.ps1 -Environment prod` (deploys `expense-tracker-mcp` to Cloud Run, swaps `.env.local` with production config during `npm run build` and restores `.env.local`, deploys `firestore:rules` & `firestore:indexes`, and deploys to `live` Firebase Hosting).
+
+---
+
 ## 5. Verification Commands & Quality Gates
 - **Project Verification**: `npm run check-all && npm run build` (runs linting, TypeScript compiler, and Vite production bundle).
 - **Investment & Debt Unit Tests**: `npm test` (proportional share allocation, crypto fractions, XIRR bounds, trailing 12m dividend yield, linked debt/receivable balance deltas, and Shopwise split receivable reconciliation).
