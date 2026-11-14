@@ -68,6 +68,14 @@ Depending on the domain and job type, the verifier must collect independent empi
 1. **Audio & Voice**: Verify WebAudio gestures (`primeMicrophoneStream()`) comply with browser auto-play policies.
 2. **Context & Token Hygiene**: Confirm LLM calls maintain token limits and handle structured output schema validation.
 
+#### D. Numeric, Duration & Table Consistency Gate
+1. **Input vs Rendered Alignment**:
+   - Cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) strictly match rendered outputs in status tables, briefings, and summaries (e.g., `~200m`, never `~20m` from naive single-token matching).
+2. **Invalid Input Guardrails**:
+   - Verify that invalid CLI inputs, flags, or durations exit non-zero with an actionable tooltip rather than silently falling back to defaults.
+3. **Table & Schema Precision**:
+   - Ensure table columns, percentages, and timestamps accurately reflect underlying runtime state.
+
 ---
 
 ### 3. Self-Improving Verifier Contract

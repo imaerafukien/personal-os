@@ -326,9 +326,12 @@ export function recordModelCooldown({
   now = Date.now(),
 }) {
   if (!baseSlug) throw new Error('recordModelCooldown requires baseSlug');
-  const ttlMs = parseCooldownDuration(duration);
+  const isIsoDate = typeof duration === 'string' && /^\d{4}-\d{2}-\d{2}T/i.test(duration.trim());
+  const ttlMs = parseCooldownDuration(duration, { now });
   const throttledAt = new Date(now).toISOString();
-  const retryAfter = new Date(now + ttlMs).toISOString();
+  const retryAfter = isIsoDate
+    ? new Date(duration.trim()).toISOString()
+    : new Date(now + ttlMs).toISOString();
 
   const currentConfig = stateDir ? loadModelConfig(stateDir) : {};
   const currentLedger = currentConfig.cooldownLedger || {};
@@ -412,6 +415,235 @@ export function parseAgyModelsOutput(rawOutput) {
   }
 
   return { slugs, byBaseSlug };
+}
+
+/**
+ * Maps quota group names and bucket IDs to model base slugs.
+ * - Group "Gemini 4 Argon" (or bucket id containing argon) -> ['gemini-4-argon']
+ * - Group "Claude and GPT models" (or bucket id starting with 3p-) -> ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b']
+ * - Group "Gemini Models" (or bucket id starting with gemini- excluding argon) -> ['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash']
+ *
+ * @param {string} [groupName='']
+ * @param {string} [bucketId='']
+ * @returns {string[]} model base slugs
+ */
+export function mapQuotaBucketToModels(groupName = '', bucketId = '') {
+  const gName = (groupName || '').toLowerCase();
+  const bId = (bucketId || '').toLowerCase();
+
+  if (gName.includes('argon') || bId.includes('argon')) {
+    return ['gemini-4-argon'];
+  }
+  if (gName.includes('claude') || gName.includes('gpt') || bId.startsWith('3p-')) {
+    return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'];
+  }
+  if (
+    gName.includes('gemini') ||
+    (bId.startsWith('gemini-') && !bId.includes('argon'))
+  ) {
+    return ['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash'];
+  }
+  return [];
+}
+
+/**
+ * Parses the raw JSON output of `agy -p "/usage" --output-format json`.
+ * Maps groups and buckets to affected model base slugs.
+ *
+ * @param {string|object} rawJson
+ * @returns {{ ok: boolean, groups: Array<object>, status: string, error?: string }}
+ */
+export function parseAgyUsageOutput(rawJson) {
+  if (!rawJson) {
+    return { ok: false, groups: [], error: 'Empty usage output' };
+  }
+  try {
+    const data = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+    const rawGroups = data?.command?.data?.groups || [];
+    const groups = rawGroups.map((g) => {
+      const buckets = (g.buckets || []).map((b) => ({
+        id: b.id,
+        name: b.name,
+        window: b.window,
+        remaining_fraction:
+          typeof b.remaining_fraction === 'number' ? b.remaining_fraction : 1.0,
+        reset_time: b.reset_time || null,
+        models: mapQuotaBucketToModels(g.name, b.id),
+      }));
+      return {
+        name: g.name,
+        description: g.description || '',
+        models: mapQuotaBucketToModels(g.name, ''),
+        buckets,
+      };
+    });
+    return {
+      ok: data?.status === 'SUCCESS' || groups.length > 0,
+      status: data?.status || 'UNKNOWN',
+      groups,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      groups: [],
+      error: `Failed to parse agy /usage JSON: ${err.message}`,
+    };
+  }
+}
+
+/**
+ * Probes live agy quota using `agy -p "/usage" --output-format json`.
+ * Enforces automated cooldown recording for exhausted buckets and automated
+ * cooldown clearing when live quota recovers.
+ *
+ * @param {object} params
+ * @param {string} [params.stateDir]
+ * @param {Function} [params.execFn]
+ * @param {number} [params.reserveThreshold=0.0]
+ * @param {number} [params.now=Date.now()]
+ * @param {boolean} [params.dryRun=false]
+ * @returns {{
+ *   ok: boolean,
+ *   groups: Array<object>,
+ *   triggeredCooldowns: Array<object>,
+ *   clearedCooldowns: Array<object>,
+ *   error?: string
+ * }}
+ */
+export function probeAgyUsageQuota({
+  stateDir,
+  execFn,
+  reserveThreshold = 0.0,
+  now = Date.now(),
+  dryRun = false,
+} = {}) {
+  let stdout;
+  try {
+    const run =
+      execFn ||
+      (() =>
+        execSync('agy -p "/usage" --output-format json', {
+          encoding: 'utf8',
+          timeout: 10000,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        }));
+    stdout = run();
+  } catch (err) {
+    return {
+      ok: false,
+      groups: [],
+      triggeredCooldowns: [],
+      clearedCooldowns: [],
+      error: `Failed to run agy /usage probe: ${err.message}`,
+    };
+  }
+
+  const parsed = parseAgyUsageOutput(stdout);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      groups: parsed.groups || [],
+      triggeredCooldowns: [],
+      clearedCooldowns: [],
+      error: parsed.error || 'Invalid usage output',
+    };
+  }
+
+  const triggeredCooldowns = [];
+  const clearedCooldowns = [];
+  const triggeredByModel = new Map();
+
+  // 1. Check for exhausted buckets exceeding reserve threshold
+  for (const group of parsed.groups) {
+    for (const bucket of group.buckets) {
+      const isExhausted = bucket.remaining_fraction <= reserveThreshold;
+      const resetMs = bucket.reset_time ? new Date(bucket.reset_time).getTime() : NaN;
+      const isFuture = !Number.isNaN(resetMs) && resetMs > now;
+
+      if (isExhausted && isFuture) {
+        for (const baseSlug of bucket.models) {
+          const existing = triggeredByModel.get(baseSlug);
+          if (!existing || resetMs > existing.resetMs) {
+            triggeredByModel.set(baseSlug, {
+              baseSlug,
+              bucketId: bucket.id,
+              remainingFraction: bucket.remaining_fraction,
+              resetTime: bucket.reset_time,
+              resetMs,
+              reason: `Live agy /usage quota exhausted (${bucket.id}: ${Math.round(bucket.remaining_fraction * 100)}%)`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  for (const tc of triggeredByModel.values()) {
+    if (!dryRun && stateDir) {
+      recordModelCooldown({
+        stateDir,
+        baseSlug: tc.baseSlug,
+        duration: tc.resetTime,
+        reason: tc.reason,
+        now,
+      });
+    }
+    triggeredCooldowns.push({
+      baseSlug: tc.baseSlug,
+      bucketId: tc.bucketId,
+      remainingFraction: tc.remainingFraction,
+      resetTime: tc.resetTime,
+      reason: tc.reason,
+    });
+  }
+
+  // 2. Check for stale cooldowns to automatically clear when quota recovered
+  const currentConfig = stateDir ? loadModelConfig(stateDir) : {};
+  const ledger = currentConfig.cooldownLedger || {};
+
+  for (const [baseSlug, entry] of Object.entries(ledger)) {
+    if (triggeredByModel.has(baseSlug)) {
+      continue;
+    }
+
+    const isUsageOr429Reason =
+      typeof entry?.reason === 'string' &&
+      (/\b429\b/i.test(entry.reason) ||
+        /\/usage/i.test(entry.reason) ||
+        /live agy/i.test(entry.reason) ||
+        /quota/i.test(entry.reason));
+
+    if (isUsageOr429Reason) {
+      const mappedBuckets = [];
+      for (const group of parsed.groups) {
+        for (const bucket of group.buckets) {
+          if (bucket.models.includes(baseSlug)) {
+            mappedBuckets.push(bucket);
+          }
+        }
+      }
+
+      if (mappedBuckets.length > 0) {
+        const allHealthy = mappedBuckets.every((b) => b.remaining_fraction > reserveThreshold);
+        if (allHealthy) {
+          if (!dryRun && stateDir) {
+            clearModelCooldown({ stateDir, baseSlug });
+          }
+          clearedCooldowns.push({
+            baseSlug,
+            reason: entry.reason,
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    groups: parsed.groups,
+    triggeredCooldowns,
+    clearedCooldowns,
+  };
 }
 
 /**
@@ -698,7 +930,12 @@ export function resolveModelWithFallback({
   }
 
   const resolvedSlug = `${selectedCandidate}-${resolvedEffort}`;
-  const downgraded = resolvedEffort !== targetEffort;
+  const effortAdjusted = resolvedEffort !== targetEffort;
+  const targetIndex = EFFORT_LADDER.indexOf(targetEffort);
+  const resolvedIndex = EFFORT_LADDER.indexOf(resolvedEffort);
+  const effortUpgraded =
+    targetIndex >= 0 && resolvedIndex >= 0 ? resolvedIndex < targetIndex : false;
+  const downgraded = effortAdjusted;
   const reason = activeFallback
     ? `Fallback to ${selectedCandidate} (priority ${selectedIndex})`
     : 'Primary model resolved';
@@ -709,6 +946,8 @@ export function resolveModelWithFallback({
     targetEffort,
     resolvedEffort,
     downgraded,
+    effortAdjusted,
+    effortUpgraded,
     activeFallback,
     priorityIndex: selectedIndex,
     chainUsed: candidates,
@@ -793,6 +1032,8 @@ export function resolveAllWorkerModels({ stateDir, repoRoot, availableSlugs, exe
       resolvedBaseSlug: resolved.resolvedBaseSlug,
       resolvedSlug: resolved.resolvedSlug,
       downgraded: resolved.downgraded,
+      effortAdjusted: Boolean(resolved.effortAdjusted),
+      effortUpgraded: Boolean(resolved.effortUpgraded),
       activeFallback: Boolean(resolved.activeFallback),
       priorityIndex: resolved.priorityIndex ?? 0,
       chainUsed: resolved.chainUsed || [],
@@ -836,12 +1077,14 @@ export function applyPinnedModelsToAgents({
   resolvedWorkers,
   dryRun = false,
 } = {}) {
+  const hasExplicitWorkers = Boolean(resolvedWorkers);
   let workers = resolvedWorkers;
   if (!workers) {
     const res = resolveAllWorkerModels({ stateDir, repoRoot });
     workers = res.workers;
   }
 
+  const config = !hasExplicitWorkers && stateDir ? loadExtendedModelConfig(stateDir) : {};
   const updatedFiles = [];
   const unchangedFiles = [];
 
@@ -862,12 +1105,30 @@ export function applyPinnedModelsToAgents({
     const regex = /^model:\s*[^\r\n]+(?:\r?\n#\s*(?:pinnedSlug|targetEffort|activeSlug|fallbackReason):\s*[^\r\n]+)*/m;
 
     let replacement;
-    if (workerInfo.activeFallback) {
-      const baselineSlug = workerDef?.pinnedSlug || workerInfo.resolvedSlug;
-      replacement = `model: ${modelTier}${newline}# pinnedSlug: ${baselineSlug}${newline}# targetEffort: ${targetEffort}${newline}# activeSlug: ${workerInfo.resolvedSlug}${newline}# fallbackReason: ${workerInfo.reason || 'Cooldown fallback'}`;
+    if (hasExplicitWorkers) {
+      if (workerInfo.activeFallback) {
+        const baselineSlug = workerDef?.pinnedSlug || workerInfo.resolvedSlug;
+        replacement = `model: ${modelTier}${newline}# pinnedSlug: ${baselineSlug}${newline}# targetEffort: ${targetEffort}${newline}# activeSlug: ${workerInfo.resolvedSlug}${newline}# fallbackReason: ${workerInfo.reason || 'Cooldown fallback'}`;
+      } else {
+        const activeSlug = workerInfo.resolvedSlug || workerDef?.pinnedSlug;
+        replacement = `model: ${modelTier}${newline}# pinnedSlug: ${activeSlug}${newline}# targetEffort: ${targetEffort}`;
+      }
     } else {
-      const activeSlug = workerInfo.resolvedSlug || workerDef?.pinnedSlug;
-      replacement = `model: ${modelTier}${newline}# pinnedSlug: ${activeSlug}${newline}# targetEffort: ${targetEffort}`;
+      const hasWorkerPinOverride = Boolean(config.workers?.[workerId]?.pinnedSlug);
+      const shouldPreserveBaseline =
+        workerDef?.pinnedSlug &&
+        workerInfo.resolvedSlug !== workerDef.pinnedSlug &&
+        !hasWorkerPinOverride;
+
+      if (workerInfo.activeFallback) {
+        const baselineSlug = workerDef?.pinnedSlug || workerInfo.resolvedSlug;
+        replacement = `model: ${modelTier}${newline}# pinnedSlug: ${baselineSlug}${newline}# targetEffort: ${targetEffort}${newline}# activeSlug: ${workerInfo.resolvedSlug}${newline}# fallbackReason: ${workerInfo.reason || 'Cooldown fallback'}`;
+      } else if (shouldPreserveBaseline) {
+        replacement = `model: ${modelTier}${newline}# pinnedSlug: ${workerDef.pinnedSlug}${newline}# targetEffort: ${targetEffort}${newline}# activeSlug: ${workerInfo.resolvedSlug}`;
+      } else {
+        const activeSlug = workerInfo.resolvedSlug || workerDef?.pinnedSlug;
+        replacement = `model: ${modelTier}${newline}# pinnedSlug: ${activeSlug}${newline}# targetEffort: ${targetEffort}`;
+      }
     }
 
     const updatedContent = content.replace(regex, replacement);

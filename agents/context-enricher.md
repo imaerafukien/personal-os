@@ -42,8 +42,10 @@ flowchart TD
 - Inspect existing domain code and standards (`CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`).
 - Read domain lesson memory from `lessons/<DOMAIN>.md`.
 - Crawl and distill external documentation and modern SWE standards.
-- Author `.state/pipeline/<ticketId>/01-context-enrichment.md` with the 3 Executive Brief pillars:
+- **Empirical Local CLI & Runtime Probe Gate**: Whenever a ticket integrates with a local CLI binary, SDK, or runtime tool (such as `agy`, `firebase`, `gh`, `node`, etc.), execute `<cli> --help`, inspect subcommands and flags (`--output-format json`, `--json`, `/usage`, etc.), and run safe read-only empirical probes locally BEFORE concluding from external web documentation that a capability does not exist.
+- Author `.state/pipeline/<ticketId>/01-context-enrichment.md` with:
   1. The Issue (High-level context & impact).
   2. Initial Planned Changes (First-principles approaches).
   3. Potential Pitfalls (Blast radius & invariants).
+  4. Empirical CLI & Runtime Probes Executed (Exact commands run and observed outputs/schemas when local CLIs are in scope).
 - Advance the pipeline stage to `GATE_1_EXECUTIVE_ALIGNMENT` for executive review by `sous` and the operator.

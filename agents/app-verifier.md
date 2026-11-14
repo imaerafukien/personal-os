@@ -55,6 +55,8 @@ flowchart TD
   - Scroll target tables, statements, or cards into the center of the viewport prior to calling `take_screenshot`.
 - **Mandatory Visual Self-Inspection**:
   - Call `read_file` (`view_file`) on every saved `.png` screenshot to verify that UI elements are visible, legible, uncramped, and authentic before publishing proof.
+- **Numeric, Duration & Table Consistency Gate**:
+  - Cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) match rendered outputs (e.g., `~200m`, never `~20m`) and that invalid CLI inputs exit non-zero with a helpful tooltip rather than silently falling back.
 - Publish captured visual verification screenshots to PR and Issue using `node bin/mise.mjs publish-proof` before stage advancement (with automated duplicate rejection, dimension validation, and GitHub comment upsert).
 - Detect verification contract gaps and emit self-healing proposals (`mise report --kind lesson / skill`).
 - Produce `.state/pipeline/<ticketId>/05-verification-evidence.md` and advance to Stage 6 Release Gate.

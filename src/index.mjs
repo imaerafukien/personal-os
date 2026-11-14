@@ -76,6 +76,9 @@ import {
   resolveModelWithFallback,
   normalizeModelConfig,
   loadExtendedModelConfig,
+  parseAgyUsageOutput,
+  probeAgyUsageQuota,
+  mapQuotaBucketToModels,
 } from './engine/model-resolver.mjs';
 import {
   collectProofImages,
@@ -151,6 +154,9 @@ export {
   resolveModelWithFallback,
   normalizeModelConfig,
   loadExtendedModelConfig,
+  parseAgyUsageOutput,
+  probeAgyUsageQuota,
+  mapQuotaBucketToModels,
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
@@ -209,6 +215,29 @@ export function buildStationSnapshot({
   const linearIssues = collectLinearStatus({ stateDir });
   const reportData = ingestWorkerReports(stateDir);
   const retrospectData = collectSessionRetrospect({ brainDir, stateDir, persistAck: !dryRun });
+
+  // Auto-persist unacknowledged isQuota errors into cooldown ledger
+  if (retrospectData?.recentErrors && Array.isArray(retrospectData.recentErrors)) {
+    const now = Date.now();
+    for (const err of retrospectData.recentErrors) {
+      if (err.isQuota && !err.acknowledged && err.quotaModel) {
+        const errCreatedAtMs = err.createdAt ? Date.parse(err.createdAt) : now;
+        const ttlMs = err.retryAfterMs || DEFAULT_COOLDOWN_TTL_MS;
+        const expiryMs = (Number.isNaN(errCreatedAtMs) ? now : errCreatedAtMs) + ttlMs;
+        if (expiryMs > now && !dryRun && stateDir) {
+          const convoShort = (err.conversationId || 'unknown').slice(0, 8);
+          recordModelCooldown({
+            stateDir,
+            baseSlug: err.quotaModel,
+            duration: new Date(expiryMs).toISOString(),
+            reason: `Auto-detected 429 in session ${convoShort}`,
+            now,
+          });
+        }
+      }
+    }
+  }
+
   const pipelineManifests = listPipelineManifests(stateDir);
 
   const snapshot = reduceStationSnapshot({

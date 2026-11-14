@@ -30,6 +30,8 @@ import {
   recordModelCooldown,
   clearModelCooldown,
   parseCooldownDuration,
+  probeAgyUsageQuota,
+  parseAgyUsageOutput,
   DEFAULT_ROLE_POOLS,
   MODEL_BASE_EFFORTS,
   DEFAULT_MODEL_FAMILIES,
@@ -48,6 +50,7 @@ const BOOLEAN_FLAGS = new Set([
   'tradeoffs',
   'allow-unlisted',
   'fallback',
+  'probe',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -110,6 +113,7 @@ const VALUE_FLAGS = new Set([
   'resolved-slug',
   'resolved-base',
   'resolved-effort',
+  'reserve',
 ]);
 
 export function parseArgs(args) {
@@ -492,6 +496,7 @@ export async function runCli(args = process.argv.slice(2)) {
       'cooldown',
       'clear-cooldown',
       'sync',
+      'probe',
     ]);
     const ALLOWED_ROLES = ['breadth', 'depth', 'orchestrator', 'flash'];
     const ALLOWED_WORKERS = Object.keys(WORKER_REGISTRY);
@@ -503,6 +508,10 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('  status [--json]');
       console.log('    Displays configured role pools, catalog entries, cooldowns, and resolved workers.');
       console.log('    Example: node bin/mise.mjs models status');
+      console.log('');
+      console.log('  probe [--reserve <number>] [--json] [--dry-run]');
+      console.log('    Probes live agy /usage quota, evaluates reserve thresholds, and updates cooldown ledger.');
+      console.log('    Example: node bin/mise.mjs models probe --reserve 0.05');
       console.log('');
       console.log('  chain --role <breadth|depth|orchestrator|flash> (--models <m1,m2,...> | --replace <old=new>) [--dry-run]');
       console.log('    Configures role priority chains or replaces a model in the chain.');
@@ -532,9 +541,9 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('    Clears a model cooldown or all active cooldowns.');
       console.log('    Example: node bin/mise.mjs models clear-cooldown --model gemini-4-argon');
       console.log('');
-      console.log('  sync [--dry-run]');
+      console.log('  sync [--probe] [--reserve <number>] [--dry-run]');
       console.log('    Re-resolves all workers, updates agent frontmatter comments, and syncs assets.');
-      console.log('    Example: node bin/mise.mjs models sync');
+      console.log('    Example: node bin/mise.mjs models sync --probe');
       console.log('');
       console.log('Allowed roles: breadth, depth, orchestrator, flash');
       console.log('Allowed efforts: max, xhigh, high, medium, low');
@@ -545,7 +554,7 @@ export async function runCli(args = process.argv.slice(2)) {
     if (sub && !ALLOWED_SUBCOMMANDS.has(sub)) {
       console.error(
         `Error: Unknown models subcommand '${sub}'.\n` +
-        `Allowed subcommands: status, chain, add, remove, pin, unpin, cooldown, clear-cooldown, sync.\n` +
+        `Allowed subcommands: status, chain, add, remove, pin, unpin, cooldown, clear-cooldown, sync, probe.\n` +
         `Example: node bin/mise.mjs models status`
       );
       return 1;
@@ -825,13 +834,96 @@ export async function runCli(args = process.argv.slice(2)) {
       return 0;
     }
 
+    if (sub === 'probe') {
+      const reserveThreshold =
+        parsed.values.reserve !== undefined ? parseFloat(parsed.values.reserve) : 0.0;
+      const probeResult = probeAgyUsageQuota({
+        stateDir,
+        reserveThreshold,
+        dryRun: isDryRun,
+      });
+
+      if (isJson) {
+        console.log(JSON.stringify(probeResult, null, 2));
+        return probeResult.ok ? 0 : 1;
+      }
+
+      if (!probeResult.ok) {
+        console.error(
+          `Error: Failed to probe live agy /usage quota: ${probeResult.error || 'Unknown error'}`
+        );
+        return 1;
+      }
+
+      console.log('=== Live agy Quota Probing (/usage) ===');
+      console.log('');
+      console.log(
+        '| Group | Bucket ID | Window | Remaining Quota | Reset Time | Mapped Models |'
+      );
+      console.log('|---|---|---|---|---|---|');
+      for (const group of probeResult.groups) {
+        for (const bucket of group.buckets) {
+          const pct = Math.round(bucket.remaining_fraction * 100);
+          const modelsStr = bucket.models.join(', ') || '-';
+          console.log(
+            `| ${group.name} | ${bucket.id} | ${bucket.window} | ${pct}% | ${bucket.reset_time || '-'} | ${modelsStr} |`
+          );
+        }
+      }
+      console.log('');
+
+      if (probeResult.triggeredCooldowns && probeResult.triggeredCooldowns.length > 0) {
+        console.log('=== Triggered Model Cooldowns ===');
+        for (const tc of probeResult.triggeredCooldowns) {
+          console.log(
+            `- Placed '${tc.baseSlug}' on cooldown until ${tc.resetTime || 'expiry'}. Reason: ${tc.reason}`
+          );
+        }
+        console.log('');
+      }
+
+      if (probeResult.clearedCooldowns && probeResult.clearedCooldowns.length > 0) {
+        console.log('=== Cleared Stale Model Cooldowns ===');
+        for (const cc of probeResult.clearedCooldowns) {
+          console.log(`- Cleared stale cooldown for '${cc.baseSlug}'.`);
+        }
+        console.log('');
+      }
+
+      if (
+        (!probeResult.triggeredCooldowns || probeResult.triggeredCooldowns.length === 0) &&
+        (!probeResult.clearedCooldowns || probeResult.clearedCooldowns.length === 0)
+      ) {
+        console.log('All model quotas healthy. No cooldown changes triggered.');
+        console.log('');
+      }
+
+      return 0;
+    }
+
     if (sub === 'sync') {
+      const shouldProbe = Boolean(parsed.flags.probe);
+      if (shouldProbe) {
+        const reserveThreshold =
+          parsed.values.reserve !== undefined ? parseFloat(parsed.values.reserve) : 0.0;
+        const probeResult = probeAgyUsageQuota({
+          stateDir,
+          reserveThreshold,
+          dryRun: isDryRun,
+        });
+        if (probeResult.ok) {
+          console.log(
+            `Probed live agy quota: ${probeResult.triggeredCooldowns.length} triggered, ${probeResult.clearedCooldowns.length} cleared.`
+          );
+        } else {
+          console.warn(`Warning: Quota probe failed (${probeResult.error}), continuing sync.`);
+        }
+      }
       const resolved = resolveAllWorkerModels({ stateDir, repoRoot });
       if (!isDryRun) {
         const applied = applyPinnedModelsToAgents({
           repoRoot,
           stateDir,
-          resolvedWorkers: resolved.workers,
           dryRun: false,
         });
         const synced = syncAssetsToGlobal({ repoRoot, dryRun: false });
@@ -878,14 +970,21 @@ export async function runCli(args = process.argv.slice(2)) {
 
     console.log('=== Dedicated Pinned Agents & Malleable Model Resolution ===');
     console.log('');
-    console.log('| Worker ID | Role / Stage | Family | Target Effort | Resolved Pinned Slug | Downgraded | Fallback |');
+    console.log('| Worker ID | Role / Stage | Family | Target Effort | Resolved Pinned Slug | Status | Fallback |');
     console.log('|---|---|---|---|---|---|---|');
     for (const [wId, w] of Object.entries(resolved.workers)) {
       const stageOrRole = w.stageId || w.role;
-      const downgradedStr = w.downgraded ? 'YES' : 'no';
+      let statusStr = 'Active';
+      const targetIdx = EFFORT_LADDER.indexOf(w.targetEffort);
+      const resIdx = EFFORT_LADDER.indexOf(w.resolvedEffort);
+      if (w.effortUpgraded) {
+        statusStr = `Upgraded (${w.targetEffort}->${w.resolvedEffort})`;
+      } else if (targetIdx >= 0 && resIdx >= 0 && resIdx > targetIdx) {
+        statusStr = 'Downgraded';
+      }
       const fallbackStr = w.activeFallback ? 'YES (Cooldown)' : 'no';
       console.log(
-        `| ${wId} | ${stageOrRole} | ${w.family} | ${w.targetEffort} | \`${w.resolvedSlug}\` | ${downgradedStr} | ${fallbackStr} |`
+        `| ${wId} | ${stageOrRole} | ${w.family} | ${w.targetEffort} | \`${w.resolvedSlug}\` | ${statusStr} | ${fallbackStr} |`
       );
     }
     console.log('');
