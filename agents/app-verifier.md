@@ -1,8 +1,10 @@
 ---
 name: app-verifier
 description: Stage 5 Fresh-Eyes Multi-Source Live Verifier across Chrome UI, database, and backend logs.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - app-verification
 model: flash
 # pinnedSlug: gemini-4-hydrogen-xhigh
 # targetEffort: xhigh

@@ -1,8 +1,10 @@
 ---
 name: self-healer
 description: Background self-healing worker pinned to flash tier for runtime failure audits and proactive repair proposals.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - self-healing-loop
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high

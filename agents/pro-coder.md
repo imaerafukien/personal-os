@@ -1,8 +1,11 @@
 ---
 name: pro-coder
 description: Background coding worker pinned to pro model tier for deep engineering, architecture, and strategic drafting.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - spec-implementation
+  - un-spaghetti
 model: pro
 # pinnedSlug: gemini-4-argon-high
 # targetEffort: high

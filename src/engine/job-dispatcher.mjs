@@ -1,0 +1,597 @@
+/**
+ * @purpose Core execution engine and telemetry miner for headless agent dispatch, quota fallback loops, job manifests, and self-healing verdict hooks.
+ * @primitive Job, Telemetry, Verdict, Observability
+ * @invariant Atomic manifest writes for RUNNING and COMPLETED/FAILED states; non-throwing safe telemetry fallbacks.
+ * @sideEffects Spawns agy.exe CLI processes, writes to .state/jobs/ and .state/jobs-ledger.json, records model cooldowns on 429 quota exhaustion, emits self-healing reports.
+ * @whyNot Direct process execution with transcript JSONL log mining guarantees isolated turn tracking and exact token metrics compared to parent subagent turns.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import {
+  WORKER_REGISTRY,
+  DEFAULT_ROLE_POOLS,
+  MODEL_BASE_EFFORTS,
+} from '../domain/registry.mjs';
+import {
+  loadExtendedModelConfig,
+  isModelInCooldown,
+  recordModelCooldown,
+  extractQuotaFailureTelemetry,
+} from './model-resolver.mjs';
+import { writeWorkerReport } from '../collectors/report-collector.mjs';
+
+function emitJobReport({ stateDir, workerId, domainId, modelUsed, summary, jobId, title, why, targetPrefix }) {
+  try {
+    writeWorkerReport({
+      stateDir,
+      workerId,
+      domainId: domainId || 'OS',
+      modelUsed: modelUsed || 'unknown',
+      summary,
+      proposals: [
+        {
+          kind: 'rule',
+          title: title || `Friction remediation for ${jobId}`,
+          target: `rules/${targetPrefix || 'remediate'}-${workerId}.md`,
+          content: `${summary}\nJob: ${jobId}`,
+          why: why || 'Automated friction report',
+          resolves: [jobId],
+        },
+      ],
+    });
+  } catch {
+    // Non-throwing safe report emission
+  }
+}
+
+function updateJobsLedger(stateDir, job) {
+  if (!stateDir) return;
+  fs.mkdirSync(stateDir, { recursive: true });
+  const ledgerPath = path.join(stateDir, 'jobs-ledger.json');
+  let ledger = { version: 1, updatedAt: new Date().toISOString(), jobs: [] };
+  if (fs.existsSync(ledgerPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+      if (Array.isArray(parsed.jobs)) ledger.jobs = parsed.jobs;
+    } catch {
+      ledger.jobs = [];
+    }
+  }
+  const summary = {
+    jobId: job.jobId,
+    status: job.status,
+    workerId: job.workerId,
+    ticketId: job.ticketId || null,
+    domainId: job.domainId || 'OS',
+    stageId: job.stageId || null,
+    executedSlug: job.executedSlug,
+    fallbackTriggered: Boolean(job.fallbackTriggered),
+    startedAt: job.startedAt,
+    completedAt: job.completedAt,
+    wallTimeMs: job.wallTimeMs,
+    totalTokens: job.tokens?.total_tokens ?? job.totalTokens ?? 0,
+    toolCallCount: job.toolCallCount || 0,
+    errorCount: job.errorCount || 0,
+    verdict: job.verdict || null,
+  };
+  const idx = ledger.jobs.findIndex((j) => j.jobId === job.jobId);
+  if (idx >= 0) ledger.jobs[idx] = { ...ledger.jobs[idx], ...summary };
+  else ledger.jobs.unshift(summary);
+
+  if (ledger.jobs.length > 500) {
+    ledger.jobs = ledger.jobs.slice(0, 500);
+  }
+
+  ledger.updatedAt = new Date().toISOString();
+  const tmpPath = `${ledgerPath}.tmp.${Date.now()}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(ledger, null, 2), 'utf8');
+  fs.renameSync(tmpPath, ledgerPath);
+}
+
+/**
+ * @purpose Mines an Antigravity conversation transcript JSONL log to extract tool invocation counts, tool breakdowns, step error counts, and error snippets.
+ * @primitive Telemetry
+ * @invariant Returns safe zero-count telemetry without throwing if transcript file or directory does not exist or is malformed.
+ * @sideEffects Reads filesystem at <appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl.
+ * @whyNot Chose direct JSONL streaming over agy CLI status polling because transcript JSONL provides raw, deterministic tool call names, individual step timings, and exact execution error strings.
+ *
+ * @param {string} conversationId - The Antigravity conversation UUID.
+ * @param {object} [options]
+ * @param {string} [options.appDataDir] - Root Antigravity app data directory (defaults to ~/.gemini/antigravity).
+ * @param {string} [options.brainDir] - Explicit brain directory override if specified.
+ * @returns {{
+ *   toolCallCount: number,
+ *   toolBreakdown: Record<string, number>,
+ *   errorCount: number,
+ *   stepErrors: Array<{ stepIndex: number, toolName: string, snippet: string }>
+ * }}
+ */
+export function mineConversationTranscript(conversationId, { appDataDir, brainDir } = {}) {
+  const result = { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
+  if (!conversationId || typeof conversationId !== 'string') return result;
+
+  let transcriptPath = null;
+  if (brainDir) {
+    if (fs.existsSync(path.join(brainDir, 'transcript.jsonl'))) {
+      transcriptPath = path.join(brainDir, 'transcript.jsonl');
+    } else if (fs.existsSync(path.join(brainDir, '.system_generated', 'logs', 'transcript.jsonl'))) {
+      transcriptPath = path.join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
+    } else {
+      transcriptPath = path.join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    }
+  } else {
+    const candidateDirs = [
+      appDataDir && path.join(appDataDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+      path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+      path.join(os.homedir(), '.gemini', 'antigravity', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+    ].filter(Boolean);
+
+    for (const cand of candidateDirs) {
+      if (fs.existsSync(cand)) {
+        transcriptPath = cand;
+        break;
+      }
+    }
+    if (!transcriptPath) {
+      const rootDir = appDataDir || path.join(os.homedir(), '.gemini', 'antigravity');
+      transcriptPath = path.join(rootDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    }
+  }
+
+  if (!transcriptPath || !fs.existsSync(transcriptPath)) return result;
+
+  try {
+    const raw = fs.readFileSync(transcriptPath, 'utf8');
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+
+    for (let idx = 0; idx < lines.length; idx++) {
+      let step;
+      try {
+        step = JSON.parse(lines[idx]);
+      } catch {
+        continue;
+      }
+      if (!step || typeof step !== 'object') continue;
+
+      if (Array.isArray(step.tool_calls)) {
+        for (const call of step.tool_calls) {
+          result.toolCallCount++;
+          const name = call.name || call.tool_name || 'unknown';
+          result.toolBreakdown[name] = (result.toolBreakdown[name] || 0) + 1;
+        }
+      } else if (
+        step.type === 'TOOL_CALL' ||
+        (step.name && step.type !== 'TOOL_RESULT' && !step.result && step.status !== 'ERROR')
+      ) {
+        const name = step.name || step.tool_name;
+        if (name) {
+          result.toolCallCount++;
+          result.toolBreakdown[name] = (result.toolBreakdown[name] || 0) + 1;
+        }
+      }
+
+      const isError = step.status === 'ERROR' || step.type === 'ERROR' || Boolean(step.error) ||
+        (step.type === 'TOOL_RESULT' && /exit code [1-9]|error|failed/i.test(String(step.content || step.error || '')));
+
+      if (isError) {
+        result.errorCount++;
+        const snippet = String(step.error ? (typeof step.error === 'string' ? step.error : JSON.stringify(step.error)) : (step.content || step.message || step.result || 'Unknown error')).slice(0, 500);
+        const toolName = step.tool_name || step.name || (step.tool && step.tool.name) || 'unknown';
+        result.stepErrors.push({
+          stepIndex: typeof step.step_index === 'number' ? step.step_index : idx,
+          toolName,
+          snippet,
+        });
+      }
+    }
+  } catch {
+    // Non-throwing safe fallthrough per invariant
+  }
+  return result;
+}
+
+/**
+ * @purpose Dispatches a headless worker job via agy CLI using live resolved model candidates, captures output telemetry, executes automatic quota fallback loops on 429 exhaustion, mines conversation traces, and persists the job record.
+ * @primitive Job
+ * @invariant A job manifest is written with status 'RUNNING' prior to process spawning, and is updated to 'COMPLETED' or 'FAILED' atomically upon conclusion.
+ * @sideEffects Spawns external CLI process (agy.exe), mutates .state/jobs/<jobId>.json, appends to .state/jobs-ledger.json, records model cooldowns on 429, and emits worker reports on error.
+ * @whyNot Implemented in-process agy subprocess dispatch rather than subagent delegation because agy CLI with --output-format json guarantees exact token counts, duration metrics, and isolated process exit codes uncoupled from parent turn limits.
+ *
+ * @param {object} params
+ * @param {string} params.workerId - The target worker ID from WORKER_REGISTRY.
+ * @param {string} params.prompt - Instructions to pass to the worker.
+ * @param {string} [params.ticketId] - Optional Linear ticket identifier (e.g. 'AGE-27').
+ * @param {string} [params.domainId='OS'] - Domain key ('OS', 'EXP', 'GAME', 'JOB', 'BIZ').
+ * @param {string} [params.stageId] - Funnel stage identifier ('STAGE_1_CONTEXT', etc.).
+ * @param {string} [params.workspaceDir] - Working directory path passed to --add-dir.
+ * @param {string} [params.repoRoot=process.cwd()] - Root of personal-os repository.
+ * @param {string} [params.stateDir] - State directory for job manifests.
+ * @param {string} [params.appDataDir] - Antigravity application data root.
+ * @param {number} [params.timeoutMs=600000] - Process execution timeout in milliseconds.
+ * @param {boolean} [params.dryRun=false] - If true, simulates dispatch without spawning agy.
+ * @param {Function} [params.spawnFn] - Injected spawn function for deterministic unit testing.
+ * @param {Function} [params.execFn] - Injected exec function for model discovery.
+ * @returns {object} Completed or dry-run job manifest.
+ */
+export function dispatchWorkerJob({
+  workerId,
+  prompt,
+  ticketId = null,
+  domainId = 'OS',
+  stageId = null,
+  workspaceDir = process.cwd(),
+  repoRoot = process.cwd(),
+  stateDir = path.join(repoRoot, '.state'),
+  appDataDir = null,
+  claims = [],
+  timeoutMs = 600000,
+  dryRun = false,
+  spawnFn = null,
+  execFn = null,
+} = {}) {
+  const workerDef = WORKER_REGISTRY[workerId];
+  if (!workerDef) throw new Error(`Unknown workerId '${workerId}'. Worker must exist in WORKER_REGISTRY.`);
+  if (!prompt || typeof prompt !== 'string') throw new Error('prompt must be a non-empty string');
+
+  const modelConfig = stateDir ? loadExtendedModelConfig(stateDir) : {};
+  const poolBases = modelConfig.rolePools?.[workerDef.rolePool || 'flash'] || DEFAULT_ROLE_POOLS[workerDef.rolePool || 'flash'] || ['gemini-4-argon'];
+  const targetEffort = workerDef.targetEffort || 'medium';
+
+  const candidateSlugs = poolBases.map((base) => {
+    const supported = MODEL_BASE_EFFORTS[base];
+    const effort = (supported && !supported.includes(targetEffort)) ? (supported[0] || 'medium') : targetEffort;
+    return { baseSlug: base, effort, slug: `${base}-${effort}` };
+  });
+
+  const requestedSlug = candidateSlugs[0]?.slug || workerDef.pinnedSlug || 'gemini-4-argon-high';
+  const jobId = `job-${Date.now()}-${workerId}-${crypto.randomBytes(3).toString('hex')}`;
+  const effectiveStageId = stageId || workerDef.stageId || null;
+
+  const baseJob = {
+    jobId,
+    workerId,
+    prompt,
+    ticketId,
+    domainId,
+    stageId: effectiveStageId,
+    workspaceDir,
+    requestedSlug,
+    executedSlug: requestedSlug,
+    fallbackTriggered: false,
+    fallbackChainTried: [requestedSlug],
+    startedAt: new Date().toISOString(),
+    completedAt: null,
+    wallTimeMs: 0,
+    numTurns: 0,
+    tokens: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    conversationId: null,
+    response: '',
+    toolCallCount: 0,
+    toolBreakdown: {},
+    errorCount: 0,
+    stepErrors: [],
+    claims: Array.isArray(claims) ? claims : (claims ? [claims] : []),
+    verdict: null,
+    notes: '',
+  };
+
+  if (dryRun) {
+    return {
+      ...baseJob,
+      status: 'DRY_RUN',
+      completedAt: new Date().toISOString(),
+      response: '[DRY RUN] Worker execution simulated',
+      notes: 'Dry run execution',
+    };
+  }
+
+  const jobsDir = path.join(stateDir, 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  fs.writeFileSync(path.join(jobsDir, `${jobId}.json`), JSON.stringify({ ...baseJob, status: 'RUNNING' }, null, 2), 'utf8');
+
+  const fallbackChainTried = [];
+  let fallbackTriggered = false;
+  let executedCandidate = null;
+  let agyRawOutput = null;
+  let lastError = null;
+
+  for (const candidate of candidateSlugs) {
+    const cooldownInfo = isModelInCooldown(candidate.baseSlug, modelConfig.cooldownLedger);
+    if (cooldownInfo?.inCooldown && candidateSlugs.length > 1 && fallbackChainTried.length === 0) {
+      continue;
+    }
+    fallbackChainTried.push(candidate.slug);
+    if (fallbackChainTried.length > 1) fallbackTriggered = true;
+
+    try {
+      const args = [
+        '--agent', workerId,
+        '--prompt', prompt,
+        '--model', candidate.baseSlug,
+        '--effort', candidate.effort,
+        '--output-format', 'json',
+        '--dangerously-skip-permissions',
+      ];
+      const result = spawnFn
+        ? spawnFn('agy.exe', args, { cwd: workspaceDir, timeout: timeoutMs })
+        : spawnSync(process.platform === 'win32' ? 'agy.exe' : 'agy', args, { cwd: workspaceDir, timeout: timeoutMs, encoding: 'utf8' });
+
+      const stdoutText = (result && typeof result.stdout === 'string') ? result.stdout : (typeof result === 'string' ? result : '');
+      const stderrText = (result && typeof result.stderr === 'string') ? result.stderr : '';
+      const exitCode = typeof result?.status === 'number' ? result.status : (result?.status === 'ERROR' ? 1 : 0);
+
+      const errText = `${stderrText} ${result?.error?.message || ''} ${exitCode !== 0 ? stdoutText : ''}`;
+      const quotaTelemetry = extractQuotaFailureTelemetry(errText);
+
+      if (quotaTelemetry.isQuota || exitCode === 429) {
+        recordModelCooldown({
+          stateDir,
+          baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
+          duration: quotaTelemetry.retryAfterMs ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s` : '5h',
+          reason: quotaTelemetry.reason || 'Quota exhaustion',
+        });
+        continue;
+      }
+
+      if (exitCode !== 0 && exitCode !== 'SUCCESS' && !result?.conversation_id && !result?.status) {
+        lastError = new Error(stderrText || stdoutText || `Process exited with code ${exitCode}`);
+        break;
+      }
+
+      executedCandidate = candidate;
+      agyRawOutput = result;
+      break;
+    } catch (err) {
+      const quotaTelemetry = extractQuotaFailureTelemetry(`${err.message} ${err.stderr || ''}`);
+      if (quotaTelemetry.isQuota) {
+        recordModelCooldown({
+          stateDir,
+          baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
+          duration: quotaTelemetry.retryAfterMs ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s` : '5h',
+          reason: quotaTelemetry.reason || 'Quota exhaustion',
+        });
+        continue;
+      }
+      lastError = err;
+      break;
+    }
+  }
+
+  const completedAt = new Date().toISOString();
+  let wallTime = new Date(completedAt).getTime() - new Date(baseJob.startedAt).getTime();
+  let finalJob;
+
+  if (executedCandidate && agyRawOutput) {
+    let parsed = {};
+    if (typeof agyRawOutput === 'object' && agyRawOutput !== null) {
+      if (agyRawOutput.conversation_id || agyRawOutput.usage) parsed = agyRawOutput;
+      else if (typeof agyRawOutput.stdout === 'string' && agyRawOutput.stdout.trim().startsWith('{')) {
+        try { parsed = JSON.parse(agyRawOutput.stdout); } catch { /* ignore */ }
+      }
+    } else if (typeof agyRawOutput === 'string' && agyRawOutput.trim().startsWith('{')) {
+      try { parsed = JSON.parse(agyRawOutput); } catch { /* ignore */ }
+    }
+
+    const conversationId = parsed.conversation_id || parsed.conversationId || null;
+    if (typeof parsed.duration_seconds === 'number') wallTime = Math.round(parsed.duration_seconds * 1000);
+    const usage = parsed.usage || {};
+    const totalTokens = usage.total_tokens ?? (usage.input_tokens || 0) + (usage.output_tokens || 0);
+    const transcript = conversationId ? mineConversationTranscript(conversationId, { appDataDir }) : { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
+
+    finalJob = {
+      ...baseJob,
+      status: 'COMPLETED',
+      executedSlug: executedCandidate.slug,
+      fallbackTriggered,
+      fallbackChainTried,
+      completedAt,
+      wallTimeMs: wallTime,
+      numTurns: parsed.num_turns || 1,
+      tokens: {
+        input_tokens: usage.input_tokens || 0,
+        output_tokens: usage.output_tokens || 0,
+        thinking_tokens: usage.thinking_tokens || 0,
+        cache_read_tokens: usage.cache_read_tokens || 0,
+        total_tokens: totalTokens,
+      },
+      conversationId,
+      response: parsed.response || parsed.output || (typeof agyRawOutput.stdout === 'string' ? agyRawOutput.stdout : ''),
+      toolCallCount: transcript.toolCallCount,
+      toolBreakdown: transcript.toolBreakdown,
+      errorCount: transcript.errorCount,
+      stepErrors: transcript.stepErrors,
+    };
+
+    if (fallbackTriggered) {
+      emitJobReport({
+        stateDir,
+        workerId,
+        domainId,
+        modelUsed: executedCandidate.slug,
+        summary: `Model fallback triggered for ${workerId}: tried [${fallbackChainTried.join(', ')}].`,
+        jobId,
+        title: `Cooldown fallback remediation for ${workerId}`,
+        why: 'Automated friction report triggered by quota exhaustion cooldown',
+        targetPrefix: 'cooldown-fallback',
+      });
+    }
+  } else {
+    finalJob = {
+      ...baseJob,
+      status: 'FAILED',
+      executedSlug: fallbackChainTried[fallbackChainTried.length - 1] || requestedSlug,
+      fallbackTriggered,
+      fallbackChainTried,
+      completedAt,
+      wallTimeMs: wallTime,
+      notes: lastError ? lastError.message : 'All model candidates failed or quota exhausted',
+    };
+    emitJobReport({
+      stateDir,
+      workerId,
+      domainId,
+      modelUsed: finalJob.executedSlug,
+      summary: `Job execution failed for worker ${workerId}: ${finalJob.notes}`,
+      jobId,
+      title: `Failure remediation for ${workerId}`,
+      why: 'Automated friction report triggered by worker job failure',
+      targetPrefix: 'job-failure',
+    });
+  }
+
+  fs.writeFileSync(path.join(jobsDir, `${jobId}.json`), JSON.stringify(finalJob, null, 2), 'utf8');
+  updateJobsLedger(stateDir, finalJob);
+  return finalJob;
+}
+
+/**
+ * @purpose Updates a recorded job with a post-execution verdict (PASS, FAIL, PARTIAL, BOUNCED), optional verification claims, and review notes, automatically emitting a self-healing friction report if non-passing.
+ * @primitive Verdict
+ * @invariant Verdict must be one of 'PASS', 'FAIL', 'PARTIAL', 'BOUNCED'. Job must exist in stateDir.
+ * @sideEffects Updates .state/jobs/<jobId>.json and .state/jobs-ledger.json; calls writeWorkerReport if verdict !== 'PASS'.
+ * @whyNot Separating post-job verdicts from raw execution completion ensures that reviewing agents (outcome-reviewer, app-verifier) or operators can stamp quality gates independently of whether the LLM process completed without crashing.
+ *
+ * @param {object} options
+ * @param {string} options.stateDir - State directory.
+ * @param {string} options.jobId - Target job ID.
+ * @param {'PASS'|'FAIL'|'PARTIAL'|'BOUNCED'} options.verdict - Verdict string.
+ * @param {string} [options.notes=''] - Explanatory notes.
+ * @param {string|string[]} [options.claims=[]] - Verified claims.
+ * @returns {object} Updated job manifest.
+ */
+export function recordJobVerdict({ stateDir, jobId, verdict, notes = '', claims = [] }) {
+  const VALID_VERDICTS = ['PASS', 'FAIL', 'PARTIAL', 'BOUNCED'];
+  if (!VALID_VERDICTS.includes(verdict)) {
+    throw new Error(`Invalid verdict '${verdict}'. Allowed: ${VALID_VERDICTS.join(', ')}`);
+  }
+  if (!stateDir || !jobId) throw new Error('recordJobVerdict requires stateDir and jobId');
+
+  const jobPath = path.join(stateDir, 'jobs', `${jobId}.json`);
+  if (!fs.existsSync(jobPath)) throw new Error(`Job manifest not found for ${jobId} at ${jobPath}`);
+
+  const job = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
+  job.verdict = verdict;
+  job.notes = notes;
+  job.claims = Array.isArray(claims) ? claims : [claims];
+
+  fs.writeFileSync(jobPath, JSON.stringify(job, null, 2), 'utf8');
+  updateJobsLedger(stateDir, job);
+
+  if (verdict !== 'PASS') {
+    emitJobReport({
+      stateDir,
+      workerId: job.workerId || 'maintainer',
+      domainId: job.domainId || 'OS',
+      modelUsed: job.executedSlug || 'unknown',
+      summary: `Self-healing report for job ${jobId} with non-passing verdict: ${verdict}. Notes: ${notes}`,
+      jobId,
+      title: `Friction remediation for ${jobId} (${verdict})`,
+      why: `Automated friction report triggered by non-passing verdict ${verdict}`,
+      targetPrefix: 'verdict-friction',
+    });
+  }
+
+  return job;
+}
+
+/**
+ * @purpose Lists recorded jobs from the persistent ledger with optional worker, ticket, and limit filters.
+ * @primitive Telemetry
+ * @invariant Returns empty array without error if jobs ledger does not exist.
+ * @sideEffects Reads .state/jobs-ledger.json or scans .state/jobs/*.json.
+ * @whyNot Reads ledger index first to avoid scanning thousands of individual JSON manifests on disk.
+ *
+ * @param {object} [options]
+ * @param {string} [options.stateDir] - State directory.
+ * @param {string} [options.workerId] - Filter by worker ID.
+ * @param {string} [options.ticketId] - Filter by ticket ID.
+ * @param {number} [options.limit=50] - Maximum records to return.
+ * @returns {Array<object>} Filtered job summary array sorted newest to oldest.
+ */
+export function listJobs({ stateDir, workerId, ticketId, limit = 50 } = {}) {
+  if (!stateDir) return [];
+  const ledgerPath = path.join(stateDir, 'jobs-ledger.json');
+  let jobs = [];
+
+  if (fs.existsSync(ledgerPath)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+      if (Array.isArray(data.jobs)) jobs = data.jobs;
+    } catch {
+      jobs = [];
+    }
+  }
+
+  if (jobs.length === 0) {
+    const jobsDir = path.join(stateDir, 'jobs');
+    if (fs.existsSync(jobsDir)) {
+      try {
+        const files = fs.readdirSync(jobsDir).filter((f) => f.endsWith('.json'));
+        for (const f of files) {
+          try {
+            jobs.push(JSON.parse(fs.readFileSync(path.join(jobsDir, f), 'utf8')));
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  if (workerId) jobs = jobs.filter((j) => j.workerId === workerId);
+  if (ticketId) jobs = jobs.filter((j) => j.ticketId === ticketId);
+
+  jobs.sort((a, b) => new Date(b.startedAt || 0).getTime() - new Date(a.startedAt || 0).getTime());
+  return jobs.slice(0, limit);
+}
+
+/**
+ * @purpose Aggregates statistical metrics across all recorded jobs, including token totals, average duration, status counts, verdict distribution, and error totals.
+ * @primitive Observability
+ * @invariant Returns zeroed statistics structure if no jobs exist.
+ * @sideEffects Reads .state/jobs-ledger.json.
+ * @whyNot Provides constant-time dashboard metrics for station snapshots and operator status checks.
+ *
+ * @param {object} [options]
+ * @param {string} [options.stateDir] - State directory.
+ * @returns {object} Aggregated stats metrics.
+ */
+export function computeJobStats({ stateDir } = {}) {
+  const stats = {
+    totalJobs: 0,
+    statusBreakdown: {},
+    verdictBreakdown: {},
+    totalTokens: 0,
+    totalToolCalls: 0,
+    totalErrors: 0,
+    avgWallTimeMs: 0,
+    fallbackCount: 0,
+  };
+
+  const jobs = listJobs({ stateDir, limit: 10000 });
+  if (jobs.length === 0) return stats;
+
+  let totalWallTime = 0;
+  stats.totalJobs = jobs.length;
+
+  for (const job of jobs) {
+    const status = job.status || 'UNKNOWN';
+    stats.statusBreakdown[status] = (stats.statusBreakdown[status] || 0) + 1;
+    if (job.verdict) stats.verdictBreakdown[job.verdict] = (stats.verdictBreakdown[job.verdict] || 0) + 1;
+
+    stats.totalTokens += job.totalTokens ?? job.tokens?.total_tokens ?? 0;
+    stats.totalToolCalls += job.toolCallCount || 0;
+    stats.totalErrors += job.errorCount || 0;
+    totalWallTime += job.wallTimeMs || 0;
+    if (job.fallbackTriggered) stats.fallbackCount++;
+  }
+
+  stats.avgWallTimeMs = Math.round(totalWallTime / stats.totalJobs);
+  return stats;
+}

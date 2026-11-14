@@ -85,6 +85,11 @@ import {
   validateProofImages,
   postOrUpdateComment,
   toHumanTitle,
+  mineConversationTranscript,
+  dispatchWorkerJob,
+  recordJobVerdict,
+  listJobs,
+  computeJobStats,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
 
@@ -3623,5 +3628,462 @@ describe('CLI Execution & Pipeline State Transitions for Maintainability', () =>
     assert.equal(bounced.currentStage, 'STAGE_3_IMPLEMENTATION');
     assert.equal(bounced.awaitingExecutiveDecision, false);
     assert.equal(bounced.executiveGate, null);
+  });
+});
+
+describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry', () => {
+  let tempDir;
+  let stateDir;
+  let appDataDir;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-job-test-'));
+    stateDir = path.join(tempDir, '.state');
+    appDataDir = path.join(tempDir, 'antigravity');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(appDataDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('mines conversation transcript telemetry for missing and populated logs', () => {
+    // 1. Missing transcript returns safe zero counts
+    const emptyResult = mineConversationTranscript('non-existent-convo', { appDataDir });
+    assert.deepEqual(emptyResult, {
+      toolCallCount: 0,
+      toolBreakdown: {},
+      errorCount: 0,
+      stepErrors: [],
+    });
+
+    // 2. Populated transcript with tool calls and errors
+    const convoId = 'test-convo-telemetry';
+    const logsDir = path.join(appDataDir, 'brain', convoId, '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const transcriptLines = [
+      JSON.stringify({
+        step_index: 0,
+        type: 'MODEL_RESPONSE',
+        tool_calls: [{ name: 'run_command' }, { name: 'read_file' }],
+      }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'TOOL_RESULT',
+        tool_name: 'run_command',
+        status: 'ERROR',
+        error: 'Command failed with exit code 1',
+      }),
+      JSON.stringify({
+        step_index: 2,
+        name: 'write_file',
+        status: 'DONE',
+      }),
+    ];
+    fs.writeFileSync(path.join(logsDir, 'transcript.jsonl'), transcriptLines.join('\n'), 'utf8');
+
+    const telemetry = mineConversationTranscript(convoId, { appDataDir });
+    assert.equal(telemetry.toolCallCount, 3);
+    assert.equal(telemetry.toolBreakdown.run_command, 1);
+    assert.equal(telemetry.toolBreakdown.read_file, 1);
+    assert.equal(telemetry.toolBreakdown.write_file, 1);
+    assert.equal(telemetry.errorCount, 1);
+    assert.equal(telemetry.stepErrors.length, 1);
+    assert.equal(telemetry.stepErrors[0].stepIndex, 1);
+    assert.equal(telemetry.stepErrors[0].toolName, 'run_command');
+    assert.match(telemetry.stepErrors[0].snippet, /Command failed with exit code 1/);
+  });
+
+  it('dispatches worker job happy path with model resolution and telemetry', () => {
+    const convoId = 'test-convo-123';
+    const logsDir = path.join(appDataDir, 'brain', convoId, '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logsDir, 'transcript.jsonl'),
+      JSON.stringify({
+        step_index: 0,
+        type: 'MODEL_RESPONSE',
+        tool_calls: [{ name: 'read_file' }, { name: 'run_command' }],
+      }),
+      'utf8'
+    );
+
+    let capturedArgs = [];
+    const mockSpawnFn = (cmd, args) => {
+      capturedArgs = args;
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          conversation_id: convoId,
+          status: 'SUCCESS',
+          duration_seconds: 4.2,
+          usage: {
+            input_tokens: 1500,
+            output_tokens: 250,
+            total_tokens: 1750,
+          },
+          response: 'Audit completed successfully',
+        }),
+      };
+    };
+
+    const job = dispatchWorkerJob({
+      workerId: 'maintainer',
+      prompt: 'Hygiene audit',
+      ticketId: 'AGE-27',
+      domainId: 'OS',
+      stateDir,
+      appDataDir,
+      spawnFn: mockSpawnFn,
+    });
+
+    assert.equal(job.status, 'COMPLETED');
+    assert.equal(job.executedSlug, 'claude-opus-5-5-medium');
+    assert.equal(job.wallTimeMs, 4200);
+    assert.equal(job.tokens.total_tokens, 1750);
+    assert.equal(job.toolCallCount, 2);
+    assert.equal(capturedArgs.includes('--dangerously-skip-permissions'), true);
+
+    // Verify manifest exists on disk
+    const manifestPath = path.join(stateDir, 'jobs', `${job.jobId}.json`);
+    assert.equal(fs.existsSync(manifestPath), true);
+    const diskManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.equal(diskManifest.jobId, job.jobId);
+    assert.equal(diskManifest.status, 'COMPLETED');
+
+    // Verify ledger contains summary
+    const ledgerPath = path.join(stateDir, 'jobs-ledger.json');
+    assert.equal(fs.existsSync(ledgerPath), true);
+    const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+    const entry = ledger.jobs.find((j) => j.jobId === job.jobId);
+    assert.ok(entry);
+    assert.equal(entry.status, 'COMPLETED');
+    assert.equal(entry.executedSlug, 'claude-opus-5-5-medium');
+  });
+
+  it('dispatches worker job with automatic quota fallback loop and cooldown recording', () => {
+    let callCount = 0;
+    const attemptedModels = [];
+
+    const mockSpawnFn = (cmd, args) => {
+      callCount++;
+      const modelIdx = args.indexOf('--model');
+      const model = modelIdx >= 0 ? args[modelIdx] : 'unknown';
+      attemptedModels.push(model);
+
+      if (callCount === 1) {
+        return {
+          status: 1,
+          stderr: 'RESOURCE_EXHAUSTED: Quota exceeded for 3p-5h window, resets in 2h',
+        };
+      }
+
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          conversation_id: 'fallback-convo-456',
+          status: 'SUCCESS',
+          duration_seconds: 2.5,
+          usage: { input_tokens: 800, output_tokens: 150, total_tokens: 950 },
+        }),
+      };
+    };
+
+    const job = dispatchWorkerJob({
+      workerId: 'maintainer',
+      prompt: 'Refactor primitive',
+      ticketId: 'AGE-27',
+      stateDir,
+      appDataDir,
+      spawnFn: mockSpawnFn,
+    });
+
+    assert.equal(job.status, 'COMPLETED');
+    assert.equal(job.fallbackTriggered, true);
+    assert.deepEqual(job.fallbackChainTried, [
+      'claude-opus-5-5-medium',
+      'gemini-4-argon-medium',
+    ]);
+    assert.equal(job.executedSlug, 'gemini-4-argon-medium');
+
+    // Verify cooldown is recorded in models.json
+    const modelsPath = path.join(stateDir, 'models.json');
+    assert.equal(fs.existsSync(modelsPath), true);
+    const modelsConfig = JSON.parse(fs.readFileSync(modelsPath, 'utf8'));
+    assert.ok(modelsConfig.cooldownLedger?.['claude-opus-5-5']);
+    assert.ok(modelsConfig.cooldownLedger['claude-opus-5-5'].retryAfter);
+
+    // Verify automatic self-healing report emitted
+    const reportsDir = path.join(stateDir, 'reports', 'maintainer');
+    assert.equal(fs.existsSync(reportsDir), true);
+    const reportFiles = fs.readdirSync(reportsDir);
+    assert.equal(reportFiles.length >= 1, true);
+  });
+
+  it('records job verdict and triggers self-healing friction hook on BOUNCED / non-passing verdicts', () => {
+    // Seed a completed job
+    const jobId = 'job-seed-verdict-1';
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jobsDir, `${jobId}.json`),
+      JSON.stringify({
+        jobId,
+        status: 'COMPLETED',
+        workerId: 'flash-implementer',
+        ticketId: 'AGE-27',
+        domainId: 'OS',
+        executedSlug: 'gemini-4-hydrogen-xhigh',
+        wallTimeMs: 1200,
+        startedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+
+    // 1. BOUNCED verdict triggers self-healing report
+    const bounced = recordJobVerdict({
+      stateDir,
+      jobId,
+      verdict: 'BOUNCED',
+      notes: 'Missing test assertion',
+      claims: ['code written'],
+    });
+    assert.equal(bounced.verdict, 'BOUNCED');
+    assert.equal(bounced.notes, 'Missing test assertion');
+
+    const manifestDisk = JSON.parse(fs.readFileSync(path.join(jobsDir, `${jobId}.json`), 'utf8'));
+    assert.equal(manifestDisk.verdict, 'BOUNCED');
+
+    const reportsDir = path.join(stateDir, 'reports', 'flash-implementer');
+    assert.equal(fs.existsSync(reportsDir), true);
+    const reportFiles = fs.readdirSync(reportsDir);
+    assert.equal(reportFiles.length >= 1, true);
+    const reportContent = JSON.parse(fs.readFileSync(path.join(reportsDir, reportFiles[0]), 'utf8'));
+    assert.match(reportContent.summary, /BOUNCED/);
+
+    // 2. PASS verdict updates without error
+    const passed = recordJobVerdict({
+      stateDir,
+      jobId,
+      verdict: 'PASS',
+      notes: 'All tests pass',
+    });
+    assert.equal(passed.verdict, 'PASS');
+  });
+
+  it('aggregates listJobs and computeJobStats correctly', () => {
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+
+    const seedJobs = [
+      {
+        jobId: 'job-1',
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        ticketId: 'AGE-27',
+        verdict: 'PASS',
+        totalTokens: 1000,
+        wallTimeMs: 2000,
+        toolCallCount: 3,
+        errorCount: 0,
+        startedAt: '2026-11-15T01:00:00.000Z',
+      },
+      {
+        jobId: 'job-2',
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        ticketId: 'AGE-27',
+        verdict: 'PASS',
+        totalTokens: 2000,
+        wallTimeMs: 4000,
+        toolCallCount: 5,
+        errorCount: 0,
+        startedAt: '2026-11-15T01:05:00.000Z',
+      },
+      {
+        jobId: 'job-3',
+        status: 'FAILED',
+        workerId: 'flash-scanner',
+        ticketId: 'AGE-26',
+        verdict: 'BOUNCED',
+        totalTokens: 500,
+        wallTimeMs: 1500,
+        toolCallCount: 1,
+        errorCount: 2,
+        startedAt: '2026-11-15T01:10:00.000Z',
+      },
+    ];
+
+    for (const j of seedJobs) {
+      fs.writeFileSync(path.join(jobsDir, `${j.jobId}.json`), JSON.stringify(j, null, 2), 'utf8');
+    }
+
+    // Also write to ledger
+    fs.writeFileSync(
+      path.join(stateDir, 'jobs-ledger.json'),
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), jobs: seedJobs }, null, 2),
+      'utf8'
+    );
+
+    const maintainerJobs = listJobs({ stateDir, workerId: 'maintainer', limit: 10 });
+    assert.equal(maintainerJobs.length, 2);
+    // Newest first
+    assert.equal(maintainerJobs[0].jobId, 'job-2');
+
+    const stats = computeJobStats({ stateDir });
+    assert.equal(stats.totalJobs, 3);
+    assert.equal(stats.statusBreakdown.COMPLETED, 2);
+    assert.equal(stats.statusBreakdown.FAILED, 1);
+    assert.equal(stats.verdictBreakdown.PASS, 2);
+    assert.equal(stats.verdictBreakdown.BOUNCED, 1);
+    assert.equal(stats.totalTokens, 3500);
+    assert.equal(stats.totalToolCalls, 9);
+    assert.equal(stats.totalErrors, 2);
+    assert.equal(stats.avgWallTimeMs, 2500);
+  });
+
+  it('executes CLI subcommands mise dispatch and mise job', async () => {
+    // 1. Dry run dispatch
+    const dispatchCode = await runCli([
+      'dispatch',
+      '--worker', 'maintainer',
+      '--prompt', 'Test run',
+      '--dry-run',
+      '--json',
+      '--repo-root', tempDir,
+    ]);
+    assert.equal(dispatchCode, 0);
+
+    // 2. Job list
+    const listCode = await runCli(['job', '--list', '--json', '--repo-root', tempDir]);
+    assert.equal(listCode, 0);
+
+    // 3. Job stats
+    const statsCode = await runCli(['job', '--stats', '--json', '--repo-root', tempDir]);
+    assert.equal(statsCode, 0);
+
+    // 4. Job verdict stamping
+    const jobId = 'job-cli-verdict-test';
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jobsDir, `${jobId}.json`),
+      JSON.stringify({
+        jobId,
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        startedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+
+    const verdictCode = await runCli([
+      'job',
+      '--id', jobId,
+      '--verdict', 'PASS',
+      '--notes', 'All good',
+      '--repo-root', tempDir,
+    ]);
+    assert.equal(verdictCode, 0);
+  });
+
+  it('bounds ledger.jobs at 500 entries in updateJobsLedger', () => {
+    // Seed ledger with 505 entries
+    const existingJobs = [];
+    for (let i = 0; i < 505; i++) {
+      existingJobs.push({
+        jobId: `job-seed-${i}`,
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        startedAt: new Date(Date.now() - i * 1000).toISOString(),
+      });
+    }
+    fs.writeFileSync(
+      path.join(stateDir, 'jobs-ledger.json'),
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), jobs: existingJobs }, null, 2),
+      'utf8'
+    );
+
+    // Record a new verdict which invokes updateJobsLedger
+    const testJobId = 'job-seed-0';
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jobsDir, `${testJobId}.json`),
+      JSON.stringify({
+        jobId: testJobId,
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        startedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+
+    recordJobVerdict({
+      stateDir,
+      jobId: testJobId,
+      verdict: 'PASS',
+      notes: 'Testing bounded cap',
+    });
+
+    const ledger = JSON.parse(fs.readFileSync(path.join(stateDir, 'jobs-ledger.json'), 'utf8'));
+    assert.equal(ledger.jobs.length <= 500, true);
+    assert.equal(ledger.jobs.length, 500);
+  });
+
+  it('handles pipeline stage advancement with --advance STAGE_5_VERIFICATION and --reviewer', async () => {
+    const ticketId = 'AGE-TEST-PIPELINE';
+    // Initialize pipeline manifest at STAGE_3_IMPLEMENTATION
+    const ticketDir = path.join(stateDir, 'pipeline', ticketId);
+    fs.mkdirSync(ticketDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ticketDir, 'manifest.json'),
+      JSON.stringify({
+        ticketId,
+        domainId: 'OS',
+        currentStage: 'STAGE_4_REVIEW',
+        awaitingExecutiveDecision: false,
+        stages: {
+          STAGE_1_CONTEXT: { status: 'COMPLETED' },
+          STAGE_2_SPEC: { status: 'COMPLETED' },
+          STAGE_3_IMPLEMENTATION: { status: 'COMPLETED', agentId: 'flash-implementer' },
+        },
+        history: [],
+      }),
+      'utf8'
+    );
+
+    const exitCode = await runCli([
+      'pipeline',
+      '--ticket', ticketId,
+      '--advance', 'STAGE_5_VERIFICATION',
+      '--reviewer', 'outcome-reviewer',
+      '--repo-root', tempDir,
+    ]);
+    assert.equal(exitCode, 0);
+
+    const updated = JSON.parse(fs.readFileSync(path.join(ticketDir, 'manifest.json'), 'utf8'));
+    assert.equal(updated.currentStage, 'STAGE_5_VERIFICATION');
+    assert.equal(updated.stages.STAGE_4_REVIEW?.status, 'COMPLETED');
+    assert.equal(updated.stages.STAGE_4_REVIEW?.agentId, 'outcome-reviewer');
+  });
+
+  it('proves all 11 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {
+    const workerKeys = Object.keys(WORKER_REGISTRY);
+    assert.equal(workerKeys.length, 11);
+
+    for (const key of workerKeys) {
+      const def = WORKER_REGISTRY[key];
+      assert.ok(Array.isArray(def.preloadSkills), `Worker ${key} must declare preloadSkills array`);
+
+      const agentPath = path.join(process.cwd(), 'agents', `${key}.md`);
+      assert.equal(fs.existsSync(agentPath), true, `agents/${key}.md must exist`);
+      const content = fs.readFileSync(agentPath, 'utf8');
+
+      assert.match(content, /^mainAgent:\s*true/m, `agents/${key}.md must have mainAgent: true`);
+      assert.match(content, /^subagent:\s*true/m, `agents/${key}.md must have subagent: true`);
+      assert.match(content, /^preloadSkills:/m, `agents/${key}.md must declare preloadSkills in frontmatter`);
+    }
   });
 });

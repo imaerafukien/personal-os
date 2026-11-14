@@ -1,8 +1,10 @@
 ---
 name: maintainer
 description: Universal Codebase Maintainer, Primitive Evolution Architect, and Anti-Spaghetti Auditor.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - un-spaghetti
 model: pro
 # pinnedSlug: claude-opus-5-5-medium
 # targetEffort: medium

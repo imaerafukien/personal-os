@@ -235,6 +235,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'orchestrator',
     stageId: null,
     isBackground: false,
+    preloadSkills: Object.freeze([]),
   }),
   'context-enricher': Object.freeze({
     id: 'context-enricher',
@@ -246,6 +247,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'breadth',
     stageId: 'STAGE_1_CONTEXT',
     isBackground: true,
+    preloadSkills: Object.freeze(['context-enrichment']),
   }),
   'spec-architect': Object.freeze({
     id: 'spec-architect',
@@ -257,6 +259,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'depth',
     stageId: 'STAGE_2_SPEC',
     isBackground: true,
+    preloadSkills: Object.freeze(['proposal-enrichment']),
   }),
   'flash-implementer': Object.freeze({
     id: 'flash-implementer',
@@ -268,6 +271,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'flash',
     stageId: 'STAGE_3_IMPLEMENTATION',
     isBackground: true,
+    preloadSkills: Object.freeze(['spec-implementation']),
   }),
   'outcome-reviewer': Object.freeze({
     id: 'outcome-reviewer',
@@ -279,6 +283,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'depth',
     stageId: 'STAGE_4_REVIEW',
     isBackground: true,
+    preloadSkills: Object.freeze(['outcome-review']),
   }),
   'app-verifier': Object.freeze({
     id: 'app-verifier',
@@ -290,6 +295,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'breadth',
     stageId: 'STAGE_5_VERIFICATION',
     isBackground: true,
+    preloadSkills: Object.freeze(['app-verification']),
   }),
   'pro-coder': Object.freeze({
     id: 'pro-coder',
@@ -301,6 +307,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'depth',
     stageId: null,
     isBackground: true,
+    preloadSkills: Object.freeze(['spec-implementation', 'un-spaghetti']),
   }),
   'flash-scanner': Object.freeze({
     id: 'flash-scanner',
@@ -312,6 +319,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'flash',
     stageId: null,
     isBackground: true,
+    preloadSkills: Object.freeze(['mise-station']),
   }),
   'self-healer': Object.freeze({
     id: 'self-healer',
@@ -323,6 +331,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'flash',
     stageId: null,
     isBackground: true,
+    preloadSkills: Object.freeze(['self-healing-loop']),
   }),
   retrospect: Object.freeze({
     id: 'retrospect',
@@ -334,6 +343,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'flash',
     stageId: null,
     isBackground: true,
+    preloadSkills: Object.freeze(['mise-station', 'lesson-graduation']),
   }),
   maintainer: Object.freeze({
     id: 'maintainer',
@@ -345,6 +355,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'maintainer',
     stageId: null,
     isBackground: true,
+    preloadSkills: Object.freeze(['un-spaghetti']),
   }),
 });
 
