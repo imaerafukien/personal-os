@@ -139,6 +139,8 @@ const VALUE_FLAGS = new Set([
   'limit',
   'advance',
   'writer',
+  'reviewer',
+  'verifier',
 ]);
 
 export function parseArgs(args) {
@@ -436,10 +438,23 @@ export async function runCli(args = process.argv.slice(2)) {
       return 0;
     }
 
+    const ADVANCE_TO_COMPLETED_STAGE = {
+      STAGE_2_SPEC: 'STAGE_1_CONTEXT',
+      STAGE_3_IMPLEMENTATION: 'STAGE_2_SPEC',
+      STAGE_4_REVIEW: 'STAGE_3_IMPLEMENTATION',
+      STAGE_5_VERIFICATION: 'STAGE_4_REVIEW',
+      STAGE_6_RELEASE: 'STAGE_5_VERIFICATION',
+    };
     const targetStage =
       parsed.values.stage ||
-      (parsed.values.advance === 'STAGE_4_REVIEW' ? 'STAGE_3_IMPLEMENTATION' : parsed.values.advance);
-    const agentId = parsed.values.agent || parsed.values.writer || null;
+      ADVANCE_TO_COMPLETED_STAGE[parsed.values.advance] ||
+      parsed.values.advance;
+    const agentId =
+      parsed.values.agent ||
+      parsed.values.writer ||
+      parsed.values.reviewer ||
+      parsed.values.verifier ||
+      null;
 
     if (targetStage) {
       const updated = advancePipelineStage({

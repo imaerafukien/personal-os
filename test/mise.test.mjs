@@ -3709,20 +3709,24 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
       'utf8'
     );
 
-    const mockSpawnFn = () => ({
-      status: 0,
-      stdout: JSON.stringify({
-        conversation_id: convoId,
-        status: 'SUCCESS',
-        duration_seconds: 4.2,
-        usage: {
-          input_tokens: 1500,
-          output_tokens: 250,
-          total_tokens: 1750,
-        },
-        response: 'Audit completed successfully',
-      }),
-    });
+    let capturedArgs = [];
+    const mockSpawnFn = (cmd, args) => {
+      capturedArgs = args;
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          conversation_id: convoId,
+          status: 'SUCCESS',
+          duration_seconds: 4.2,
+          usage: {
+            input_tokens: 1500,
+            output_tokens: 250,
+            total_tokens: 1750,
+          },
+          response: 'Audit completed successfully',
+        }),
+      };
+    };
 
     const job = dispatchWorkerJob({
       workerId: 'maintainer',
@@ -3739,6 +3743,7 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
     assert.equal(job.wallTimeMs, 4200);
     assert.equal(job.tokens.total_tokens, 1750);
     assert.equal(job.toolCallCount, 2);
+    assert.equal(capturedArgs.includes('--dangerously-skip-permissions'), true);
 
     // Verify manifest exists on disk
     const manifestPath = path.join(stateDir, 'jobs', `${job.jobId}.json`);
@@ -3981,6 +3986,87 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
       '--repo-root', tempDir,
     ]);
     assert.equal(verdictCode, 0);
+  });
+
+  it('bounds ledger.jobs at 500 entries in updateJobsLedger', () => {
+    // Seed ledger with 505 entries
+    const existingJobs = [];
+    for (let i = 0; i < 505; i++) {
+      existingJobs.push({
+        jobId: `job-seed-${i}`,
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        startedAt: new Date(Date.now() - i * 1000).toISOString(),
+      });
+    }
+    fs.writeFileSync(
+      path.join(stateDir, 'jobs-ledger.json'),
+      JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), jobs: existingJobs }, null, 2),
+      'utf8'
+    );
+
+    // Record a new verdict which invokes updateJobsLedger
+    const testJobId = 'job-seed-0';
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jobsDir, `${testJobId}.json`),
+      JSON.stringify({
+        jobId: testJobId,
+        status: 'COMPLETED',
+        workerId: 'maintainer',
+        startedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+
+    recordJobVerdict({
+      stateDir,
+      jobId: testJobId,
+      verdict: 'PASS',
+      notes: 'Testing bounded cap',
+    });
+
+    const ledger = JSON.parse(fs.readFileSync(path.join(stateDir, 'jobs-ledger.json'), 'utf8'));
+    assert.equal(ledger.jobs.length <= 500, true);
+    assert.equal(ledger.jobs.length, 500);
+  });
+
+  it('handles pipeline stage advancement with --advance STAGE_5_VERIFICATION and --reviewer', async () => {
+    const ticketId = 'AGE-TEST-PIPELINE';
+    // Initialize pipeline manifest at STAGE_3_IMPLEMENTATION
+    const ticketDir = path.join(stateDir, 'pipeline', ticketId);
+    fs.mkdirSync(ticketDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(ticketDir, 'manifest.json'),
+      JSON.stringify({
+        ticketId,
+        domainId: 'OS',
+        currentStage: 'STAGE_4_REVIEW',
+        awaitingExecutiveDecision: false,
+        stages: {
+          STAGE_1_CONTEXT: { status: 'COMPLETED' },
+          STAGE_2_SPEC: { status: 'COMPLETED' },
+          STAGE_3_IMPLEMENTATION: { status: 'COMPLETED', agentId: 'flash-implementer' },
+        },
+        history: [],
+      }),
+      'utf8'
+    );
+
+    const exitCode = await runCli([
+      'pipeline',
+      '--ticket', ticketId,
+      '--advance', 'STAGE_5_VERIFICATION',
+      '--reviewer', 'outcome-reviewer',
+      '--repo-root', tempDir,
+    ]);
+    assert.equal(exitCode, 0);
+
+    const updated = JSON.parse(fs.readFileSync(path.join(ticketDir, 'manifest.json'), 'utf8'));
+    assert.equal(updated.currentStage, 'STAGE_5_VERIFICATION');
+    assert.equal(updated.stages.STAGE_4_REVIEW?.status, 'COMPLETED');
+    assert.equal(updated.stages.STAGE_4_REVIEW?.agentId, 'outcome-reviewer');
   });
 
   it('proves all 11 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {

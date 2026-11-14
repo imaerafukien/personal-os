@@ -82,6 +82,10 @@ function updateJobsLedger(stateDir, job) {
   if (idx >= 0) ledger.jobs[idx] = { ...ledger.jobs[idx], ...summary };
   else ledger.jobs.unshift(summary);
 
+  if (ledger.jobs.length > 500) {
+    ledger.jobs = ledger.jobs.slice(0, 500);
+  }
+
   ledger.updatedAt = new Date().toISOString();
   const tmpPath = `${ledgerPath}.tmp.${Date.now()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(ledger, null, 2), 'utf8');
@@ -289,7 +293,14 @@ export function dispatchWorkerJob({
     if (fallbackChainTried.length > 1) fallbackTriggered = true;
 
     try {
-      const args = ['--agent', workerId, '--prompt', prompt, '--model', candidate.baseSlug, '--effort', candidate.effort, '--output-format', 'json'];
+      const args = [
+        '--agent', workerId,
+        '--prompt', prompt,
+        '--model', candidate.baseSlug,
+        '--effort', candidate.effort,
+        '--output-format', 'json',
+        '--dangerously-skip-permissions',
+      ];
       const result = spawnFn
         ? spawnFn('agy.exe', args, { cwd: workspaceDir, timeout: timeoutMs })
         : spawnSync(process.platform === 'win32' ? 'agy.exe' : 'agy', args, { cwd: workspaceDir, timeout: timeoutMs, encoding: 'utf8' });
