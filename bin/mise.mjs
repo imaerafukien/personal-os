@@ -16,6 +16,10 @@ import {
   saveProjectOverride,
   collectProjectProfile,
   getDomainConfig,
+  DOMAIN_REGISTRY,
+  auditProjectMaintainability,
+  sliceMaintainabilityTickets,
+  formatMaintainabilityReport,
   getPipelineManifest,
   advancePipelineStage,
   recordExecutiveDecision,
@@ -64,6 +68,7 @@ const SUBCOMMANDS = new Set([
   'graduate',
   'models',
   'publish-proof',
+  'maintain',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -114,6 +119,8 @@ const VALUE_FLAGS = new Set([
   'resolved-base',
   'resolved-effort',
   'reserve',
+  'project',
+  'mode',
 ]);
 
 export function parseArgs(args) {
@@ -498,7 +505,7 @@ export async function runCli(args = process.argv.slice(2)) {
       'sync',
       'probe',
     ]);
-    const ALLOWED_ROLES = ['breadth', 'depth', 'orchestrator', 'flash'];
+    const ALLOWED_ROLES = Object.keys(DEFAULT_ROLE_POOLS);
     const ALLOWED_WORKERS = Object.keys(WORKER_REGISTRY);
 
     if (parsed.flags.help || sub === 'help') {
@@ -545,7 +552,7 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('    Re-resolves all workers, updates agent frontmatter comments, and syncs assets.');
       console.log('    Example: node bin/mise.mjs models sync --probe');
       console.log('');
-      console.log('Allowed roles: breadth, depth, orchestrator, flash');
+      console.log(`Allowed roles: ${ALLOWED_ROLES.join(', ')}`);
       console.log('Allowed efforts: max, xhigh, high, medium, low');
       console.log(`Allowed workers: ${ALLOWED_WORKERS.join(', ')}`);
       return 0;
@@ -565,7 +572,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (!role || !ALLOWED_ROLES.includes(role)) {
         console.error(
           `Error: Invalid role '${role || ''}'.\n` +
-          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
           `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-argon,gemini-4-hydrogen`
         );
         return 1;
@@ -652,7 +659,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (role && !ALLOWED_ROLES.includes(role)) {
         console.error(
           `Error: Invalid role '${role}'.\n` +
-          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
           `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-argon,gemini-4-hydrogen`
         );
         return 1;
@@ -693,7 +700,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (!role || !ALLOWED_ROLES.includes(role)) {
         console.error(
           `Error: Invalid role '${role || ''}'.\n` +
-          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
           `Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon`
         );
         return 1;
@@ -742,7 +749,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (role && !ALLOWED_ROLES.includes(role)) {
         console.error(
           `Error: Invalid role '${role}'.\n` +
-          `Allowed roles: breadth, depth, orchestrator, flash.\n` +
+          `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
           `Example: node bin/mise.mjs models pin --worker ${workerId} --role depth`
         );
         return 1;
@@ -1097,6 +1104,49 @@ export async function runCli(args = process.argv.slice(2)) {
       console.error(`Error publishing verification proof: ${err.message}`);
       return 1;
     }
+  }
+
+  if (parsed.command === 'maintain') {
+    const project = parsed.values.project || parsed.values.domain || 'OS';
+    const mode = parsed.values.mode || 'audit';
+    const target = parsed.values.target || null;
+    const isJson = Boolean(parsed.flags.json);
+    const dryRun = Boolean(parsed.flags['dry-run']);
+
+    let projectDir;
+    let domainId = null;
+    if (project === 'OS' || project === 'personal-os') {
+      projectDir = repoRoot;
+      domainId = 'OS';
+    } else if (DOMAIN_REGISTRY[project]) {
+      projectDir = DOMAIN_REGISTRY[project].localPath;
+      domainId = project;
+    } else if (fs.existsSync(path.resolve(repoRoot, project))) {
+      projectDir = path.resolve(repoRoot, project);
+    } else if (fs.existsSync(path.resolve(project))) {
+      projectDir = path.resolve(project);
+    } else {
+      projectDir = path.resolve(repoRoot, project);
+      domainId = project;
+    }
+
+    const scanPath = target ? path.resolve(projectDir, target) : projectDir;
+
+    const auditResult = auditProjectMaintainability(scanPath, {
+      domainId,
+    });
+    const slicedRoadmap = sliceMaintainabilityTickets(auditResult, {
+      projectName: domainId ? (DOMAIN_REGISTRY[domainId]?.name || domainId) : path.basename(projectDir),
+    });
+
+    if (isJson) {
+      console.log(JSON.stringify({ auditResult, slicedRoadmap }, null, 2));
+      return 0;
+    }
+
+    const report = formatMaintainabilityReport(auditResult, slicedRoadmap);
+    console.log(report);
+    return 0;
   }
 
   const isStatus = Boolean(parsed.flags.status) || parsed.command === 'status';

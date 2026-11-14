@@ -52,6 +52,13 @@ import {
   DEFAULT_COOLDOWN_TTL_MS,
   DEFAULT_ROLE_POOLS,
   MODEL_BASE_EFFORTS,
+  MAINTAINABILITY_RULES,
+  WORKER_POOL,
+  ROLE_MODEL_POOLS,
+  countFileLinesAndDocstrings,
+  auditProjectMaintainability,
+  sliceMaintainabilityTickets,
+  formatMaintainabilityReport,
   parseCooldownDuration,
   isModelInCooldown,
   cleanExpiredCooldowns,
@@ -99,6 +106,7 @@ describe('Domain and Worker Registry Invariants', () => {
       'flash-scanner',
       'self-healer',
       'retrospect',
+      'maintainer',
     ]);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
     assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-high');
@@ -1518,6 +1526,7 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'un-spaghetti',
     ]);
 
     for (const domId of ['GAME', 'JOB', 'BIZ']) {
@@ -3249,5 +3258,370 @@ describe('Visual Verification Proof Publisher · mise publish-proof', () => {
       'Verified Multi-Broker Lot Entry & 1-Tap Auto-Split Shares'
     );
     assert.equal(parsed.flags['dry-run'], true);
+  });
+});
+
+describe('Deterministic Code-Line Counter (countFileLinesAndDocstrings)', () => {
+  it('accurately separates code, comments, docstrings, and blank lines', () => {
+    const sample = [
+      '/**',
+      ' * @purpose Sample module for line count testing',
+      ' */',
+      '',
+      '// A single-line comment',
+      'const a = 1;',
+      '/* A multi-line block comment',
+      '   spanning two lines */',
+      'const b = 2;',
+      '',
+    ].join('\n');
+
+    const metrics = countFileLinesAndDocstrings(sample, { filePath: 'test.js' });
+    assert.equal(metrics.totalLines, 10);
+    assert.equal(metrics.codeLines, 2);
+    assert.equal(metrics.commentAndDocLines, 6);
+    assert.equal(metrics.blankLines, 2);
+    assert.equal(metrics.docstringCount, 1);
+    assert.equal(metrics.hasModuleDocstring, true);
+    assert.equal(metrics.exceedsSoftCap, false);
+  });
+
+  it('proves docstrings and comments do NOT count toward the 500-line soft cap', () => {
+    // 300 code lines + 250 docstring/comment lines + 50 blank lines = 600 total lines
+    const lines = [];
+    lines.push('/**');
+    lines.push(' * @purpose Module with extensive documentation');
+    for (let i = 0; i < 246; i++) {
+      lines.push(` * Documentation line ${i}`);
+    }
+    lines.push(' */');
+    lines.push('// single comment');
+
+    for (let i = 0; i < 50; i++) {
+      lines.push('');
+    }
+
+    for (let i = 0; i < 300; i++) {
+      lines.push(`const x_${i} = ${i};`);
+    }
+
+    const content = lines.join('\n');
+    const metrics = countFileLinesAndDocstrings(content);
+    assert.equal(metrics.totalLines, 600);
+    assert.equal(metrics.codeLines, 300);
+    assert.equal(metrics.commentAndDocLines, 250);
+    assert.equal(metrics.blankLines, 50);
+    assert.equal(metrics.exceedsSoftCap, false);
+  });
+
+  it('flags files with >500 executable code lines', () => {
+    const lines = [];
+    for (let i = 0; i < 20; i++) {
+      lines.push(`// Comment line ${i}`);
+    }
+    for (let i = 0; i < 520; i++) {
+      lines.push(`const val_${i} = ${i};`);
+    }
+
+    const content = lines.join('\n');
+    const metrics = countFileLinesAndDocstrings(content);
+    assert.equal(metrics.codeLines, 520);
+    assert.equal(metrics.commentAndDocLines, 20);
+    assert.equal(metrics.exceedsSoftCap, true);
+  });
+
+  it('detects module docstrings and exported symbol docstring gaps', () => {
+    const content = [
+      '/**',
+      ' * @purpose Module header purpose',
+      ' */',
+      '',
+      '/**',
+      ' * @purpose Documented exported function',
+      ' */',
+      'export function documentedFn() {',
+      '  return 42;',
+      '}',
+      '',
+      'export function undocumentedFn() {',
+      '  return 0;',
+      '}',
+    ].join('\n');
+
+    const metrics = countFileLinesAndDocstrings(content);
+    assert.equal(metrics.hasModuleDocstring, true);
+    assert.equal(metrics.docstringCount, 2);
+    assert.equal(metrics.exportedSymbolCount, 2);
+    assert.deepEqual(metrics.missingDocstrings, ['undocumentedFn']);
+  });
+});
+
+describe('Project Maintainability Audit & Work Slicing', () => {
+  let tempDir;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-maint-test-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('audits project files and aggregates metrics', () => {
+    // Healthy file
+    fs.writeFileSync(
+      path.join(tempDir, 'healthy.mjs'),
+      [
+        '/**',
+        ' * @purpose Healthy file',
+        ' */',
+        'export function healthyFn() { return true; }',
+      ].join('\n')
+    );
+
+    // Oversized file (>500 code lines)
+    const bigLines = [
+      '/**',
+      ' * @purpose Big God file',
+      ' */',
+      'export function bigFn() {',
+    ];
+    for (let i = 0; i < 505; i++) {
+      bigLines.push(`  const a_${i} = ${i};`);
+    }
+    bigLines.push('  return 0;');
+    bigLines.push('}');
+    fs.writeFileSync(path.join(tempDir, 'oversized.mjs'), bigLines.join('\n'));
+
+    // Undocumented file
+    fs.writeFileSync(
+      path.join(tempDir, 'undoc.mjs'),
+      'export function undocumented() { return null; }'
+    );
+
+    const auditResult = auditProjectMaintainability(tempDir, { domainId: 'TEST' });
+    assert.equal(auditResult.totalFiles, 3);
+    assert.equal(auditResult.softCapViolations.length, 1);
+    assert.equal(auditResult.softCapViolations[0].filePath, 'oversized.mjs');
+    assert.equal(auditResult.softCapViolations[0].codeLines > 500, true);
+    assert.equal(auditResult.docstringGaps.length >= 1, true);
+    const undocGap = auditResult.docstringGaps.find((g) => g.filePath === 'undoc.mjs');
+    assert.ok(undocGap);
+    assert.equal(undocGap.missingModuleDoc, true);
+    assert.deepEqual(undocGap.missingDocstrings, ['undocumented']);
+  });
+
+  it('enforces digestible work slicing rule (ticketization by blast radius)', () => {
+    const mockAuditResult = {
+      projectPath: '/projects/expense-tracker',
+      domainId: 'EXP',
+      scannedAt: new Date().toISOString(),
+      totalFiles: 10,
+      totalCodeLines: 4000,
+      totalCommentAndDocLines: 500,
+      totalBlankLines: 300,
+      softCapViolations: [
+        {
+          filePath: 'src/pages/DebtTrackerPage.tsx',
+          codeLines: 1615,
+          totalLines: 1800,
+          overage: 1115,
+          commentRatioPercent: 10.2,
+        },
+        {
+          filePath: 'src/pages/SettingsPage.tsx',
+          codeLines: 1312,
+          totalLines: 1450,
+          overage: 812,
+          commentRatioPercent: 9.5,
+        },
+      ],
+      docstringGaps: [
+        {
+          filePath: 'src/services/debt.ts',
+          missingModuleDoc: true,
+          missingDocstrings: ['calculateRemaining'],
+          documentedSymbols: 0,
+          totalSymbols: 1,
+          coveragePercent: 0,
+        },
+        {
+          filePath: 'src/services/settings.ts',
+          missingModuleDoc: true,
+          missingDocstrings: ['getPreferences'],
+          documentedSymbols: 0,
+          totalSymbols: 1,
+          coveragePercent: 0,
+        },
+        {
+          filePath: 'src/services/budget.ts',
+          missingModuleDoc: true,
+          missingDocstrings: ['getMonthlyBudget'],
+          documentedSymbols: 0,
+          totalSymbols: 1,
+          coveragePercent: 0,
+        },
+      ],
+      summary: {
+        docstringCoveragePercent: 40.0,
+        softCapViolationCount: 2,
+        healthyFilesCount: 5,
+      },
+    };
+
+    const roadmap = sliceMaintainabilityTickets(mockAuditResult, { projectName: 'Expense Tracker' });
+    assert.equal(roadmap.batchTickets.length, 1);
+    assert.equal(roadmap.batchTickets[0].mode, 'enrich-docs');
+    assert.equal(roadmap.batchTickets[0].blastRadius, 'batch-behavior-preserving');
+    assert.equal(roadmap.batchTickets[0].targetFiles.length, 3);
+
+    assert.equal(roadmap.isolatedTickets.length, 2);
+    assert.equal(roadmap.isolatedTickets[0].mode, 'decompose');
+    assert.equal(roadmap.isolatedTickets[0].blastRadius, 'isolated-structural-refactor');
+    assert.equal(roadmap.isolatedTickets[0].targetFiles[0], 'src/pages/DebtTrackerPage.tsx');
+    assert.equal(roadmap.isolatedTickets[1].targetFiles[0], 'src/pages/SettingsPage.tsx');
+
+    assert.equal(roadmap.allTickets.length, 3);
+
+    const report = formatMaintainabilityReport(mockAuditResult, roadmap);
+    assert.equal(report.includes('DebtTrackerPage.tsx'), true);
+    assert.equal(report.includes('SettingsPage.tsx'), true);
+    assert.equal(report.includes('batch-behavior-preserving'), true);
+  });
+});
+
+describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
+  it('registers maintainer worker and exports pool aliases', () => {
+    assert.ok(WORKER_REGISTRY.maintainer);
+    assert.equal(WORKER_REGISTRY.maintainer.id, 'maintainer');
+    assert.equal(WORKER_REGISTRY.maintainer.pinnedSlug, 'claude-opus-5-5-medium');
+    assert.equal(WORKER_REGISTRY.maintainer.rolePool, 'maintainer');
+    assert.equal(WORKER_REGISTRY.maintainer.targetEffort, 'medium');
+
+    assert.equal(WORKER_POOL, WORKER_REGISTRY);
+    assert.equal(ROLE_MODEL_POOLS, DEFAULT_ROLE_POOLS);
+    assert.deepEqual(DEFAULT_ROLE_POOLS.maintainer, [
+      'claude-opus-5-5',
+      'gemini-4-argon',
+      'gemini-4-hydrogen',
+    ]);
+    assert.ok(MAINTAINABILITY_RULES);
+    assert.equal(MAINTAINABILITY_RULES.softCodeLineCap, 500);
+    assert.deepEqual(MAINTAINABILITY_RULES.tieredDocstrings.mandatory, ['@purpose']);
+  });
+
+  it('evaluates fallback chain resolution for maintainer role pool', () => {
+    const availableSlugs = [
+      'claude-opus-5-5-high',
+      'claude-opus-5-5-medium',
+      'claude-opus-5-5-low',
+      'gemini-4-argon-high',
+      'gemini-4-argon-medium',
+      'gemini-4-argon-low',
+      'gemini-4-hydrogen-xhigh',
+      'gemini-4-hydrogen-high',
+      'gemini-4-hydrogen-medium',
+    ];
+
+    // 1. Healthy: resolves claude-opus-5-5-medium
+    const resHealthy = resolveModelWithFallback({
+      workerId: 'maintainer',
+      rolePool: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs,
+    });
+    assert.equal(resHealthy.resolvedBaseSlug, 'claude-opus-5-5');
+    assert.equal(resHealthy.resolvedSlug, 'claude-opus-5-5-medium');
+    assert.equal(resHealthy.activeFallback, false);
+
+    // 2. claude-opus-5-5 in cooldown: resolves gemini-4-argon-medium
+    const now = Date.now();
+    const cooldownClaude = {
+      'claude-opus-5-5': {
+        throttledAt: new Date(now).toISOString(),
+        retryAfter: new Date(now + 3600000).toISOString(),
+        reason: 'Rate limited',
+      },
+    };
+    const resArgon = resolveModelWithFallback({
+      workerId: 'maintainer',
+      rolePool: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs,
+      cooldownLedger: cooldownClaude,
+      now,
+    });
+    assert.equal(resArgon.resolvedBaseSlug, 'gemini-4-argon');
+    assert.equal(resArgon.resolvedSlug, 'gemini-4-argon-medium');
+    assert.equal(resArgon.activeFallback, true);
+
+    // 3. Both claude-opus-5-5 and gemini-4-argon in cooldown: resolves gemini-4-hydrogen-xhigh
+    const cooldownBoth = {
+      ...cooldownClaude,
+      'gemini-4-argon': {
+        throttledAt: new Date(now).toISOString(),
+        retryAfter: new Date(now + 3600000).toISOString(),
+        reason: 'Rate limited',
+      },
+    };
+    const resHydrogen = resolveModelWithFallback({
+      workerId: 'maintainer',
+      rolePool: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs,
+      cooldownLedger: cooldownBoth,
+      now,
+    });
+    assert.equal(resHydrogen.resolvedBaseSlug, 'gemini-4-hydrogen');
+    assert.equal(resHydrogen.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(resHydrogen.activeFallback, true);
+  });
+});
+
+describe('CLI Execution & Pipeline State Transitions for Maintainability', () => {
+  let tempDir;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-cli-maint-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('executes mise maintain CLI with JSON and dry-run output', async () => {
+    const exitCode = await runCli(['maintain', '--project', 'OS', '--mode', 'audit', '--json', '--dry-run']);
+    assert.equal(exitCode, 0);
+  });
+
+  it('routes SOFT_CAP_JUSTIFICATION_REQUIRED status in pipeline', () => {
+    const stateDir = path.join(tempDir, '.state');
+    const ticketId = 'AGE-20';
+
+    const updated = advancePipelineStage({
+      stateDir,
+      ticketId,
+      stageId: 'STAGE_4_REVIEW',
+      status: 'SOFT_CAP_JUSTIFICATION_REQUIRED',
+      summary: 'File DebtTrackerPage.tsx exceeds 500 code lines',
+      bouncedReason: 'DebtTrackerPage.tsx has 1615 executable code lines',
+    });
+
+    assert.equal(updated.awaitingExecutiveDecision, true);
+    assert.equal(updated.executiveGate, 'GATE_2_TRADEOFF_SELECTION');
+    assert.equal(updated.nextStage, 'STAGE_3_IMPLEMENTATION');
+
+    // Also verify BOUNCED_TO_IMPLEMENTER resets gate and returns to STAGE_3_IMPLEMENTATION
+    const bounced = advancePipelineStage({
+      stateDir,
+      ticketId,
+      stageId: 'STAGE_4_REVIEW',
+      status: 'BOUNCED_TO_IMPLEMENTER',
+      summary: 'Missing @purpose docstrings',
+    });
+
+    assert.equal(bounced.currentStage, 'STAGE_3_IMPLEMENTATION');
+    assert.equal(bounced.awaitingExecutiveDecision, false);
+    assert.equal(bounced.executiveGate, null);
   });
 });

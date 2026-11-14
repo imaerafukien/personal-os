@@ -53,6 +53,12 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
 6. **Fix regression**: identify changes made *in response to* earlier reviews or feedback. Re-run the journey walk on each one. Review fixes get less scrutiny than original code, and they can quietly undo the vision.
 7. **Environment fit**: is every new artifact placed, named, and configured where its runtime discovers and honors it (loader paths, discovery dirs, build inclusion, platform-specific behavior of new runtime surfaces)?
 8. **Numeric, Duration & Table Consistency Gate**: cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) strictly match rendered outputs (e.g., `~200m`, never `~20m` from naive single-token matching). Verify that duration calculations, unit conversions, and table column numbers align accurately with inputs, and that invalid CLI inputs exit non-zero with an actionable tooltip rather than silently falling back.
+9. **Maintainability, Docstrings & Anti-Spaghetti Gate**:
+   - Audit that docstrings (`/** ... */`), single-line comments (`// ...`), and blank lines are strictly excluded from executable code line calculations.
+   - Verify every module header and function adheres to the Tiered Semantic Docstring Standard (`@purpose` mandatory; `@primitive`, `@invariant`, `@sideEffects`, `@whyNot` conditional).
+   - Enforce Two-Track Bounce Routing:
+     - **Track A (Missing Docstrings)**: Immediately bounce directly back to Stage 3 (`flash-implementer`) via `status: BOUNCED_TO_IMPLEMENTER` without Operator interruption.
+     - **Track B (>500 Code Lines)**: Files exceeding 500 executable code lines without prior operator approval trigger a bounce to `sous` (`status: SOFT_CAP_JUSTIFICATION_REQUIRED` / `GATE_2_TRADEOFF_SELECTION`).
 
 **Blind subagents.** For large changes, split lenses across parallel read-only subagents: (1+6), (2+4), (3+7), (5). Each subagent prompt contains **only**:
 - the verbatim anchor

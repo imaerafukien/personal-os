@@ -41,6 +41,9 @@ Stage 3 workers are high-speed, precision executors. They are **not** system arc
 3. **Spec Hygiene & Verification**:
    - Run the project's exact verification command (e.g. `npm run check-all && npm run build` or `npm test`).
    - If tests fail or type checks fail, iterate until 100% green.
+4. **Tiered Semantic Docstrings**:
+   - Every created or modified module header and function (internal or exported) must include `@purpose` (mandatory).
+   - Include conditional tags (`@primitive`, `@invariant`, `@sideEffects`, `@whyNot`) whenever domain models, invariants, side-effects, or trade-offs are present.
 
 ---
 
@@ -50,11 +53,18 @@ If any of the following occur during implementation:
 - A new file outside `02-proposal-spec.md` must be modified or created.
 - An existing database contract or API interface conflicts with the specification.
 - A technical requirement is ambiguous or self-contradictory.
+- An unapproved file exceeds the 500 executable code-line soft cap (ignoring docstrings and comments).
 
 **DO NOT** invent a solution or widen the scope silently. Execute an Upward Bounce immediately:
 
+- **Missing spec contract or architectural conflict**:
 ```bash
 node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_3_IMPLEMENTATION --status BOUNCED_TO_SPEC --bounced-reason "Missing contract in spec: User collection lacks activeTenantId field required for multi-tenant isolation"
+```
+
+- **Unapproved >500 executable code-line soft-cap violation**:
+```bash
+node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_3_IMPLEMENTATION --status SOFT_CAP_JUSTIFICATION_REQUIRED --bounced-reason "File <path> exceeds 500 executable code lines (<N> lines)"
 ```
 
 This returns the ticket to `STAGE_2_SPEC` so the architect agent can resolve the specification deficit.

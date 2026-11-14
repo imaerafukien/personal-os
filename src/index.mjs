@@ -16,9 +16,18 @@ import {
   DEFAULT_COOLDOWN_TTL_MS,
   DEFAULT_ROLE_POOLS,
   MODEL_BASE_EFFORTS,
+  WORKER_POOL,
+  ROLE_MODEL_POOLS,
+  MAINTAINABILITY_RULES,
   canAutoExecute,
   getDomainConfig,
 } from './domain/registry.mjs';
+import {
+  countFileLinesAndDocstrings,
+  auditProjectMaintainability,
+  sliceMaintainabilityTickets,
+  formatMaintainabilityReport,
+} from './engine/maintainer.mjs';
 import { syncAssetsToGlobal } from './sync/asset-syncer.mjs';
 import { collectGitStatus } from './collectors/git-collector.mjs';
 import { collectGitHubStatus } from './collectors/gh-collector.mjs';
@@ -163,6 +172,13 @@ export {
   validateProofImages,
   postOrUpdateComment,
   toHumanTitle,
+  WORKER_POOL,
+  ROLE_MODEL_POOLS,
+  MAINTAINABILITY_RULES,
+  countFileLinesAndDocstrings,
+  auditProjectMaintainability,
+  sliceMaintainabilityTickets,
+  formatMaintainabilityReport,
 };
 
 function writeFileAtomically(filePath, content) {

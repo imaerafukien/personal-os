@@ -48,6 +48,8 @@ Workers must systematically review five primary sources:
    - Evaluate maintainability, loose coupling, strict typing, and runtime predictability.
 5. **Empirical Local CLI & Runtime Probe Gate**:
    - Whenever a ticket integrates with a local CLI binary, SDK, or runtime tool (such as `agy`, `firebase`, `gh`, `node`, etc.), the worker MUST execute `<cli> --help`, inspect subcommands and flags (`--output-format json`, `--json`, `/usage`, etc.), and run safe read-only empirical probes locally BEFORE concluding from external web documentation that a capability does not exist.
+6. **Primitive Straining Audit & Branch by Abstraction**:
+   - Audit whether the requested capability forces existing domain primitives (entities, state models, schemas) beyond their semantic boundaries by adding boolean mode flags or polymorphic workarounds. If strained, scope a *Branch by Abstraction* evolution instead of bolting on temporary flags.
 
 ---
 

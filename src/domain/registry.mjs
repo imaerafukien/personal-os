@@ -106,6 +106,7 @@ export const DEFAULT_ROLE_POOLS = Object.freeze({
   depth: Object.freeze(['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen']),
   orchestrator: Object.freeze(['gemini-4-argon', 'gemini-4-hydrogen']),
   flash: Object.freeze(['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash']),
+  maintainer: Object.freeze(['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen']),
 });
 
 /** Supported reasoning efforts per model base prefix */
@@ -334,6 +335,33 @@ export const WORKER_REGISTRY = Object.freeze({
     stageId: null,
     isBackground: true,
   }),
+  maintainer: Object.freeze({
+    id: 'maintainer',
+    role: 'Universal Codebase Maintainer, Primitive Evolution Architect, and Anti-Spaghetti Auditor',
+    modelTier: 'pro',
+    modelFamily: 'pro',
+    targetEffort: 'medium',
+    pinnedSlug: 'claude-opus-5-5-medium',
+    rolePool: 'maintainer',
+    stageId: null,
+    isBackground: true,
+  }),
+});
+
+export const WORKER_POOL = WORKER_REGISTRY;
+export const ROLE_MODEL_POOLS = DEFAULT_ROLE_POOLS;
+
+export const MAINTAINABILITY_RULES = Object.freeze({
+  softCodeLineCap: 500,
+  tieredDocstrings: Object.freeze({
+    mandatory: Object.freeze(['@purpose']),
+    conditional: Object.freeze(['@primitive', '@invariant', '@sideEffects', '@whyNot']),
+  }),
+  prohibitedPatterns: Object.freeze([
+    'boolean-mode-flag-proliferation',
+    'dual-legacy-modern-drift',
+    'silent-error-swallowing',
+  ]),
 });
 
 export const DOMAIN_REGISTRY = Object.freeze({
@@ -359,6 +387,7 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['CONTRIBUTING.md', 'SPECS.md', 'README.md', 'firestore.rules']),
     externalDocs: Object.freeze(['https://adk.dev', 'https://firebase.google.com/docs']),
@@ -387,6 +416,7 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['GDD.md', 'CONTRIBUTING.md', 'README.md']),
     externalDocs: Object.freeze(['https://phaser.io/docs']),
@@ -414,6 +444,7 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['RUBRIC.md', 'README.md']),
     externalDocs: Object.freeze(['https://levels.fyi']),
@@ -442,6 +473,7 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['VALIDATION.md', 'README.md']),
     externalDocs: Object.freeze(['https://www.ycombinator.com/library']),

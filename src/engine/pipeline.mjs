@@ -97,7 +97,16 @@ export function advancePipelineStage({
   };
 
   // 4. Handle State Transitions
-  if (stageId === 'STAGE_3_IMPLEMENTATION' && status === 'BOUNCED_TO_SPEC') {
+  if (status === 'SOFT_CAP_JUSTIFICATION_REQUIRED') {
+    manifest.awaitingExecutiveDecision = true;
+    manifest.executiveGate = 'GATE_2_TRADEOFF_SELECTION';
+    manifest.nextStage = 'STAGE_3_IMPLEMENTATION';
+  } else if (status === 'BOUNCED_TO_IMPLEMENTER') {
+    manifest.currentStage = 'STAGE_3_IMPLEMENTATION';
+    manifest.awaitingExecutiveDecision = false;
+    manifest.executiveGate = null;
+    manifest.nextStage = null;
+  } else if (stageId === 'STAGE_3_IMPLEMENTATION' && status === 'BOUNCED_TO_SPEC') {
     // Upward Bounce Rule: bounce back to STAGE_2_SPEC without improvise
     manifest.currentStage = 'STAGE_2_SPEC';
     manifest.awaitingExecutiveDecision = false;
