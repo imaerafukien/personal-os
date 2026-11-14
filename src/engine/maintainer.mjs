@@ -186,7 +186,7 @@ export function countFileLinesAndDocstrings(content, options = {}) {
     let checkLine = sym.lineIndex - 1;
     while (checkLine >= 0) {
       const trimmed = rawLines[checkLine].trim();
-      if (trimmed === '') {
+      if (trimmed === '' || trimmed.startsWith('//')) {
         checkLine--;
         continue;
       }
