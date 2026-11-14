@@ -4,7 +4,7 @@ description: Background self-healing worker pinned to flash tier for runtime fai
 mainAgent: false
 subagent: true
 model: flash
-# pinnedSlug: gemini-4-hydrogen-xhigh
+# pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
