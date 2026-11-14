@@ -124,8 +124,22 @@ export function mineConversationTranscript(conversationId, { appDataDir, brainDi
       transcriptPath = path.join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
     }
   } else {
-    const rootDir = appDataDir || path.join(os.homedir(), '.gemini', 'antigravity');
-    transcriptPath = path.join(rootDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    const candidateDirs = [
+      appDataDir && path.join(appDataDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+      path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+      path.join(os.homedir(), '.gemini', 'antigravity', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+    ].filter(Boolean);
+
+    for (const cand of candidateDirs) {
+      if (fs.existsSync(cand)) {
+        transcriptPath = cand;
+        break;
+      }
+    }
+    if (!transcriptPath) {
+      const rootDir = appDataDir || path.join(os.homedir(), '.gemini', 'antigravity');
+      transcriptPath = path.join(rootDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    }
   }
 
   if (!transcriptPath || !fs.existsSync(transcriptPath)) return result;
@@ -212,7 +226,8 @@ export function dispatchWorkerJob({
   workspaceDir = process.cwd(),
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
-  appDataDir = path.join(os.homedir(), '.gemini', 'antigravity'),
+  appDataDir = null,
+  claims = [],
   timeoutMs = 600000,
   dryRun = false,
   spawnFn = null,
@@ -259,7 +274,7 @@ export function dispatchWorkerJob({
     toolBreakdown: {},
     errorCount: 0,
     stepErrors: [],
-    claims: [],
+    claims: Array.isArray(claims) ? claims : (claims ? [claims] : []),
     verdict: null,
     notes: '',
   };
