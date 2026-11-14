@@ -29,5 +29,5 @@
 - To inspect Firestore Emulator documents or run verification queries, always use `node .cursor/skills/verify-expense-tracker/scripts/verify-stack.mjs firestore-query <collection-path>`, `node` with a `.mjs` script, or Chrome DevTools `evaluate_script`.
 
 ## 8. Chrome DevTools MCP & Visual Proof Path Hygiene
-- Always verify file existence via `Get-ChildItem` or `Select-String` before calling `read_file` / `view_file` to avoid `file does not exist` step errors.
+- Always verify file existence via `Get-ChildItem` or `Select-String` before calling `read_file` / `view_file` to avoid `file does not exist` step errors. In `personal-os`, core modules live under `src/domain/`, `src/engine/`, `src/collectors/`, and `src/sync/` (not `src/state/` or `src/config/`); inspect `src/index.mjs` first when resolving internal module paths.
 - When calling `chrome-devtools-mcp` `evaluate_script`, always pass the required numeric `pageId` and put JavaScript source under `function` (e.g., `{ pageId: 1, function: ()
