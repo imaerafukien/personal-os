@@ -322,9 +322,10 @@ export function dispatchWorkerJob({
 
       const stdoutText = (result && typeof result.stdout === 'string') ? result.stdout : (typeof result === 'string' ? result : '');
       const stderrText = (result && typeof result.stderr === 'string') ? result.stderr : '';
-      const exitCode = typeof result?.status === 'number' ? result.status : (result?.status === 'ERROR' ? 1 : 0);
+      const hasProcessError = Boolean(result?.error || result?.signal);
+      const exitCode = typeof result?.status === 'number' ? result.status : (result?.status === 'ERROR' || hasProcessError ? 1 : 0);
 
-      const errText = `${stderrText} ${result?.error?.message || ''} ${exitCode !== 0 ? stdoutText : ''}`;
+      const errText = `${stderrText} ${result?.error?.message || ''} ${result?.signal ? `Process terminated by signal ${result.signal}` : ''} ${exitCode !== 0 ? stdoutText : ''}`;
       const quotaTelemetry = extractQuotaFailureTelemetry(errText);
 
       if (quotaTelemetry.isQuota || exitCode === 429) {
