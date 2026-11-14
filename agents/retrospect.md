@@ -1,8 +1,11 @@
 ---
 name: retrospect
 description: Background reflection worker inspecting transcripts and operator feedback to propose workspace improvements.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - mise-station
+  - lesson-graduation
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high

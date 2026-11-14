@@ -41,6 +41,11 @@ import {
   DEFAULT_MODEL_FAMILIES,
   EFFORT_LADDER,
   WORKER_REGISTRY,
+  dispatchWorkerJob,
+  recordJobVerdict,
+  listJobs,
+  computeJobStats,
+  mineConversationTranscript,
 } from '../src/index.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -55,6 +60,8 @@ const BOOLEAN_FLAGS = new Set([
   'allow-unlisted',
   'fallback',
   'probe',
+  'list',
+  'stats',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -69,6 +76,8 @@ const SUBCOMMANDS = new Set([
   'models',
   'publish-proof',
   'maintain',
+  'dispatch',
+  'job',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -121,6 +130,15 @@ const VALUE_FLAGS = new Set([
   'reserve',
   'project',
   'mode',
+  'prompt',
+  'cwd',
+  'timeout',
+  'claims',
+  'verdict',
+  'notes',
+  'limit',
+  'advance',
+  'writer',
 ]);
 
 export function parseArgs(args) {
@@ -418,15 +436,20 @@ export async function runCli(args = process.argv.slice(2)) {
       return 0;
     }
 
-    if (parsed.values.stage) {
+    const targetStage =
+      parsed.values.stage ||
+      (parsed.values.advance === 'STAGE_4_REVIEW' ? 'STAGE_3_IMPLEMENTATION' : parsed.values.advance);
+    const agentId = parsed.values.agent || parsed.values.writer || null;
+
+    if (targetStage) {
       const updated = advancePipelineStage({
         stateDir,
         ticketId,
         domainId: parsed.values.domain || null,
-        stageId: parsed.values.stage,
+        stageId: targetStage,
         status: parsed.values.status || 'COMPLETED',
         summary: parsed.values.summary || '',
-        agentId: parsed.values.agent || null,
+        agentId,
         hasTradeoffs: Boolean(parsed.flags.tradeoffs),
         bouncedReason: parsed.values['bounced-reason'] || null,
         resolvedSlug: parsed.values['resolved-slug'] || null,
@@ -1147,6 +1170,126 @@ export async function runCli(args = process.argv.slice(2)) {
     const report = formatMaintainabilityReport(auditResult, slicedRoadmap);
     console.log(report);
     return 0;
+  }
+
+  if (parsed.command === 'dispatch') {
+    const workerId = parsed.values.worker;
+    const prompt = parsed.values.prompt;
+    if (!workerId) {
+      console.error('Error: --worker is required for dispatch.');
+      return 1;
+    }
+    if (!prompt) {
+      console.error('Error: --prompt is required for dispatch.');
+      return 1;
+    }
+    const ticketId = parsed.values.ticket || null;
+    const domainId = parsed.values.domain || 'OS';
+    const stageId = parsed.values.stage || null;
+    const workspaceDir = parsed.values.cwd || repoRoot;
+    const timeoutMs = parsed.values.timeout ? parseInt(parsed.values.timeout, 10) : 600000;
+    const dryRun = Boolean(parsed.flags['dry-run']);
+    const isJson = Boolean(parsed.flags.json);
+
+    const job = dispatchWorkerJob({
+      workerId,
+      prompt,
+      ticketId,
+      domainId,
+      stageId,
+      workspaceDir,
+      repoRoot,
+      stateDir,
+      timeoutMs,
+      dryRun,
+    });
+
+    if (isJson) {
+      console.log(JSON.stringify(job, null, 2));
+    } else {
+      console.log(`Dispatched job ${job.jobId} for worker ${job.workerId} (${job.status}).`);
+      if (job.status === 'COMPLETED') {
+        console.log(`  Executed slug: ${job.executedSlug} | Turns: ${job.numTurns} | Wall time: ${job.wallTimeMs}ms`);
+      }
+    }
+    return 0;
+  }
+
+  if (parsed.command === 'job') {
+    const isJson = Boolean(parsed.flags.json);
+    const isList = Boolean(parsed.flags.list);
+    const isStats = Boolean(parsed.flags.stats);
+    const jobId = parsed.values.id;
+
+    if (isStats) {
+      const stats = computeJobStats({ stateDir });
+      if (isJson) {
+        console.log(JSON.stringify(stats, null, 2));
+      } else {
+        console.log(`=== Jobs Summary Stats ===`);
+        console.log(`Total Jobs: ${stats.totalJobs}`);
+        console.log(`Status: ${JSON.stringify(stats.statusBreakdown)}`);
+        console.log(`Verdicts: ${JSON.stringify(stats.verdictBreakdown)}`);
+        console.log(`Total Tokens: ${stats.totalTokens}`);
+        console.log(`Total Tool Calls: ${stats.totalToolCalls} | Errors: ${stats.totalErrors}`);
+        console.log(`Avg Wall Time: ${stats.avgWallTimeMs}ms | Fallbacks: ${stats.fallbackCount}`);
+      }
+      return 0;
+    }
+
+    if (isList || (!jobId && !isStats)) {
+      const workerId = parsed.values.worker || null;
+      const ticketId = parsed.values.ticket || null;
+      const limit = parsed.values.limit ? parseInt(parsed.values.limit, 10) : 50;
+      const jobs = listJobs({ stateDir, workerId, ticketId, limit });
+      if (isJson) {
+        console.log(JSON.stringify(jobs, null, 2));
+      } else {
+        console.log(`Found ${jobs.length} recorded jobs:`);
+        for (const j of jobs) {
+          console.log(`  [${j.status}] ${j.jobId} (${j.workerId}) - verdict: ${j.verdict || 'none'} - slug: ${j.executedSlug || 'n/a'}`);
+        }
+      }
+      return 0;
+    }
+
+    if (jobId) {
+      if (parsed.values.verdict) {
+        const notes = parsed.values.notes || '';
+        const claims = parsed.values.claims ? parsed.values.claims.split(',') : [];
+        const updated = recordJobVerdict({
+          stateDir,
+          jobId,
+          verdict: parsed.values.verdict,
+          notes,
+          claims,
+        });
+        if (isJson) {
+          console.log(JSON.stringify(updated, null, 2));
+        } else {
+          console.log(`Recorded verdict ${parsed.values.verdict} for job ${jobId}.`);
+        }
+        return 0;
+      }
+
+      const jobPath = path.join(stateDir, 'jobs', `${jobId}.json`);
+      if (!fs.existsSync(jobPath)) {
+        console.error(`Error: Job manifest not found for ${jobId}`);
+        return 1;
+      }
+      const job = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
+      if (isJson) {
+        console.log(JSON.stringify(job, null, 2));
+      } else {
+        console.log(`Job Manifest: ${job.jobId} (${job.status})`);
+        console.log(`  Worker: ${job.workerId} | Executed: ${job.executedSlug}`);
+        console.log(`  Verdict: ${job.verdict || 'PENDING'} | Wall Time: ${job.wallTimeMs}ms`);
+      }
+      return 0;
+    }
+
+    console.error('Error: mise job requires --list, --stats, or --id <jobId>');
+    return 1;
   }
 
   const isStatus = Boolean(parsed.flags.status) || parsed.command === 'status';

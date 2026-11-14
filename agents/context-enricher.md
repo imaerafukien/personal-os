@@ -1,8 +1,10 @@
 ---
 name: context-enricher
 description: Stage 1 Broad Context Scoping, Codebase & External Docs Researcher for the Research Funnel.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - context-enrichment
 model: flash
 # pinnedSlug: gemini-4-hydrogen-xhigh
 # targetEffort: xhigh

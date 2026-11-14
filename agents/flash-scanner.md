@@ -1,8 +1,10 @@
 ---
 name: flash-scanner
 description: Background triage worker pinned to flash model tier for repository checks, backlog hygiene, and receipt scanning.
-mainAgent: false
+mainAgent: true
 subagent: true
+preloadSkills:
+  - mise-station
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high

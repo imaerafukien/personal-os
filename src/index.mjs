@@ -97,6 +97,13 @@ import {
   postOrUpdateComment,
   toHumanTitle,
 } from './engine/proof-publisher.mjs';
+import {
+  mineConversationTranscript,
+  dispatchWorkerJob,
+  recordJobVerdict,
+  listJobs,
+  computeJobStats,
+} from './engine/job-dispatcher.mjs';
 
 export {
   DOMAIN_REGISTRY,
@@ -179,6 +186,11 @@ export {
   auditProjectMaintainability,
   sliceMaintainabilityTickets,
   formatMaintainabilityReport,
+  mineConversationTranscript,
+  dispatchWorkerJob,
+  recordJobVerdict,
+  listJobs,
+  computeJobStats,
 };
 
 function writeFileAtomically(filePath, content) {
