@@ -78,7 +78,17 @@ Depending on the domain and job type, the verifier must collect independent empi
 
 ---
 
-### 3. Self-Improving Verifier Contract
+### 3. Universal Execution & Visual Verification Completeness + Unverifiable Gap Self-Improvement Loop
+
+1. **Verify Everything Verifiable (Safe + Fast)**:
+   - Every change that can be verified through actual execution testing or visual browser inspection—including post-Stage-5 UI/CSS polish commits, CLI flags, or database mutations—MUST undergo live execution/visual verification before advancing to `STAGE_6_RELEASE` or presenting `L4_PRODUCTION_RELEASE_GATE`.
+2. **Explicit Unverifiable Gap Accounting & Best-Effort Surrogates**:
+   - Whenever an aspect of a change cannot be verified directly in the local runtime (e.g., third-party production webhook callbacks, hardware-only sensors, external cloud IAM policies), the verifier MUST:
+     a) Explicitly document the gap under `## 3. Unverifiable Gaps, Best-Effort Surrogates & Verifier Self-Improvement` in `05-verification-evidence.md` (never silently skip it).
+     b) Construct and run the strongest **best-effort surrogate verification** available (e.g., local mock payload replay, contract test, or emulator rule simulation).
+     c) Trigger the **Self-Improvement Loop** via `mise report` to add a deterministic verification harness or alternative verification method for future runs.
+
+### 3.1 Self-Improving Verifier Contract
 
 When live verification discovers a runtime failure, an unexpected edge-case, or a blind spot in the project's verifier script (e.g. `.cursor/skills/verify-expense-tracker/SKILL.md`), the worker has an obligation to heal the station:
 1. File a report using the `mise` CLI:

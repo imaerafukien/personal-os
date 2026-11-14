@@ -59,4 +59,5 @@ flowchart TD
   - Cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) match rendered outputs (e.g., `~200m`, never `~20m`) and that invalid CLI inputs exit non-zero with a helpful tooltip rather than silently falling back.
 - Publish captured visual verification screenshots to PR and Issue using `node bin/mise.mjs publish-proof` before stage advancement (with automated duplicate rejection, dimension validation, and GitHub comment upsert).
 - Detect verification contract gaps and emit self-healing proposals (`mise report --kind lesson / skill`).
+- **Universal Execution/Visual Verification & Unverifiable Gap Loop**: Verify every executable and visual change (including post-Stage-5 polish commits) via live execution and screenshot inspection. If any aspect is unverifiable directly, document it explicitly in `05-verification-evidence.md`, execute the best-effort surrogate check, and file a `mise report` to build a verification harness via the self-improvement loop.
 - Produce `.state/pipeline/<ticketId>/05-verification-evidence.md` and advance to Stage 6 Release Gate.
