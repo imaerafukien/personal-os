@@ -3,6 +3,8 @@
 ## 1. File Viewing, Directory Listing & Editing
 - Never pass a directory path to `view_file` / `read_file` (causes `GetFileAttributesEx` `invalid_args` errors on Windows). Use PowerShell `Get-ChildItem` via `run_command` to list directory contents before viewing specific files.
 - Always call `view_file` / `read_file` immediately before `edit_file` to ensure exact line and whitespace matching, or use `mise report` and `mise promote` when updating workspace configuration files.
+- Never pass `ArtifactMetadata` to `write_file` or `edit_file` when writing repository files or `.state/pipeline/<ticketId>/*.md` manifests; `ArtifactMetadata` is strictly reserved for files inside `<appDataDir>/brain/<conversation-id>/`.
+- Always check `manage_task({ Action: 'list' })` to confirm a background task is still running before calling `manage_task({ Action: 'kill' })` so completed tasks (`status: DONE`) are not killed redundantly.
 - When generating temporary diff or scratch files on Windows in PowerShell, always specify `-Encoding utf8` (or use `git diff` with UTF-8 output) to avoid UTF-16LE binary read errors in `view_file`.
 
 ## 2. Canonical Personal-OS Workspace Root
@@ -23,5 +25,9 @@
 - **Warm Implementer Exception (`flash-implementer`)**: Keep the active ticket's `flash-implementer` subagent alive in standby until **Stage 6 Release (`MERGED`)** completes (never use `kill_all` while `flash-implementer` is warm). If Stage 4 review, Stage 5 verification, or the Executive Operator identifies a follow-up fix or visual polish item (such as GitHub Issue #21) before merge, `sous` must `send_message` directly to that warm `flash-implementer` conversation ID so it reuses its cached implementation context. Terminate `flash-implementer` once Stage 6 merges the PR.
 
 ## 7. PowerShell Inline Script Execution Guardrail
-- Never run multi-line `npx tsx -e "..."` commands in Windows PowerShell; `tsx` blocks waiting on `stdin` when passed multi-line quoted strings in PowerShell.
+- Never run multi-line `npx tsx -e ...` commands in Windows PowerShell; `tsx` blocks waiting on `stdin` when passed multi-line quoted strings in PowerShell.
 - To inspect Firestore Emulator documents or run verification queries, always use `node .cursor/skills/verify-expense-tracker/scripts/verify-stack.mjs firestore-query <collection-path>`, `node` with a `.mjs` script, or Chrome DevTools `evaluate_script`.
+
+## 8. Chrome DevTools MCP & Visual Proof Path Hygiene
+- Always verify file existence via `Get-ChildItem` or `Select-String` before calling `read_file` / `view_file` to avoid `file does not exist` step errors.
+- When calling `chrome-devtools-mcp` `evaluate_script`, always pass the required numeric `pageId` and put JavaScript source under `function` (e.g., `{ pageId: 1, function: ()

@@ -4,7 +4,7 @@ description: Background reflection worker inspecting transcripts and operator fe
 mainAgent: false
 subagent: true
 model: flash
-# pinnedSlug: gemini-4-hydrogen-high
+# pinnedSlug: gemini-4-hydrogen-xhigh
 # targetEffort: high
 inheritCustomizations: true
 inheritMcp: true

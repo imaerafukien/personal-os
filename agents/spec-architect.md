@@ -4,7 +4,7 @@ description: Stage 2 Proposal Enrichment & Flash-Ready Technical Spec Architect 
 mainAgent: false
 subagent: true
 model: pro
-# pinnedSlug: gemini-4-argon-high
+# pinnedSlug: claude-opus-5-5-high
 # targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
