@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SIGNAL_KINDS } from '../domain/registry.mjs';
+import { extractQuotaFailureTelemetry } from '../engine/model-resolver.mjs';
 
 export const DEFAULT_BRAIN_DIRS = Object.freeze([
   path.join(os.homedir(), '.gemini', 'antigravity', 'brain'),
@@ -272,6 +273,7 @@ export function collectSessionRetrospect({
         const resolvedBy = resolvedMap[mistakeId]?.resolvedBy || null;
         newlyAcked.add(errKey);
         if (summary && sessionErrorRecords.length < 5) {
+          const quota = extractQuotaFailureTelemetry(summary);
           sessionErrorRecords.push({
             conversationId: session.id,
             stepIndex: step.step_index ?? 0,
@@ -282,6 +284,9 @@ export function collectSessionRetrospect({
             acknowledged: isAcked,
             resolved: isResolved,
             resolvedBy,
+            isQuota: quota.isQuota,
+            quotaModel: quota.baseSlug,
+            retryAfterMs: quota.retryAfterMs,
           });
         }
       }

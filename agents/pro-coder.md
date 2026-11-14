@@ -4,7 +4,7 @@ description: Background coding worker pinned to pro model tier for deep engineer
 mainAgent: false
 subagent: true
 model: pro
-# pinnedSlug: gemini-4-argon-high
+# pinnedSlug: claude-opus-5-5-high
 # targetEffort: high
 inheritCustomizations: true
 inheritMcp: true

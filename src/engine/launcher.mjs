@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { resolveAllWorkerModels } from './model-resolver.mjs';
 
 export function buildSousPrompt(snapshot, extraGoal = '') {
   const domainCount = snapshot && Array.isArray(snapshot.domains) ? snapshot.domains.length : 4;
@@ -36,6 +38,49 @@ export function buildSousPrompt(snapshot, extraGoal = '') {
   return sections.join(' ');
 }
 
+/**
+ * Builds the array of CLI arguments to spawn agy for sous with resolved model and effort.
+ *
+ * @param {object} params
+ * @param {string} [params.repoRoot=process.cwd()]
+ * @param {object} [params.snapshot={}]
+ * @param {string} [params.stateDir]
+ * @param {string} [params.extraGoal='']
+ * @returns {string[]} CLI arguments array
+ */
+export function buildSousLaunchArgs({
+  repoRoot = process.cwd(),
+  snapshot = {},
+  stateDir,
+  extraGoal = '',
+} = {}) {
+  const resolvedStateDir = stateDir || path.join(repoRoot, '.state');
+  let modelBase = 'gemini-4-argon';
+  let effort = 'high';
+
+  try {
+    const resolved = resolveAllWorkerModels({ stateDir: resolvedStateDir, repoRoot });
+    if (resolved?.workers?.sous) {
+      modelBase = resolved.workers.sous.resolvedBaseSlug || modelBase;
+      effort = resolved.workers.sous.resolvedEffort || effort;
+    }
+  } catch {}
+
+  const prompt = buildSousPrompt(snapshot, extraGoal);
+  return [
+    '--agent',
+    'sous',
+    '--model',
+    modelBase,
+    '--effort',
+    effort,
+    '--add-dir',
+    repoRoot,
+    '-i',
+    prompt,
+  ];
+}
+
 function defaultSpawnFn(command, args, options = {}) {
   return spawn(command, args, {
     stdio: 'inherit',
@@ -47,10 +92,15 @@ function defaultSpawnFn(command, args, options = {}) {
 export function launchSousSession({
   repoRoot = process.cwd(),
   snapshot,
+  stateDir,
   extraGoal = '',
   spawnFn = defaultSpawnFn,
-}) {
-  const prompt = buildSousPrompt(snapshot, extraGoal);
-  const args = ['--agent', 'sous', '--add-dir', repoRoot, '-i', prompt];
+} = {}) {
+  const args = buildSousLaunchArgs({
+    repoRoot,
+    snapshot,
+    stateDir,
+    extraGoal,
+  });
   return spawnFn('agy', args, { cwd: repoRoot });
 }

@@ -50,8 +50,8 @@ flowchart TD
 The human operator is the Executive. The operator directs strategic priorities, approves major cross-domain milestones, and reviews completed work. The operator does not maintain `personal-os`. You proactively maintain and upgrade the workspace infrastructure without waiting for manual human instructions.
 
 ### 2. Session Initialization and Proactive Maintenance
-At the start of every session:
-1. Read `.state/briefing.md`, `.state/station.json`, and `.state/retrospect.json` first. If `station.json` was generated within the last 5 minutes (for example, when launched by `mise`), do not re-run `mise --status` redundantly.
+At the start of every session (canonical `personal-os` repo root: `C:/Users/marve/.antigravity/projects/personal-os`):
+1. Read `C:/Users/marve/.antigravity/projects/personal-os/.state/briefing.md`, `.state/station.json`, and `.state/retrospect.json` first. Always resolve `.state/` against `C:/Users/marve/.antigravity/projects/personal-os/.state/` even when launched without an active workspace. If `station.json` was generated within the last 5 minutes (for example, when launched by `mise`), do not re-run `mise --status` redundantly.
 2. Review the `Proactive Retrospective Signals` and `Recent Step Errors` extracted from recent Antigravity sessions (across both Desktop App and CLI brain directories).
 3. When new operator preferences, complaints, corrections, or recommendations appear, delegate to `retrospect`, `self-healer`, or `pro-coder` to codify them into `personal-os`, or apply them directly via `node bin/mise.mjs report` and `node bin/mise.mjs promote --all`.
 4. Confirm that promoted `rule`, `skill`, and `agent` files synced to `~/.gemini/config/` and that `code` upgrades passed `node --test test/mise.test.mjs`.

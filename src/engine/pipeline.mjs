@@ -46,6 +46,10 @@ export function advancePipelineStage({
   thinkingEffort = null,
   hasTradeoffs = false,
   bouncedReason = null,
+  resolvedSlug = null,
+  resolvedBaseSlug = null,
+  resolvedEffort = null,
+  activeFallback = false,
 }) {
   if (!stateDir || !ticketId || !stageId) {
     throw new Error('advancePipelineStage requires stateDir, ticketId, and stageId');
@@ -83,6 +87,10 @@ export function advancePipelineStage({
     agentId: agentId || null,
     modelTier: modelTier || PIPELINE_STAGES[stageId]?.modelTier || null,
     thinkingEffort: thinkingEffort || PIPELINE_STAGES[stageId]?.thinkingEffort || null,
+    resolvedSlug: resolvedSlug || null,
+    resolvedBaseSlug: resolvedBaseSlug || null,
+    resolvedEffort: resolvedEffort || null,
+    activeFallback: Boolean(activeFallback),
     hasTradeoffs: Boolean(hasTradeoffs),
     bouncedReason: bouncedReason || null,
     completedAt: new Date().toISOString(),
@@ -138,6 +146,10 @@ export function advancePipelineStage({
     status,
     agentId: agentId || null,
     summary,
+    resolvedSlug: resolvedSlug || null,
+    resolvedBaseSlug: resolvedBaseSlug || null,
+    resolvedEffort: resolvedEffort || null,
+    activeFallback: Boolean(activeFallback),
     bouncedReason: bouncedReason || null,
     timestamp: new Date().toISOString(),
   });

@@ -49,6 +49,19 @@ import {
   graduateLesson,
   EFFORT_LADDER,
   DEFAULT_MODEL_FAMILIES,
+  DEFAULT_COOLDOWN_TTL_MS,
+  DEFAULT_ROLE_POOLS,
+  MODEL_BASE_EFFORTS,
+  parseCooldownDuration,
+  isModelInCooldown,
+  cleanExpiredCooldowns,
+  recordModelCooldown,
+  clearModelCooldown,
+  extractQuotaFailureTelemetry,
+  resolveModelWithFallback,
+  normalizeModelConfig,
+  loadExtendedModelConfig,
+  buildSousLaunchArgs,
   parseAgyModelsOutput,
   detectAvailableModels,
   resolveBestEffortSlug,
@@ -63,7 +76,7 @@ import {
   postOrUpdateComment,
   toHumanTitle,
 } from '../src/index.mjs';
-import { parseArgs } from '../bin/mise.mjs';
+import { parseArgs, runCli } from '../bin/mise.mjs';
 
 describe('Domain and Worker Registry Invariants', () => {
   it('contains expected domain keys, worker definitions, proposal kinds, and signal kinds', () => {
@@ -185,6 +198,13 @@ describe('CLI Argument Parser', () => {
     assert.equal(parsed.values.worker, 'retrospect');
     assert.equal(parsed.values.content, '---\nname: new-worker\n---\n# Instructions');
     assert.equal(parsed.values.why, '- bullet reason');
+  });
+
+  it('parses subcommands and positionals alongside boolean and value flags', () => {
+    const parsed = parseArgs(['models', 'status', '--json']);
+    assert.equal(parsed.command, 'models');
+    assert.deepEqual(parsed.positionals, ['status']);
+    assert.equal(parsed.flags.json, true);
   });
 });
 
@@ -2223,6 +2243,336 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     assert.equal(p2.command, 'models');
     assert.equal(p2.values.worker, 'flash-implementer');
     assert.equal(p2.values.effort, 'xhigh');
+  });
+
+  it('Test 1: parses cooldown durations and extracts quota failure telemetry', () => {
+    assert.equal(parseCooldownDuration('5h'), 18000000);
+    assert.equal(parseCooldownDuration('30m'), 1800000);
+    assert.equal(parseCooldownDuration('2d 3h'), (2 * 86400 + 3 * 3600) * 1000);
+    assert.equal(parseCooldownDuration('resets in 2h 15m'), (2 * 3600 + 15 * 60) * 1000);
+    assert.equal(parseCooldownDuration('invalid'), 18000000);
+
+    // Compound untokenized durations
+    assert.equal(parseCooldownDuration('3h20m'), 12000000);
+    assert.equal(parseCooldownDuration('1d2h30m'), 95400000);
+
+    // Loose fallback preserved vs strict validation
+    assert.equal(parseCooldownDuration('notattl'), 18000000);
+    assert.equal(parseCooldownDuration('notattl', { strict: true }), null);
+    assert.equal(parseCooldownDuration('5hbogus', { strict: true }), null);
+    assert.equal(parseCooldownDuration('3h20m', { strict: true }), 12000000);
+
+    const telemetry = extractQuotaFailureTelemetry('RESOURCE_EXHAUSTED: Quota exceeded for gemini-4-argon');
+    assert.equal(telemetry.isQuota, true);
+    assert.equal(telemetry.baseSlug, 'gemini-4-argon');
+  });
+
+  it('Test 2: preserves backward compatibility for loadModelConfig and resolveBestEffortSlug', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-compat-test-'));
+    try {
+      const res = loadModelConfig(tempDir);
+      assert.deepEqual(res, { families: {}, workers: {} });
+
+      const bestEffort = resolveBestEffortSlug({
+        family: 'flash',
+        targetEffort: 'xhigh',
+        availableSlugs: ['gemini-4-flash-xhigh'],
+      });
+      assert.deepEqual(Object.keys(bestEffort).sort(), [
+        'downgraded',
+        'resolvedBaseSlug',
+        'resolvedEffort',
+        'resolvedSlug',
+        'targetEffort',
+      ]);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Test 3: persists cooldown ledger and handles automatic expiry and clearing', () => {
+    const now = 1000000;
+    const ledger = {
+      'gemini-4-argon': {
+        throttledAt: new Date(now).toISOString(),
+        retryAfter: new Date(now + 10000).toISOString(),
+        reason: 'Rate limit',
+        failureCount: 1,
+      },
+    };
+
+    assert.equal(isModelInCooldown('gemini-4-argon', ledger, now).inCooldown, true);
+    assert.equal(isModelInCooldown('gemini-4-argon', ledger, now + 15000).inCooldown, false);
+
+    const cleaned = cleanExpiredCooldowns(ledger, now + 15000);
+    assert.equal('gemini-4-argon' in cleaned, false);
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-cooldown-test-'));
+    try {
+      recordModelCooldown({
+        stateDir: tempDir,
+        baseSlug: 'gemini-4-argon',
+        duration: '1h',
+        reason: 'Trial',
+        now,
+      });
+      const recorded = loadExtendedModelConfig(tempDir);
+      assert.equal(Boolean(recorded.cooldownLedger['gemini-4-argon']), true);
+
+      clearModelCooldown({ stateDir: tempDir, baseSlug: 'gemini-4-argon' });
+      const clearedOne = loadExtendedModelConfig(tempDir);
+      assert.equal(Boolean(clearedOne.cooldownLedger['gemini-4-argon']), false);
+
+      recordModelCooldown({
+        stateDir: tempDir,
+        baseSlug: 'gemini-4-hydrogen',
+        duration: '1h',
+        reason: 'Trial',
+        now,
+      });
+      clearModelCooldown({ stateDir: tempDir, baseSlug: 'all' });
+      const clearedAll = loadExtendedModelConfig(tempDir);
+      assert.deepEqual(clearedAll.cooldownLedger, {});
+
+      recordModelCooldown({
+        stateDir: tempDir,
+        baseSlug: 'gemini-4-carbon',
+        duration: '3h20m',
+        reason: 'Compound duration test',
+        now,
+      });
+      const compoundRecorded = loadExtendedModelConfig(tempDir);
+      assert.equal(
+        new Date(compoundRecorded.cooldownLedger['gemini-4-carbon'].retryAfter).getTime(),
+        now + 12000000
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('Test 4: resolves role pool priority chains and active cooldown fallbacks', () => {
+    const availableSlugs = [
+      'claude-opus-5-5-high',
+      'claude-opus-5-5-medium',
+      'gemini-4-argon-high',
+      'gemini-4-argon-medium',
+      'gemini-4-hydrogen-xhigh',
+      'gemini-4-hydrogen-high',
+    ];
+    const rolePools = {
+      depth: ['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen'],
+    };
+
+    // 1. Primary available
+    const res1 = resolveModelWithFallback({
+      rolePool: 'depth',
+      targetEffort: 'high',
+      availableSlugs,
+      config: { rolePools },
+      cooldownLedger: {},
+    });
+    assert.equal(res1.resolvedSlug, 'claude-opus-5-5-high');
+    assert.equal(res1.activeFallback, false);
+    assert.equal(res1.priorityIndex, 0);
+
+    // 2. Primary in cooldown -> fallback to argon
+    const now = Date.now();
+    const cooldown1 = {
+      'claude-opus-5-5': {
+        throttledAt: new Date(now).toISOString(),
+        retryAfter: new Date(now + 60000).toISOString(),
+        reason: '429',
+      },
+    };
+    const res2 = resolveModelWithFallback({
+      rolePool: 'depth',
+      targetEffort: 'high',
+      availableSlugs,
+      config: { rolePools },
+      cooldownLedger: cooldown1,
+      now,
+    });
+    assert.equal(res2.resolvedSlug, 'gemini-4-argon-high');
+    assert.equal(res2.activeFallback, true);
+    assert.equal(res2.priorityIndex, 1);
+
+    // 3. Both in cooldown -> fallback to hydrogen (xhigh forced)
+    const cooldown2 = {
+      ...cooldown1,
+      'gemini-4-argon': {
+        throttledAt: new Date(now).toISOString(),
+        retryAfter: new Date(now + 60000).toISOString(),
+        reason: '429',
+      },
+    };
+    const res3 = resolveModelWithFallback({
+      rolePool: 'depth',
+      targetEffort: 'high',
+      availableSlugs,
+      config: { rolePools },
+      cooldownLedger: cooldown2,
+      now,
+    });
+    assert.equal(res3.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(res3.activeFallback, true);
+    assert.equal(res3.priorityIndex, 2);
+  });
+
+  it('Test 5: enforces the Funnel Effort Invariant forcing gemini-4-hydrogen to xhigh', () => {
+    const availableSlugs = [
+      'gemini-4-hydrogen-xhigh',
+      'gemini-4-hydrogen-high',
+      'gemini-4-hydrogen-medium',
+    ];
+
+    const w1 = resolveModelWithFallback({
+      workerId: 'context-enricher',
+      rolePool: 'breadth',
+      targetEffort: 'medium',
+      availableSlugs,
+    });
+    assert.equal(w1.resolvedEffort, 'xhigh');
+    assert.equal(w1.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+
+    const w2 = resolveModelWithFallback({
+      workerId: 'spec-architect',
+      rolePool: 'depth',
+      targetEffort: 'high',
+      availableSlugs,
+    });
+    assert.equal(w2.resolvedEffort, 'xhigh');
+    assert.equal(w2.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+
+    const w3 = resolveModelWithFallback({
+      workerId: 'flash-scanner',
+      rolePool: 'flash',
+      targetEffort: 'high',
+      availableSlugs,
+    });
+    assert.equal(w3.resolvedEffort, 'xhigh');
+    assert.equal(w3.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+  });
+
+  it('Test 6: enforces frontmatter alignment and preserves pinnedSlug during cooldown fallback', () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const ceContent = fs.readFileSync(path.join(repoRoot, 'agents', 'context-enricher.md'), 'utf8');
+    assert.equal(ceContent.includes('model: flash'), true);
+    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-xhigh'), true);
+
+    const avContent = fs.readFileSync(path.join(repoRoot, 'agents', 'app-verifier.md'), 'utf8');
+    assert.equal(avContent.includes('model: flash'), true);
+    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-xhigh'), true);
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-frontmatter-test-'));
+    try {
+      const agentsDir = path.join(tempRepo, 'agents');
+      fs.mkdirSync(agentsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(agentsDir, 'spec-architect.md'),
+        '---\nname: spec-architect\nmodel: pro\n# pinnedSlug: gemini-4-argon-high\n# targetEffort: high\nsubagent: true\n---\n# Instructions'
+      );
+
+      // Active fallback scenario
+      const resolvedWorkers = {
+        'spec-architect': {
+          modelTier: 'pro',
+          targetEffort: 'high',
+          resolvedSlug: 'gemini-4-hydrogen-xhigh',
+          activeFallback: true,
+          reason: 'Cooldown fallback',
+        },
+      };
+
+      applyPinnedModelsToAgents({
+        repoRoot: tempRepo,
+        resolvedWorkers,
+        dryRun: false,
+      });
+
+      const updated = fs.readFileSync(path.join(agentsDir, 'spec-architect.md'), 'utf8');
+      assert.equal(updated.includes('model: pro'), true);
+      assert.equal(updated.includes('# pinnedSlug: gemini-4-argon-high'), true);
+      assert.equal(updated.includes('# activeSlug: gemini-4-hydrogen-xhigh'), true);
+      assert.equal(updated.includes('# fallbackReason: Cooldown fallback'), true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('Test 7: executes declarative CLI subcommands and agent-optimized tooltips', async () => {
+    const code1 = await runCli([
+      'models',
+      'chain',
+      '--role',
+      'depth',
+      '--replace',
+      'gemini-4-argon=gemini-4-carbon',
+      '--dry-run',
+    ]);
+    assert.equal(code1, 0);
+
+    const code2 = await runCli([
+      'models',
+      'add',
+      '--model',
+      'gemini-5-pro',
+      '--efforts',
+      'max,xhigh,high,medium,low',
+      '--role',
+      'depth',
+      '--dry-run',
+    ]);
+    assert.equal(code2, 0);
+
+    const code3 = await runCli(['models', 'chain', '--role', 'invalid-pool']);
+    assert.equal(code3, 1);
+
+    const codeInvalidTtl = await runCli([
+      'models',
+      'cooldown',
+      '--model',
+      'gemini-4-argon',
+      '--ttl',
+      'notattl',
+    ]);
+    assert.equal(codeInvalidTtl, 1);
+  });
+
+  it('Test 8: injects CLI launcher arguments and records resolution in pipeline manifest', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-launcher-test-'));
+    const tempState = path.join(tempRepo, '.state');
+    fs.mkdirSync(tempState, { recursive: true });
+
+    try {
+      const launchArgs = buildSousLaunchArgs({
+        repoRoot: tempRepo,
+        snapshot: {},
+        stateDir: tempState,
+      });
+      assert.equal(launchArgs.includes('--agent'), true);
+      assert.equal(launchArgs.includes('sous'), true);
+      assert.equal(launchArgs.includes('--model'), true);
+      assert.equal(launchArgs.includes('--effort'), true);
+
+      const manifest = advancePipelineStage({
+        stateDir: tempState,
+        ticketId: 'AGE-15',
+        stageId: 'STAGE_2_SPEC',
+        resolvedSlug: 'gemini-4-hydrogen-xhigh',
+        resolvedBaseSlug: 'gemini-4-hydrogen',
+        resolvedEffort: 'xhigh',
+        activeFallback: true,
+      });
+
+      const stageRec = manifest.stages['STAGE_2_SPEC'];
+      assert.equal(stageRec.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(stageRec.resolvedBaseSlug, 'gemini-4-hydrogen');
+      assert.equal(stageRec.resolvedEffort, 'xhigh');
+      assert.equal(stageRec.activeFallback, true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
   });
 });
 

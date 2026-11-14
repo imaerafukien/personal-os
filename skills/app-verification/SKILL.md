@@ -49,6 +49,10 @@ Depending on the domain and job type, the verifier must collect independent empi
    - **Active-State & Scroll-Target Framing**:
      - When proving an **inline edit or modal feature** (e.g. Category Inline Edit), take the screenshot **while the inline edit input + color swatches are actively open on screen** (or side-by-side / scrolled to the updated holding pill), NEVER after closing the modal back to the static header.
      - When proving a **table or financial statement section** (e.g. `/insights` Income Statement or Balance Sheet), **scroll the target section into the center of the viewport** before calling `take_screenshot` so the relevant rows (e.g. Operating Expenses breakdown & Investment/Asset rows) are clearly visible in the image.
+   - **Chrome DevTools MCP Schema, Dialog & Path Hygiene**:
+     - Always call `evaluate_script` with required numeric `pageId` and `function: "() => { ... }"` (never `script` or `expression`).
+     - After triggering actions that open a native browser `alert()` / `confirm()` dialog (such as `"Seed Emulator Data"`), immediately call `handle_dialog({ pageId, action: "accept" })` before invoking `emulate`, `resize_page`, `evaluate_script`, or `take_screenshot`.
+     - Save screenshots inside an active workspace root or session brain folder (e.g. `.state/pipeline/<ticketId>/screenshots/` or `<appDataDir>/brain/<conversation-id>/`) rather than `<target-repo>/artifacts/` so `read_file` self-inspection never triggers workspace-root `Access denied` errors.
    - **Mandatory Visual Self-Inspection**:
      - After taking each screenshot with `take_screenshot`, the verifier MUST call `view_file` (`read_file`) on the saved `.png` file to visually inspect what was actually captured and verify that the target UI element is visible, legible, and not cut off before running `mise publish-proof`.
    - Interaction testing: click tap targets, fill input forms, and verify ARIA accessibility (`a11y-debugging`).
