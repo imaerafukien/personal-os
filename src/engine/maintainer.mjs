@@ -61,6 +61,7 @@ export function countFileLinesAndDocstrings(content, options = {}) {
       docstringCount: 0,
       exportedSymbolCount: 0,
       hasModuleDocstring: false,
+      hasSoftCapJustification: false,
       missingDocstrings: [],
       exceedsSoftCap: false,
     };
@@ -207,7 +208,11 @@ export function countFileLinesAndDocstrings(content, options = {}) {
   // A file has a module docstring if there is a docstring block containing @purpose (or @fileoverview/@module)
   // that occurs before the first export or is explicitly unattached to an individual export.
   let hasModuleDocstring = false;
+  let hasSoftCapJustification = false;
   for (const block of docstringBlocks) {
+    if (/@whyNot\s+decompose\b/i.test(block.text)) {
+      hasSoftCapJustification = true;
+    }
     const hasTag =
       block.text.includes('@purpose') ||
       block.text.includes('@fileoverview') ||
@@ -215,12 +220,12 @@ export function countFileLinesAndDocstrings(content, options = {}) {
     if (hasTag) {
       if (!symbolAttachedBlocks.has(block) || exportedSymbols.length <= 1) {
         hasModuleDocstring = true;
-        break;
       }
     }
   }
 
-  const exceedsSoftCap = codeLines > MAINTAINABILITY_RULES.softCodeLineCap;
+  const exceedsSoftCap =
+    codeLines > MAINTAINABILITY_RULES.softCodeLineCap && !hasSoftCapJustification;
 
   return {
     totalLines,
@@ -230,6 +235,7 @@ export function countFileLinesAndDocstrings(content, options = {}) {
     docstringCount,
     exportedSymbolCount: exportedSymbols.length,
     hasModuleDocstring,
+    hasSoftCapJustification,
     missingDocstrings,
     exceedsSoftCap,
   };
