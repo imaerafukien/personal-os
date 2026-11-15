@@ -2,13 +2,33 @@
 
 This document captures foundational architectural invariants and greenfield engineering lessons for the `GAME` domain, distilled from building and re-architecting `Rhythm Relic Feel-Lab` (`AGE-29`, `v0.1 -> v0.3 Option 2`).
 
+> Revised `2026-11-16` after a transcript review. The first draft credited "research first" and "instrument first." In fact, Stage 1 research named the right invariant before any code was written, but nothing enforced it, and the telemetry ran on the same broken clock. The decisive reframe came from the operator. Full retrospective: [GREENFIELD-LESSONS.md](file:///C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab/docs/GREENFIELD-LESSONS.md).
+
 ```mermaid
-flowchart TD
-    Research["1. Primary Domain Research First\n(DSP Clocks, Hardware Latency, Swept Geometry)"] --> Telemetry["2. Instrument Timing & Feel Early\n(Calibrator, Signed Delta Ruler, Trace JSON)"]
-    Telemetry --> SingleClock["3. Single Authoritative Beat Curve\n(Synthesis Schedule == Piecewise BeatTimeline)"]
-    SingleClock --> InputProj["4. Hardware Input Projection\n(getOutputTimestamp + KeyboardEvent.timeStamp - userOffsetSec)"]
-    InputProj --> PureCore["5. Engine-Agnostic src/core/\n(Portable to Godot 4 / FMOD via ITransportSnapshot)"]
+flowchart LR
+    A["1. Name the one invariant\nthe experience depends on"] --> B["2. Make it an executable\ntest before features"]
+    B --> C["3. Build the thinnest slice\nthat proves it"]
+    C --> D["4. Check against a reference\noutside the system"]
+    D --> E{"Same class of\nbug twice?"}
+    E -->|Yes| A
+    E -->|No| F["Widen: presets,\ncontent, polish"]
 ```
+
+---
+
+## 0. Root Invariant: One Frame of Reference, One Authority
+
+### High Level Context
+A hit judgment is only valid when the press and the target are measured in the same frame, by one authority. That's why hitboxes work. In `v0.1`/`v0.2` every subsystem (backing audio, SFX, input, beat↔ms math, visuals, telemetry, calibrator) computed "now" its own way. That single gap produced four separate bugs: `+20515ms` pause drift, "no inputs after slow-mo," the `+389ms` cliff (*created* by a window-widening patch), and synthesis lagging `heardBeat` in the `v0.3` draft.
+
+### Technical Specifics & Domain Invariant
+- **Invariant before features**: Before building option matrices (presets, modes, weapons), state the experience-critical invariant and encode it as an executable test. For rhythm combat: *a press at heard beat `b` scores `|deltaMs| < 1 quantum`, and a press at a known offset `k` scores `deltaMs ≈ k`, across a latency sweep × tempo changes × slow-mo entry/exit*.
+- **Research is not enforcement**: An invariant named in a Stage 1 brief must become a named test in the Stage 2 spec. Stage 4 reviewers check that the test exists and covers the stress conditions.
+- **Recurrence tripwire**: If a second bug of the same class (timing/clock/sync/frame) appears on a ticket, stop local patching. Re-derive the invariant first. Never "fix" a timing symptom by widening windows or silently ignoring inputs.
+- **Instruments need an independent reference**: Telemetry and calibrators must not share the code path they measure. If a reading doesn't change when the input changes, suspect the instrument. The operator's playtest is the final reference. Self-consistency metrics (`maxErrMs: 0`) are not proof of feel.
+- **Transfer invariants, not implementations**: When borrowing from a solved domain, ask *why* it works (shared space + single authority), not *how* it's coded.
+- **New input surfaces = new frame**: Controller / 8-directional input must be proven to land in the `t_heard` frame, with direction judged in the same space as attack vectors, before features build on it.
+- **Known gap**: [coupledClockSync.test.ts](file:///C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab/test/coupledClockSync.test.ts) taps only at beats `8.0`/`16.0`, at two latency points (30ms, 180ms), on-beat only. Post-slow-mo counters (`32.0–53.0`) are uncovered.
 
 ---
 
@@ -46,4 +66,5 @@ Web/TypeScript prototypes validate combat feel rapidly while targeting future na
 ### Technical Specifics & Domain Invariant
 - **Zero-Adapter `src/core/`**: Simulation modules (`BeatTimeline`, `SweptHitbox`, `CombatEngine`, `HarmonicEngine`) enforce zero DOM, PixiJS, or Web Audio imports, communicating strictly across immutable `ITransportSnapshot` structs.
 - **Testable Under Hostile Hardware Conditions**: Every transport/timing refactor must include coupled multi-module integration tests simulating both wired (`30ms`) and Bluetooth (`180ms`) latency, `R` restart `runId` epoch filtering, pause/resume hold invariants, and `SUMMARY` modal teardown guards.
-- **Domain Research & Calibration First**: For non-trivial feel/DSP/physics problems, execute grounded primary research (`docs/RESEARCH-*.md`) and verify calibration UI against the exact gameplay clock (`3 · 2 · 1` pre-countdown, zero early visual offset bias, key-repeat guard, live `±5ms` offset nudging).
+- **Research Feeds Invariants, Tests Enforce Them**: For non-trivial feel/DSP/physics problems, use grounded primary research (`docs/RESEARCH-*.md`) to *name* invariants, then enforce them with executable tests (see §0). Research alone did not prevent `v0.1`/`v0.2`.
+- **Calibrate on the Gameplay Path**: Calibration UI measures through the exact gameplay clock path (`3 · 2 · 1` pre-countdown, zero early visual offset bias, key-repeat guard, live `±5ms` offset nudging).
