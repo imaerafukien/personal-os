@@ -61,7 +61,7 @@ Attack each one with: retries, **two paths to the same action** (button *and* te
 - Search transcripts and CI logs for the literal command (e.g. the eval, e2e, or integration script name). Absent = unverified.
 - **Where does the behavior live?**
   - Prompt / LLM behavior → needs evals or a recorded agent turn, not unit tests of helpers.
-  - Visual or device behavior → needs a screenshot or run at the target viewport, platform, and install mode.
+  - Visual or device behavior → needs a screenshot **plus programmatic DOM bounding-box / overflow telemetry (`scrollWidth <= clientWidth` and child controls within container bounds)** at Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`) across **all exercised modes** (e.g. both Create and Edit). Static unit tests or desktop-only screenshots do not prove responsive layout.
   - DB rules / security → needs an emulator or rules test.
   - Third-party or OS behavior → needs docs cited or a real-device check.
 - Check that verification reached the **outcome** (the end state the anchor describes), not the first observable step.

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {
   DOMAIN_REGISTRY,
   WORKER_REGISTRY,
+  PINNED_AGENT_POLICY,
   PROPOSAL_KINDS,
   SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
@@ -21,7 +22,19 @@ import {
   MAINTAINABILITY_RULES,
   canAutoExecute,
   getDomainConfig,
+  loadCustomAgents,
+  getMergedWorkerRegistry,
 } from './domain/registry.mjs';
+import {
+  parsePinnedSlug,
+  saveCustomAgents,
+  renderAgentMarkdown,
+  definePinnedAgent,
+  listPinnedAgents,
+  validateAgentRegistry,
+  collectAgentMarkdownErrors,
+  resolveDispatchPlan,
+} from './engine/agent-registry.mjs';
 import {
   countFileLinesAndDocstrings,
   auditProjectMaintainability,
@@ -108,7 +121,18 @@ import {
 export {
   DOMAIN_REGISTRY,
   WORKER_REGISTRY,
+  PINNED_AGENT_POLICY,
   PROPOSAL_KINDS,
+  loadCustomAgents,
+  getMergedWorkerRegistry,
+  parsePinnedSlug,
+  saveCustomAgents,
+  renderAgentMarkdown,
+  definePinnedAgent,
+  listPinnedAgents,
+  validateAgentRegistry,
+  collectAgentMarkdownErrors,
+  resolveDispatchPlan,
   SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
   AUTONOMY_LADDER,

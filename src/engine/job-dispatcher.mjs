@@ -12,10 +12,12 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
-  WORKER_REGISTRY,
-  DEFAULT_ROLE_POOLS,
-  MODEL_BASE_EFFORTS,
+  getMergedWorkerRegistry,
 } from '../domain/registry.mjs';
+import {
+  collectAgentMarkdownErrors,
+  resolveDispatchPlan,
+} from './agent-registry.mjs';
 import {
   loadExtendedModelConfig,
   isModelInCooldown,
@@ -68,7 +70,11 @@ function updateJobsLedger(stateDir, job) {
     ticketId: job.ticketId || null,
     domainId: job.domainId || 'OS',
     stageId: job.stageId || null,
+    intent: job.intent || '',
+    selectionMode: job.selectionMode || 'registry-default',
+    requestedSlug: job.requestedSlug || null,
     executedSlug: job.executedSlug,
+    resumedFrom: job.resumedFrom || null,
     fallbackTriggered: Boolean(job.fallbackTriggered),
     startedAt: job.startedAt,
     completedAt: job.completedAt,
@@ -220,6 +226,12 @@ export function mineConversationTranscript(conversationId, { appDataDir, brainDi
 export function dispatchWorkerJob({
   workerId,
   prompt,
+  intent = '',
+  requireIntent = false,
+  slug = null,
+  model = null,
+  effort = null,
+  resume = null,
   ticketId = null,
   domainId = 'OS',
   stageId = null,
@@ -233,21 +245,45 @@ export function dispatchWorkerJob({
   spawnFn = null,
   execFn = null,
 } = {}) {
-  const workerDef = WORKER_REGISTRY[workerId];
-  if (!workerDef) throw new Error(`Unknown workerId '${workerId}'. Worker must exist in WORKER_REGISTRY.`);
+  const workerRegistry = getMergedWorkerRegistry(stateDir);
+  const workerDef = workerRegistry[workerId];
+  if (!workerDef) {
+    throw new Error(
+      `Unknown or unpinned workerId '${workerId}'. Define a pinned agent first via 'node bin/mise.mjs agents define --id ${workerId} --slug <model-slug> --role "..."'.`
+    );
+  }
   if (!prompt || typeof prompt !== 'string') throw new Error('prompt must be a non-empty string');
 
+  const agentsDir = path.join(repoRoot, 'agents');
+  if (fs.existsSync(agentsDir)) {
+    const agentFile = path.join(agentsDir, `${workerId}.md`);
+    if (!fs.existsSync(agentFile)) {
+      throw new Error(
+        `Missing agent file 'agents/${workerId}.md'. Define or repair the agent before dispatching.`
+      );
+    }
+    const agentContent = fs.readFileSync(agentFile, 'utf8');
+    const mdErrors = collectAgentMarkdownErrors(workerId, agentContent);
+    if (mdErrors.length > 0) {
+      throw new Error(`Agent 'agents/${workerId}.md' failed pinned validation: ${mdErrors.join('; ')}`);
+    }
+  }
+
   const modelConfig = stateDir ? loadExtendedModelConfig(stateDir) : {};
-  const poolBases = modelConfig.rolePools?.[workerDef.rolePool || 'flash'] || DEFAULT_ROLE_POOLS[workerDef.rolePool || 'flash'] || ['gemini-4-argon'];
-  const targetEffort = workerDef.targetEffort || 'medium';
-
-  const candidateSlugs = poolBases.map((base) => {
-    const supported = MODEL_BASE_EFFORTS[base];
-    const effort = (supported && !supported.includes(targetEffort)) ? (supported[0] || 'medium') : targetEffort;
-    return { baseSlug: base, effort, slug: `${base}-${effort}` };
+  const plan = resolveDispatchPlan({
+    workerId,
+    workerDef,
+    modelConfig,
+    stateDir,
+    intent,
+    requireIntent,
+    slug,
+    model,
+    effort,
+    resume,
   });
-
-  const requestedSlug = candidateSlugs[0]?.slug || workerDef.pinnedSlug || 'gemini-4-argon-high';
+  const candidateSlugs = plan.candidateSlugs;
+  const requestedSlug = plan.requestedSlug;
   const jobId = `job-${Date.now()}-${workerId}-${crypto.randomBytes(3).toString('hex')}`;
   const effectiveStageId = stageId || workerDef.stageId || null;
 
@@ -255,10 +291,15 @@ export function dispatchWorkerJob({
     jobId,
     workerId,
     prompt,
+    intent: plan.intent,
+    selectionMode: plan.selectionMode,
+    resumedFrom: plan.resumedFrom,
+    resumedConversationId: plan.resumedConversationId,
     ticketId,
     domainId,
     stageId: effectiveStageId,
     workspaceDir,
+    requestedEffort: plan.requestedEffort,
     requestedSlug,
     executedSlug: requestedSlug,
     fallbackTriggered: false,
@@ -310,9 +351,11 @@ export function dispatchWorkerJob({
     try {
       const args = [
         '--agent', workerId,
+        ...(plan.resumedConversationId ? ['--conversation', plan.resumedConversationId] : []),
         '--prompt', prompt,
         '--model', candidate.baseSlug,
         '--effort', candidate.effort,
+        '--add-dir', workspaceDir,
         '--output-format', 'json',
         '--dangerously-skip-permissions',
       ];

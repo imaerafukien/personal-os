@@ -70,3 +70,15 @@ As an external user-facing product, `EXP` maintains user-facing product specs in
 - **Project Verification**: `npm run check-all && npm run build` (runs linting, TypeScript compiler, and Vite production bundle).
 - **Investment & Debt Unit Tests**: `npm test` (proportional share allocation, crypto fractions, XIRR bounds, trailing 12m dividend yield, linked debt/receivable balance deltas, and Shopwise split receivable reconciliation).
 - **Mandatory Review**: Run `outcome-review` against user journey, off-script flows, and leaf account invariants before PR sign-off.
+
+---
+
+## 6. Responsive CSS Mode-Parity & DOM Overflow Verification Gate
+
+### High Level Context
+Modals and forms that share desktop grid markup with state modifiers (such as `.batch-table.is-edit-mode .batch-tx-row` in `AddTransactionModal.css`) silently break mobile and tablet viewports if high-specificity desktop column rules override lower-specificity `@media` overrides. Pure screenshot visual checks miss right-edge clipping unless backed by DOM bounding-box assertions.
+
+### Technical Specifics & Prevention Rules
+- **CSS Specificity Parity**: Scope multi-column desktop CSS Grid rules inside `@media (min-width: 961px)` (or override identical modifier specificity inside every breakpoint) and use `minmax(0, 1fr)` track sizing plus `width: 100%; max-width: 100%; box-sizing: border-box;` on mobile modals (never `width: 100vw` inside padded overlays).
+- **Create + Edit State Matrix**: Always test both Create (`Add`) and Edit (`Edit`) modal states across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`).
+- **Programmatic DOM Overflow Telemetry**: Every Stage 5 verification run must assert `document.documentElement.scrollWidth <= window.innerWidth + 1` and verify via `getBoundingClientRect()` that zero controls escape their parent card/modal container before marking any UI check passing.

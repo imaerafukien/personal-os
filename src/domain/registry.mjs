@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -6,6 +7,15 @@ const PROJECTS_ROOT = path.posix.join(
   '.antigravity',
   'projects'
 );
+
+export const PINNED_AGENT_POLICY = Object.freeze({
+  allowRuntimeAdHoc: false,
+  allowTierOverrideOnInvoke: false,
+  allowOrchestratorInvokeSubagent: false,
+  enforceStrictPin: true,
+  requireDispatchIntent: true,
+  askOperatorWhenUnsure: true,
+});
 
 export const PROPOSAL_KINDS = Object.freeze(['rule', 'skill', 'agent', 'code', 'lesson']);
 
@@ -106,6 +116,7 @@ export const DEFAULT_ROLE_POOLS = Object.freeze({
   depth: Object.freeze(['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen']),
   orchestrator: Object.freeze(['gemini-4-argon', 'gemini-4-hydrogen']),
   flash: Object.freeze(['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash']),
+  hydrogen: Object.freeze(['gemini-4-hydrogen']),
   maintainer: Object.freeze(['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen']),
 });
 
@@ -357,7 +368,57 @@ export const WORKER_REGISTRY = Object.freeze({
     isBackground: true,
     preloadSkills: Object.freeze(['un-spaghetti']),
   }),
+  'hydrogen-xhigh-implementer': Object.freeze({
+    id: 'hydrogen-xhigh-implementer',
+    role: 'Dedicated Hydrogen XHigh Implementer for narrow specs and exploratory prototyping',
+    modelTier: 'flash',
+    modelFamily: 'flash',
+    targetEffort: 'xhigh',
+    pinnedSlug: 'gemini-4-hydrogen-xhigh',
+    rolePool: 'hydrogen',
+    strictPin: true,
+    stageId: 'STAGE_3_IMPLEMENTATION',
+    isBackground: true,
+    preloadSkills: Object.freeze(['spec-implementation', 'tdd']),
+  }),
+  'hydrogen-xhigh-researcher': Object.freeze({
+    id: 'hydrogen-xhigh-researcher',
+    role: 'Dedicated Hydrogen XHigh Researcher for broad context scoping, docs, and feasibility',
+    modelTier: 'flash',
+    modelFamily: 'flash',
+    targetEffort: 'xhigh',
+    pinnedSlug: 'gemini-4-hydrogen-xhigh',
+    rolePool: 'hydrogen',
+    strictPin: true,
+    stageId: 'STAGE_1_CONTEXT',
+    isBackground: true,
+    preloadSkills: Object.freeze(['context-enrichment']),
+  }),
 });
+
+export function loadCustomAgents(stateDir) {
+  if (!stateDir) return {};
+  const agentsFile = path.join(stateDir, 'agents.json');
+  if (!fs.existsSync(agentsFile)) return {};
+  try {
+    const parsed = JSON.parse(fs.readFileSync(agentsFile, 'utf8'));
+    const rawAgents = parsed && typeof parsed.agents === 'object' && parsed.agents ? parsed.agents : {};
+    const sanitized = {};
+    for (const [id, def] of Object.entries(rawAgents)) {
+      if (def && typeof def === 'object' && typeof def.pinnedSlug === 'string') {
+        sanitized[id] = Object.freeze({ ...def, id });
+      }
+    }
+    return sanitized;
+  } catch {
+    return {};
+  }
+}
+
+export function getMergedWorkerRegistry(stateDir) {
+  const custom = loadCustomAgents(stateDir);
+  return { ...custom, ...WORKER_REGISTRY };
+}
 
 export const WORKER_POOL = WORKER_REGISTRY;
 export const ROLE_MODEL_POOLS = DEFAULT_ROLE_POOLS;

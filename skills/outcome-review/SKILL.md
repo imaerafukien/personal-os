@@ -51,7 +51,7 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
 4. **Domain invariants**: state the 1–3 rules this domain must never break (e.g. money: one intent → exactly one record; auth: no privilege without check; data: no silent loss). Try to break each across the off-script branches.
 5. **Evidence audit**: list every claim of working behavior (PR body, summaries, comments). Find the executed command and output behind each, and place it on the evidence ladder below. Then ask **where the behavior lives** (prompt/LLM, CSS on a device, DB rules, a third party, the OS) and whether any proof touched that layer. Check that proof was captured **after** the final relevant commit.
 6. **Fix regression**: identify changes made *in response to* earlier reviews or feedback. Re-run the journey walk on each one. Review fixes get less scrutiny than original code, and they can quietly undo the vision.
-7. **Environment fit**: is every new artifact placed, named, and configured where its runtime discovers and honors it (loader paths, discovery dirs, build inclusion, platform-specific behavior of new runtime surfaces)?
+7. **Environment fit**: is every new artifact placed, named, and configured where its runtime discovers and honors it (loader paths, discovery dirs, build inclusion, platform-specific behavior of new runtime surfaces)? For CSS grids/flex layouts with state modifiers (e.g., `.is-edit-mode`), confirm desktop multi-column track rules cannot out-specify mobile `@media` rules and verify responsive `minmax(0, 1fr)` / `box-sizing: border-box` parity across viewport sizes.
 8. **Numeric, Duration & Table Consistency Gate**: cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) strictly match rendered outputs (e.g., `~200m`, never `~20m` from naive single-token matching). Verify that duration calculations, unit conversions, and table column numbers align accurately with inputs, and that invalid CLI inputs exit non-zero with an actionable tooltip rather than silently falling back.
 9. **Maintainability, Docstrings & Anti-Spaghetti Gate**:
    - Audit that docstrings (`/** ... */`), single-line comments (`// ...`), and blank lines are strictly excluded from executable code line calculations.
@@ -60,7 +60,7 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
      - **Track A (Missing Docstrings)**: Immediately bounce directly back to Stage 3 (`flash-implementer`) via `status: BOUNCED_TO_IMPLEMENTER` without Operator interruption.
      - **Track B (>500 Code Lines)**: Files exceeding 500 executable code lines without prior operator approval trigger a bounce to `sous` (`status: SOFT_CAP_JUSTIFICATION_REQUIRED` / `GATE_2_TRADEOFF_SELECTION`).
 
-**Blind subagents.** For large changes, split lenses across parallel read-only subagents: (1+6), (2+4), (3+7), (5). Each subagent prompt contains **only**:
+**Blind dispatched passes (`mise dispatch`).** For large changes, split lenses across parallel blind worker dispatches via `node bin/mise.mjs dispatch --worker outcome-reviewer --intent "Blind fresh-eyes outcome lens pass (pro/high)"` (prefer dedicated pinned profiles over UI subagents): (1+6), (2+4), (3+7), (5). Each dispatched worker prompt contains **only**:
 - the verbatim anchor
 - the setup walk and the journey script
 - the lens probes from `references/lenses.md`
@@ -68,7 +68,7 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
 
 Do **not** put suspected findings, leading questions, or conclusions in the prompts. Phrases like "notice that X is broken" or "does file Y handle Z?!" turn discovery into confirmation and hide what the lenses would have missed.
 
-Write your own hypotheses down separately **before** the subagents report. After they report, check each hypothesis yourself, and record which ones the blind pass found independently. That ratio tells you how well the lenses are working.
+Write your own hypotheses down separately **before** the dispatched blind passes report. After they report, check each hypothesis yourself, and record which ones the blind pass found independently. That ratio tells you how well the lenses are working.
 
 ## Step 4, Prove the top finding
 
@@ -88,7 +88,7 @@ A claim with no matching command or output is **unverified**, whatever the summa
 
 ## Step 5, Judgment
 
-- **Compare to current behavior.** Every finding must state what users get *today* on the base branch or in production. A finding counts only if the change makes the outcome worse than today, fails to deliver what the anchor asked for, or puts existing code on a path where its old gaps now matter (Lens 2). Behavior identical to today is **Noted**, not a finding.
+- **Compare to current behavior.** Every finding must state what users get *today* on the base branch or in production. A finding counts only if the change makes the outcome worse than today, fails to deliver what the anchor asked for, exposes existing broken code on a user path this change ships (`Edit Transaction` modal overflow, broken responsive layout on touched screens), or puts existing code on a path where its old gaps now matter (Lens 2). Unrelated untouched behavior identical to today is **Noted**, not a finding — **never mark a broken visual layout on the screen under review as passing**.
 - **Severity:**
   - **P1**: blocks the anchored outcome, breaks a domain invariant, fires on every happy-path run on a platform the anchor names, **or the core outcome is unproven** (its main-journey claim is below level 4 and no runnable proof exists in the change).
   - **P2**: degrades the outcome on the main journey, or blocks an off-script branch.
@@ -117,7 +117,7 @@ The Step 4 script, the command, and its output. Or why it couldn't run.
 Each claim → its evidence level → the cheapest command that would raise it to level 4. Unproven core-outcome claims also appear under Findings as P1.
 
 ### Blind-pass calibration
-The lead's hypotheses written before the subagents reported → found independently by the blind pass? (yes / partial / no). New findings the lead hadn't hypothesized.
+The lead's hypotheses written before the dispatched blind passes reported → found independently? (yes / partial / no). New findings the lead hadn't hypothesized.
 
 ### Process notes
 Which earlier review or verification step should have caught each P1/P2, and the one-line rule change that would have caught it. Feed these back into the relevant skill or rule.

@@ -67,8 +67,18 @@ For `code` proposals, `mise` runs `node --test test/mise.test.mjs` and rolls bac
 
 ### 6. Session Closeout Protocol (End-of-Day Wrap-Up)
 When wrapping up an interactive session, run the 5-step closeout sequence so the workstation starts clean and warm next session:
-1. **Teardown**: Terminate any remaining subagents (`manage_subagents({ Action: 'kill_all' })`) and verify no background tasks are running (`manage_task({ Action: 'list' })`).
+1. **Task & Job Teardown**: Verify no unintended orphaned background tasks remain (`manage_task({ Action: 'list' })`) and record final job verdicts (`node bin/mise.mjs job --id <jobId> --verdict PASS`).
 2. **Graduations & Retrospectives**: Graduate newly codified domain lessons (`node bin/mise.mjs graduate ...`), mine the session transcript (`node bin/mise.mjs retrospect`), and promote any pending proposals (`node bin/mise.mjs promote --all`).
 3. **Sync & Test**: Run `node bin/mise.mjs sync` and `node --test test/mise.test.mjs`.
 4. **Handoff & Pre-Warm**: Update `.state/handoff.md` with session accomplishments and next-session notes, then run `node bin/mise.mjs --status` to refresh `.state/station.json` and `.state/briefing.md`.
 5. **Git Cleanliness**: Commit and push all changes in `personal-os` to `origin/main` and confirm `git status --short` is empty across `personal-os` and domain repositories.
+
+### 7. Dispatch with Intent (`mise dispatch`)
+Never prefer UI `invoke_subagent` for delegated work. Always dispatch registered workers through `mise dispatch` with explicit `--intent` and deliberate model/effort selection (and use `--resume <jobId>` to continue warm worker conversations):
+```bash
+node bin/mise.mjs dispatch \
+  --worker hydrogen-xhigh-implementer \
+  --intent "Tactile combat prototyping requires hydrogen xhigh thinking effort" \
+  --cwd "C:/path/to/repo" \
+  --prompt "Implement narrow Stage 3 spec..."
+```

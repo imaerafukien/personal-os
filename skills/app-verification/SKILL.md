@@ -53,8 +53,31 @@ Depending on the domain and job type, the verifier must collect independent empi
      - Always call `evaluate_script` with required numeric `pageId` and `function: "() => { ... }"` (never `script` or `expression`).
      - After triggering actions that open a native browser `alert()` / `confirm()` dialog (such as `"Seed Emulator Data"`), immediately call `handle_dialog({ pageId, action: "accept" })` before invoking `emulate`, `resize_page`, `evaluate_script`, or `take_screenshot`.
      - Save screenshots inside an active workspace root or session brain folder (e.g. `.state/pipeline/<ticketId>/screenshots/` or `<appDataDir>/brain/<conversation-id>/`) rather than `<target-repo>/artifacts/` so `read_file` self-inspection never triggers workspace-root `Access denied` errors.
+   - **Create + Edit State-Matrix Coverage & Breakpoints**:
+     - Whenever a feature touches a modal, drawer, or shared form styling (e.g. `AddTransactionModal.tsx` / `.css`), verify **both Create (`Add`) and Edit (`Edit`) modes** across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`). Mode-specific modifier classes (like `.is-edit-mode`) often override mobile grid rules if desktop CSS specificity is higher.
+   - **Programmatic DOM Layout & Container Overflow Telemetry Gate (Mandatory for UI/CSS)**:
+     - Eye-balling screenshots alone misses horizontal clipping near container borders. After opening each key UI/modal state at `1440x900`, `768x1024`, and `390x844`, execute an `evaluate_script` bounding-box audit verifying zero viewport overflow and zero container border escaping:
+       ```js
+       () => {
+         const vw = window.innerWidth;
+         const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+         const modal = document.querySelector('[role="dialog"], .modal-content');
+         const container = modal || document.body;
+         const cRect = container.getBoundingClientRect();
+         const clipped = [];
+         for (const el of container.querySelectorAll('input, select, button, textarea, .combobox-control, .repayment-locked-field, .receivable-pill, .batch-tx-row')) {
+           const r = el.getBoundingClientRect();
+           if (r.width === 0 || r.height === 0) continue;
+           if (r.right > cRect.right + 2 || r.left < cRect.left - 2 || r.right > vw + 1 || r.left < -1) {
+             clipped.push({ tag: el.tagName, cls: el.className, left: Math.round(r.left), right: Math.round(r.right), cRight: Math.round(cRect.right), vw });
+           }
+         }
+         return { vw, docOverflow, containerWidth: Math.round(cRect.width), clippedCount: clipped.length, clipped: clipped.slice(0, 10) };
+       }
+       ```
+     - **Zero Silent Pass-Through Rule**: Any non-zero `docOverflow > 1` or `clippedCount > 0` (or visible clipping in `read_file` screenshot review) MUST fail Stage 5 immediately — NEVER mark a clipped or overflowing UI screenshot as `PASS` or wave it away as "pre-existing".
    - **Mandatory Visual Self-Inspection**:
-     - After taking each screenshot with `take_screenshot`, the verifier MUST call `view_file` (`read_file`) on the saved `.png` file to visually inspect what was actually captured and verify that the target UI element is visible, legible, and not cut off before running `mise publish-proof`.
+     - After taking each screenshot with `take_screenshot`, the verifier MUST call `view_file` (`read_file`) on the saved `.png` file to visually inspect what was actually captured and verify that the target UI element AND its outer container borders are cleanly visible, legible, unclipped, and not cut off before running `mise publish-proof`.
    - Interaction testing: click tap targets, fill input forms, and verify ARIA accessibility (`a11y-debugging`).
 
 #### B. Backend, Data Store, and Security Rules Verification

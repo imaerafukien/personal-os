@@ -95,7 +95,13 @@ flowchart LR
 
 ### Flash Tier (`flash`)
 - *Autonomous Ceiling*: `L2`
-- High-speed bounded operations: repository sweeps, receipt extraction, session mining, friction auditing via `flash-scanner`, `self-healer`, and `retrospect`.
+- High-speed bounded operations: repository sweeps, receipt extraction, session mining, friction auditing via `flash-scanner`, `self-healer`, and `retrospect`, plus dedicated strictly pinned Hydrogen XHigh specialists (`hydrogen-xhigh-implementer`, `hydrogen-xhigh-researcher`).
+
+### Always Dispatch with Intent (`mise dispatch`, Never Prefer `invoke_subagent`)
+- **Retire `invoke_subagent` & `define_subagent`**: Never prefer or use `invoke_subagent` or ephemeral `define_subagent` helpers; `agents/sous.md` removes both tools and `validateAgentRegistry()` rejects them across `agents/*.md`.
+- **Dispatch with Intent & Effort Integrity**: Every delegated job runs through `node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>"` (optionally specifying `--slug` / `--model` / `--effort` on non-strict workers, and `--resume <jobId|conversationId>` for warm continuity). Thinking effort and model choice are recorded in `.state/jobs/` and `mise dispatch` refuses to silently downgrade requested effort on `strictPin: true` workers.
+- **Ask the Operator When Unsure**: Whenever `sous` is uncertain about task goals, technical tradeoffs, or which model and thinking effort best suit a job, check local facts first and ask the operator concisely with recommended options before proceeding.
+- **Define Before Running**: Register any missing specialist profile first via `mise agents define --id <id> --slug <pinnedSlug> --role "..."` and sync to `~/.gemini/config/agents/`.
 
 ---
 

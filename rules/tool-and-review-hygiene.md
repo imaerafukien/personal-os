@@ -19,10 +19,10 @@
 ## 5. Custom Agent Frontmatter Tool Registry
 - In `agents/*.md`, `inheritMcp: true` automatically binds MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`). Never list `call_mcp_tool`, `list_resources`, or `read_resource` explicitly under the `tools:` YAML array, as `agy` rejects them with `unknown component: tool call_mcp_tool not found in registry`. Always verify changes to `agents/*.md` by running `agy --agent sous -p Reply`.
 
-## 6. Subagent Lifecycle, Warm Implementer Retention & Auto-Teardown
-- In Antigravity, finished subagents remain in an `idle` standby state in the UI subagent list until explicitly terminated.
-- For one-shot research, spec, review, and verification workers (`context-enricher`, `spec-architect`, `outcome-reviewer`, `app-verifier`), `sous` must call `manage_subagents({ Action: 'kill', ConversationIds: [workerId] })` once their stage completes so idle subagents do not accumulate.
-- **Warm Implementer Exception (`flash-implementer`)**: Keep the active ticket's `flash-implementer` subagent alive in standby until **Stage 6 Release (`MERGED`)** completes (never use `kill_all` while `flash-implementer` is warm). If Stage 4 review, Stage 5 verification, or the Executive Operator identifies a follow-up fix or visual polish item (such as GitHub Issue #21) before merge, `sous` must `send_message` directly to that warm `flash-implementer` conversation ID so it reuses its cached implementation context. Terminate `flash-implementer` once Stage 6 merges the PR.
+## 6. Dispatched Job Continuity (`--resume`) & Background Task Hygiene
+- Prefer `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<rationale>"` (with `WaitMsBeforeAsync: 500` in `run_command` when running concurrently) over UI subagents so exact model and reasoning effort are enforced and logged.
+- **Warm Worker Continuity (`--resume`)**: For follow-up fixes or visual polish on an active ticket (`AGE-29`, GitHub PRs) before Stage 6 merge, pass `--resume <jobId|conversationId>` to `mise dispatch` (which invokes `agy --conversation <id>`) so the worker preserves full implementation context without spawning a disconnected UI subagent.
+- Before ending a session or finishing a turn cleanly, inspect `manage_task({ Action: 'list' })` so no orphaned background tasks linger unintentionally.
 
 ## 7. PowerShell Inline Script Execution Guardrail
 - Never run multi-line `npx tsx -e ...` commands in Windows PowerShell; `tsx` blocks waiting on `stdin` when passed multi-line quoted strings in PowerShell.
@@ -30,4 +30,8 @@
 
 ## 8. Chrome DevTools MCP & Visual Proof Path Hygiene
 - Always verify file existence via `Get-ChildItem` or `Select-String` before calling `read_file` / `view_file` to avoid `file does not exist` step errors. In `personal-os`, core modules live under `src/domain/`, `src/engine/`, `src/collectors/`, and `src/sync/` (not `src/state/` or `src/config/`); inspect `src/index.mjs` first when resolving internal module paths.
-- When calling `chrome-devtools-mcp` `evaluate_script`, always pass the required numeric `pageId` and put JavaScript source under `function` (e.g., `{ pageId: 1, function: ()
+- When calling `chrome-devtools-mcp` `evaluate_script`, always pass the required numeric `pageId` and put JavaScript source under `function` (e.g., `{ pageId: 1, function: () => ... }`).
+
+## 9. Never Prefer `invoke_subagent`; Dispatch with Intent & Ask When Unsure
+- `invoke_subagent`, `manage_subagents`, and `define_subagent` are banned from `sous` and registered agents (`mise agents check`).
+- Always delegate via `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>"` (selecting `--slug` / `--effort` intentionally or defining new profiles via `mise agents define`), and ask the operator concisely with recommended options whenever `sous` is not sure about scope, tradeoffs, model tier, or reasoning effort.

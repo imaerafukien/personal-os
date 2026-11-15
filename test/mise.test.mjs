@@ -90,6 +90,11 @@ import {
   recordJobVerdict,
   listJobs,
   computeJobStats,
+  definePinnedAgent,
+  listPinnedAgents,
+  validateAgentRegistry,
+  getMergedWorkerRegistry,
+  PINNED_AGENT_POLICY,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
 
@@ -112,7 +117,13 @@ describe('Domain and Worker Registry Invariants', () => {
       'self-healer',
       'retrospect',
       'maintainer',
+      'hydrogen-xhigh-implementer',
+      'hydrogen-xhigh-researcher',
     ]);
+    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'].strictPin, true);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
     assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
@@ -165,7 +176,9 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(sousContent.includes('- run_command'), true);
     assert.equal(sousContent.includes('- write_file'), true);
     assert.equal(sousContent.includes('- edit_file'), true);
-    assert.equal(sousContent.includes('- invoke_subagent'), true);
+    assert.equal(sousContent.includes('- invoke_subagent'), false);
+    assert.equal(sousContent.includes('- manage_subagents'), false);
+    assert.equal(sousContent.includes('- define_subagent'), false);
 
     for (const skillName of ['mise-station', 'linear-github-flow', 'self-healing-loop', 'outcome-review']) {
       const skillPath = path.join(repoRoot, 'skills', skillName, 'SKILL.md');
@@ -3154,16 +3167,19 @@ describe('Visual Verification Proof Publisher · mise publish-proof', () => {
       );
       fs.unlinkSync(path.join(tempDir, '01-feature-page.png'));
 
-      // 3. Desktop primary (1440x900) + mobile-named screenshot (390x844) passes
+      // 3. Desktop primary (1440x900) + mobile/tablet-named screenshots (390x844, 768x1024) pass
       fs.writeFileSync(path.join(tempDir, '01-portfolio-baseline.png'), createMockPngBuffer(1440, 900, 'desk1'));
       fs.writeFileSync(path.join(tempDir, '06-investments-mobile-viewport.png'), createMockPngBuffer(390, 844, 'mob1'));
+      fs.writeFileSync(path.join(tempDir, '08-tablet-viewport.png'), createMockPngBuffer(768, 1024, 'tab1'));
       const images3 = collectProofImages(tempDir);
       const validated = validateProofImages(images3);
-      assert.equal(validated.length, 2);
+      assert.equal(validated.length, 3);
       assert.equal(validated[0].width, 1440);
       assert.equal(validated[1].width, 390);
+      assert.equal(validated[2].width, 768);
       fs.unlinkSync(path.join(tempDir, '01-portfolio-baseline.png'));
       fs.unlinkSync(path.join(tempDir, '06-investments-mobile-viewport.png'));
+      fs.unlinkSync(path.join(tempDir, '08-tablet-viewport.png'));
 
       // 4. allowMobileOnly allows mobile screenshots even if not mobile-named
       fs.writeFileSync(path.join(tempDir, '01-screen-a.png'), createMockPngBuffer(390, 844, 'mobA'));
@@ -3944,10 +3960,11 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
   });
 
   it('executes CLI subcommands mise dispatch and mise job', async () => {
-    // 1. Dry run dispatch
+    // 1. Dry run dispatch with explicit intent
     const dispatchCode = await runCli([
       'dispatch',
       '--worker', 'maintainer',
+      '--intent', 'Anti-spaghetti codebase audit on pro/medium',
       '--prompt', 'Test run',
       '--dry-run',
       '--json',
@@ -4069,9 +4086,9 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
     assert.equal(updated.stages.STAGE_4_REVIEW?.agentId, 'outcome-reviewer');
   });
 
-  it('proves all 11 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {
+  it('proves all 13 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {
     const workerKeys = Object.keys(WORKER_REGISTRY);
-    assert.equal(workerKeys.length, 11);
+    assert.equal(workerKeys.length, 13);
 
     for (const key of workerKeys) {
       const def = WORKER_REGISTRY[key];
@@ -4084,6 +4101,288 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
       assert.match(content, /^mainAgent:\s*true/m, `agents/${key}.md must have mainAgent: true`);
       assert.match(content, /^subagent:\s*true/m, `agents/${key}.md must have subagent: true`);
       assert.match(content, /^preloadSkills:/m, `agents/${key}.md must declare preloadSkills in frontmatter`);
+    }
+  });
+});
+
+describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement', () => {
+  it('enforces PINNED_AGENT_POLICY and defines/syncs custom pinned agents without unpinned leaks', async () => {
+    assert.equal(PINNED_AGENT_POLICY.allowRuntimeAdHoc, false);
+    assert.equal(PINNED_AGENT_POLICY.allowTierOverrideOnInvoke, false);
+    assert.equal(PINNED_AGENT_POLICY.enforceStrictPin, true);
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-pinned-repo-'));
+    const tempGlobal = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-pinned-global-'));
+    const stateDir = path.join(tempRepo, '.state');
+
+    try {
+      const defResult = definePinnedAgent({
+        id: 'hydrogen-xhigh-reviewer',
+        slug: 'gemini-4-hydrogen-xhigh',
+        role: 'Dedicated Hydrogen XHigh Outcome Reviewer',
+        skills: ['outcome-review'],
+        strictPin: true,
+        repoRoot: tempRepo,
+        stateDir,
+        globalConfigDir: tempGlobal,
+        allowUnlisted: true,
+      });
+
+      assert.equal(defResult.defined, true);
+      assert.equal(defResult.agent.modelTier, 'flash');
+      assert.equal(defResult.agent.targetEffort, 'xhigh');
+      assert.equal(defResult.agent.pinnedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(fs.existsSync(path.join(tempRepo, 'agents', 'hydrogen-xhigh-reviewer.md')), true);
+      assert.equal(fs.existsSync(path.join(tempGlobal, 'agents', 'hydrogen-xhigh-reviewer.md')), true);
+
+      const merged = getMergedWorkerRegistry(stateDir);
+      assert.ok(merged['hydrogen-xhigh-reviewer']);
+
+      const resolved = resolveAllWorkerModels({
+        stateDir,
+        repoRoot: tempRepo,
+        availableSlugs: ['gemini-4-hydrogen-xhigh', 'gemini-4-argon-high', 'claude-opus-5-5-high'],
+      });
+      assert.equal(resolved.workers['hydrogen-xhigh-reviewer'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(resolved.workers['hydrogen-xhigh-implementer'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(resolved.workers['hydrogen-xhigh-researcher'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
+
+      // CLI list & pin compatibility
+      const exitList = await runCli(['agents', 'list', '--repo-root', tempRepo, '--json']);
+      assert.equal(exitList, 0);
+      const listed = listPinnedAgents({ repoRoot: tempRepo, stateDir, globalConfigDir: tempGlobal });
+      const customListed = listed.find((a) => a.id === 'hydrogen-xhigh-reviewer');
+      assert.ok(customListed);
+      assert.equal(customListed.hasAgentFile, true);
+      assert.equal(customListed.syncedGlobal, true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempGlobal, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects unregistered agent files and banned define_subagent tool in validateAgentRegistry and dispatchWorkerJob', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-validate-repo-'));
+    const stateDir = path.join(tempRepo, '.state');
+    const agentsDir = path.join(tempRepo, 'agents');
+
+    try {
+      fs.mkdirSync(agentsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(agentsDir, 'rogue-unpinned.md'),
+        '---\nname: rogue-unpinned\nmainAgent: true\nsubagent: true\nmodel: flash\ntools:\n  - define_subagent\n---\n# Rogue'
+      );
+
+      const validation = validateAgentRegistry({ repoRoot: tempRepo, stateDir });
+      assert.equal(validation.valid, false);
+      assert.equal(
+        validation.errors.some((e) => e.includes('rogue-unpinned.md') && e.includes('Unregistered')),
+        true
+      );
+
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'rogue-unpinned',
+            prompt: 'Run test',
+            repoRoot: tempRepo,
+            stateDir,
+            dryRun: true,
+          }),
+        /Unknown or unpinned workerId/
+      );
+
+      // Strict pin must not silently fall back to argon/opus when configured strictly on hydrogen
+      fs.writeFileSync(
+        path.join(agentsDir, 'hydrogen-xhigh-implementer.md'),
+        '---\nname: hydrogen-xhigh-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-xhigh\n# targetEffort: xhigh\n---\n# Test'
+      );
+      const triedModels = [];
+      const failJob = dispatchWorkerJob({
+        workerId: 'hydrogen-xhigh-implementer',
+        prompt: 'Strict pin check',
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_cmd, args) => {
+          const mIdx = args.indexOf('--model');
+          const eIdx = args.indexOf('--effort');
+          triedModels.push(`${args[mIdx + 1]}-${args[eIdx + 1]}`);
+          return { status: 1, stderr: 'RESOURCE_EXHAUSTED: hydrogen cooldown' };
+        },
+      });
+      assert.equal(failJob.status, 'FAILED');
+      assert.deepEqual(triedModels, ['gemini-4-hydrogen-xhigh']);
+
+      // Honors models.json worker override cleanly
+      fs.writeFileSync(
+        path.join(agentsDir, 'flash-implementer.md'),
+        '---\nname: flash-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-xhigh\n# targetEffort: xhigh\n---\n# Test'
+      );
+      await runCli(['models', 'pin', '--worker', 'flash-implementer', '--slug', 'gemini-4-flash-high', '--repo-root', tempRepo, '--dry-run']);
+      saveModelConfig(stateDir, {
+        workers: {
+          'flash-implementer': { pinnedSlug: 'gemini-4-flash-high', targetEffort: 'high', strictPin: true },
+        },
+      });
+      let overrideSlug = null;
+      const overrideJob = dispatchWorkerJob({
+        workerId: 'flash-implementer',
+        prompt: 'Override pin check',
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_cmd, args) => {
+          const mIdx = args.indexOf('--model');
+          const eIdx = args.indexOf('--effort');
+          overrideSlug = `${args[mIdx + 1]}-${args[eIdx + 1]}`;
+          return { status: 0, stdout: JSON.stringify({ conversation_id: 'ov-1', status: 'SUCCESS', usage: { total_tokens: 10 } }) };
+        },
+      });
+      assert.equal(overrideJob.status, 'COMPLETED');
+      assert.equal(overrideSlug, 'gemini-4-flash-high');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('retires invoke_subagent, requires explicit dispatch --intent, honors --slug/--effort and --resume, and protects strictPin', async () => {
+    assert.equal(PINNED_AGENT_POLICY.allowOrchestratorInvokeSubagent, false);
+    assert.equal(PINNED_AGENT_POLICY.requireDispatchIntent, true);
+    assert.equal(PINNED_AGENT_POLICY.askOperatorWhenUnsure, true);
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-intent-dispatch-'));
+    const stateDir = path.join(tempRepo, '.state');
+    const agentsDir = path.join(tempRepo, 'agents');
+
+    try {
+      fs.mkdirSync(agentsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(agentsDir, 'sous.md'),
+        '---\nname: sous\nmainAgent: true\nsubagent: true\nmodel: pro\n# pinnedSlug: gemini-4-argon-high\n# targetEffort: high\ntools:\n  - run_command\n  - invoke_subagent\n---\n# Sous'
+      );
+      const val = validateAgentRegistry({ repoRoot: tempRepo, stateDir });
+      assert.equal(val.valid, false);
+      assert.equal(
+        val.errors.some((e) => e.includes("banned tool 'invoke_subagent'")),
+        true
+      );
+
+      // Clean pro-coder + strict hydrogen-xhigh-implementer fixtures
+      fs.rmSync(path.join(agentsDir, 'sous.md'));
+      for (const id of Object.keys(WORKER_REGISTRY)) {
+        const def = WORKER_REGISTRY[id];
+        fs.writeFileSync(
+          path.join(agentsDir, `${id}.md`),
+          `---\nname: ${id}\nmainAgent: true\nsubagent: true\nmodel: ${def.modelTier}\n# pinnedSlug: ${def.pinnedSlug}\n# targetEffort: ${def.targetEffort}\ntools:\n  - run_command\n---\n# ${id}`
+        );
+      }
+
+      // 1. CLI dispatch without --intent must fail cleanly
+      const origErr = console.error;
+      const errLogs = [];
+      console.error = (...args) => errLogs.push(args.join(' '));
+      let missingIntentCode = 0;
+      try {
+        missingIntentCode = await runCli([
+          'dispatch',
+          '--worker', 'pro-coder',
+          '--prompt', 'Refactor state',
+          '--dry-run',
+          '--repo-root', tempRepo,
+        ]);
+      } finally {
+        console.error = origErr;
+      }
+      assert.equal(missingIntentCode, 1);
+      assert.match(errLogs.join('\n'), /--intent/);
+
+      // 2. CLI dispatch WITH --intent and explicit --slug works
+      const intentionalCode = await runCli([
+        'dispatch',
+        '--worker', 'pro-coder',
+        '--intent', 'Need xhigh hydrogen exploratory reasoning for prototype synthesis',
+        '--slug', 'gemini-4-hydrogen-xhigh',
+        '--prompt', 'Build feel prototype',
+        '--dry-run',
+        '--json',
+        '--repo-root', tempRepo,
+      ]);
+      assert.equal(intentionalCode, 0);
+
+      // 3. Explicit --effort xhigh on claude-opus-5-5 rejects cleanly rather than silently downgrading
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'pro-coder',
+            intent: 'Invalid effort test',
+            slug: 'claude-opus-5-5-xhigh',
+            prompt: 'Test',
+            repoRoot: tempRepo,
+            stateDir,
+            dryRun: true,
+          }),
+        /does not support effort 'xhigh'/
+      );
+
+      // 4. Explicit override on strictPin=true worker rejects cleanly
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'hydrogen-xhigh-implementer',
+            intent: 'Attempt downgrade',
+            effort: 'low',
+            prompt: 'Test',
+            repoRoot: tempRepo,
+            stateDir,
+            dryRun: true,
+          }),
+        /strictPin=true/
+      );
+
+      // 5. Explicit --slug records intent + selectionMode, and --resume <jobId> passes --conversation
+      let firstArgs = [];
+      const firstJob = dispatchWorkerJob({
+        workerId: 'pro-coder',
+        intent: 'Initial deep implementation on hydrogen xhigh',
+        slug: 'gemini-4-hydrogen-xhigh',
+        prompt: 'Implement v1',
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_cmd, args) => {
+          firstArgs = args;
+          return {
+            status: 0,
+            stdout: JSON.stringify({ conversation_id: 'conv-warm-77', status: 'SUCCESS', usage: { total_tokens: 42 } }),
+          };
+        },
+      });
+      assert.equal(firstJob.intent, 'Initial deep implementation on hydrogen xhigh');
+      assert.equal(firstJob.selectionMode, 'explicit');
+      assert.equal(firstJob.executedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(firstArgs.includes('--conversation'), false);
+
+      let resumeArgs = [];
+      const resumedJob = dispatchWorkerJob({
+        workerId: 'pro-coder',
+        intent: 'Continue warm context for follow-up polish on hydrogen xhigh',
+        slug: 'gemini-4-hydrogen-xhigh',
+        resume: firstJob.jobId,
+        prompt: 'Polish edge case',
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_cmd, args) => {
+          resumeArgs = args;
+          return {
+            status: 0,
+            stdout: JSON.stringify({ conversation_id: 'conv-warm-77', status: 'SUCCESS', usage: { total_tokens: 21 } }),
+          };
+        },
+      });
+      assert.equal(resumedJob.resumedFrom, firstJob.jobId);
+      assert.equal(resumedJob.resumedConversationId, 'conv-warm-77');
+      const convIdx = resumeArgs.indexOf('--conversation');
+      assert.equal(convIdx >= 0 && resumeArgs[convIdx + 1] === 'conv-warm-77', true);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
     }
   });
 });

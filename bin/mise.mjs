@@ -41,6 +41,10 @@ import {
   DEFAULT_MODEL_FAMILIES,
   EFFORT_LADDER,
   WORKER_REGISTRY,
+  getMergedWorkerRegistry,
+  definePinnedAgent,
+  listPinnedAgents,
+  validateAgentRegistry,
   dispatchWorkerJob,
   recordJobVerdict,
   listJobs,
@@ -62,6 +66,7 @@ const BOOLEAN_FLAGS = new Set([
   'probe',
   'list',
   'stats',
+  'strict',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -74,6 +79,7 @@ const SUBCOMMANDS = new Set([
   'pipeline',
   'graduate',
   'models',
+  'agents',
   'publish-proof',
   'maintain',
   'dispatch',
@@ -141,6 +147,11 @@ const VALUE_FLAGS = new Set([
   'writer',
   'reviewer',
   'verifier',
+  'skills',
+  'instructions',
+  'intent',
+  'resume',
+  'conversation',
 ]);
 
 export function parseArgs(args) {
@@ -544,7 +555,7 @@ export async function runCli(args = process.argv.slice(2)) {
       'probe',
     ]);
     const ALLOWED_ROLES = Object.keys(DEFAULT_ROLE_POOLS);
-    const ALLOWED_WORKERS = Object.keys(WORKER_REGISTRY);
+    const ALLOWED_WORKERS = Object.keys(getMergedWorkerRegistry(stateDir));
 
     if (parsed.flags.help || sub === 'help') {
       console.log('Usage: node bin/mise.mjs models <subcommand> [options]');
@@ -1187,15 +1198,129 @@ export async function runCli(args = process.argv.slice(2)) {
     return 0;
   }
 
+  if (parsed.command === 'agents') {
+    const sub = parsed.positionals[0] || 'list';
+    const isJson = Boolean(parsed.flags.json);
+    const isDryRun = Boolean(parsed.flags['dry-run']);
+
+    if (parsed.flags.help || sub === 'help') {
+      console.log('Usage: node bin/mise.mjs agents <list|define|check> [options]');
+      console.log('');
+      console.log('Subcommands:');
+      console.log('  list [--json]');
+      console.log('    Lists all registered built-in and custom pinned agents.');
+      console.log('  define --id <id> --slug <pinnedSlug> --role "<role>" [--skills a,b] [--stage <stageId>] [--strict] [--allow-unlisted] [--dry-run] [--json]');
+      console.log('    Defines, persists, writes agents/<id>.md, pins .state/models.json, and syncs globally.');
+      console.log('  check [--json]');
+      console.log('    Audits agents/*.md and registry parity (fails if unpinned or unregistered agent files exist).');
+      return 0;
+    }
+
+    if (sub === 'list') {
+      const list = listPinnedAgents({ repoRoot, stateDir });
+      if (isJson) {
+        console.log(JSON.stringify(list, null, 2));
+      } else {
+        console.log('=== Registered Pinned Agents ===');
+        console.log('| ID | Source | Tier | Pinned Slug | Strict | Role |');
+        console.log('|---|---|---|---|---|---|');
+        for (const a of list) {
+          console.log(`| ${a.id} | ${a.source} | ${a.modelTier} | \`${a.pinnedSlug}\` | ${a.strictPin ? 'yes' : 'no'} | ${a.role} |`);
+        }
+      }
+      return 0;
+    }
+
+    if (sub === 'define') {
+      const id = parsed.values.id || parsed.values.worker || parsed.values.agent;
+      const slug = parsed.values.slug || parsed.values.model;
+      const role = parsed.values.role || parsed.values.why || parsed.values.title;
+      const skills = parsed.values.skills
+        ? parsed.values.skills.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
+      const stageId = parsed.values.stage || null;
+      const allowUnlisted = Boolean(parsed.flags['allow-unlisted']);
+      const strictPin = parsed.flags.strict !== undefined ? Boolean(parsed.flags.strict) : true;
+
+      try {
+        const result = definePinnedAgent({
+          id,
+          slug,
+          role,
+          skills,
+          stageId,
+          strictPin,
+          instructions: parsed.values.instructions || '',
+          repoRoot,
+          stateDir,
+          allowUnlisted,
+          dryRun: isDryRun,
+        });
+        if (isJson) {
+          console.log(JSON.stringify(result, null, 2));
+        } else if (isDryRun) {
+          console.log(`[DRY RUN] Would define pinned agent '${result.agent.id}' -> ${result.agent.pinnedSlug}`);
+        } else {
+          console.log(`Defined & synced pinned agent '${result.agent.id}' (${result.agent.pinnedSlug}) at ${result.agentPath}.`);
+        }
+        return 0;
+      } catch (err) {
+        console.error(`Error: ${err.message}`);
+        return 1;
+      }
+    }
+
+    if (sub === 'check') {
+      const report = validateAgentRegistry({ repoRoot, stateDir });
+      if (isJson) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        console.log(`Agent registry audit: ${report.totalWorkers} workers (${report.builtInCount} built-in, ${report.customCount} custom) -> ${report.valid ? 'VALID' : 'FAILED'}`);
+        for (const e of report.errors) console.error(`  [ERROR] ${e}`);
+        for (const w of report.warnings) console.warn(`  [WARN] ${w}`);
+      }
+      return report.valid ? 0 : 1;
+    }
+
+    console.error(`Error: Unknown agents subcommand '${sub}'. Allowed: list, define, check.`);
+    return 1;
+  }
+
   if (parsed.command === 'dispatch') {
+    if (parsed.flags.help || parsed.positionals[0] === 'help') {
+      console.log('Usage: node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" --prompt "<task>" [options]');
+      console.log('');
+      console.log('Options:');
+      console.log('  --worker <id>                  Registered pinned worker ID (e.g. hydrogen-xhigh-implementer, pro-coder)');
+      console.log('  --intent "<rationale>"         REQUIRED rationale explaining why this model and effort suit the task');
+      console.log('  --prompt "<task>"              Task prompt passed to agy --agent');
+      console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-hydrogen-xhigh)');
+      console.log('  --model <base> --effort <lvl>  Explicit model + effort override (rejected on strictPin=true workers)');
+      console.log('  --resume <jobId|convId>        Resume a previous warm worker session via agy --conversation');
+      console.log('  --cwd <dir>                    Workspace directory passed to --add-dir');
+      console.log('  --ticket <AGE-X>               Optional Linear ticket ID');
+      console.log('  --domain <OS|EXP|GAME|...>     Target domain (default: OS)');
+      console.log('  --stage <STAGE_X>              Funnel stage identifier');
+      console.log('  --dry-run [--json]             Validate intent & resolved model/effort without spawning agy');
+      return 0;
+    }
     const workerId = parsed.values.worker;
     const prompt = parsed.values.prompt;
+    const intent = parsed.values.intent || '';
+    const slug = parsed.values.slug || null;
+    const model = parsed.values.model || null;
+    const effort = parsed.values.effort || null;
+    const resume = parsed.values.resume || parsed.values.conversation || null;
     if (!workerId) {
       console.error('Error: --worker is required for dispatch.');
       return 1;
     }
     if (!prompt) {
       console.error('Error: --prompt is required for dispatch.');
+      return 1;
+    }
+    if (!intent.trim()) {
+      console.error('Error: --intent "<why this model & effort fit the work>" is required when dispatching with intent.');
       return 1;
     }
     const ticketId = parsed.values.ticket || null;
@@ -1209,26 +1334,40 @@ export async function runCli(args = process.argv.slice(2)) {
     const dryRun = Boolean(parsed.flags['dry-run']);
     const isJson = Boolean(parsed.flags.json);
 
-    const job = dispatchWorkerJob({
-      workerId,
-      prompt,
-      ticketId,
-      domainId,
-      stageId,
-      workspaceDir,
-      repoRoot,
-      stateDir,
-      claims,
-      timeoutMs,
-      dryRun,
-    });
+    let job;
+    try {
+      job = dispatchWorkerJob({
+        workerId,
+        prompt,
+        intent,
+        requireIntent: true,
+        slug,
+        model,
+        effort,
+        resume,
+        ticketId,
+        domainId,
+        stageId,
+        workspaceDir,
+        repoRoot,
+        stateDir,
+        claims,
+        timeoutMs,
+        dryRun,
+      });
+    } catch (err) {
+      console.error(`Error: ${err.message}`);
+      return 1;
+    }
 
     if (isJson) {
       console.log(JSON.stringify(job, null, 2));
     } else {
       console.log(`Dispatched job ${job.jobId} for worker ${job.workerId} (${job.status}).`);
+      if (job.intent) console.log(`  Intent: ${job.intent}`);
+      if (job.resumedFrom) console.log(`  Resumed: ${job.resumedFrom} -> conversation ${job.resumedConversationId}`);
       if (job.status === 'COMPLETED') {
-        console.log(`  Executed slug: ${job.executedSlug} | Turns: ${job.numTurns} | Wall time: ${job.wallTimeMs}ms`);
+        console.log(`  Executed slug: ${job.executedSlug} | Conversation: ${job.conversationId || 'n/a'} | Turns: ${job.numTurns} | Wall time: ${job.wallTimeMs}ms`);
       }
     }
     return 0;

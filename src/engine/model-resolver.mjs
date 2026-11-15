@@ -8,6 +8,7 @@ import {
   DEFAULT_ROLE_POOLS,
   MODEL_BASE_EFFORTS,
   DEFAULT_COOLDOWN_TTL_MS,
+  getMergedWorkerRegistry,
 } from '../domain/registry.mjs';
 
 const UNIT_MS = Object.freeze({
@@ -815,10 +816,11 @@ export function resolveModelWithFallback({
   config = {},
   cooldownLedger = {},
   catalog = {},
+  workerDef: providedWorkerDef = null,
   now = Date.now(),
 } = {}) {
   let effectivePool = rolePool;
-  const workerDef = workerId ? WORKER_REGISTRY[workerId] : null;
+  const workerDef = providedWorkerDef || (workerId ? WORKER_REGISTRY[workerId] : null);
 
   if (!effectivePool) {
     if (workerDef && workerDef.rolePool) {
@@ -830,16 +832,23 @@ export function resolveModelWithFallback({
     }
   }
 
-  const poolChain =
+  let poolChain =
     (config.rolePools && config.rolePools[effectivePool]) ||
     DEFAULT_ROLE_POOLS[effectivePool] ||
     (family && DEFAULT_MODEL_FAMILIES[family]?.preferredPrefixes) ||
     ['gemini-4-hydrogen', 'gemini-4-argon'];
 
+  if (workerDef?.strictPin && workerDef?.pinnedSlug) {
+    const strictMatch = workerDef.pinnedSlug.match(/^(.*?)-(max|xhigh|high|medium|low)$/);
+    if (strictMatch) {
+      poolChain = [strictMatch[1]];
+    }
+  }
+
   const candidates = [...poolChain];
 
   const familyKey = family || (workerDef ? workerDef.modelFamily || workerDef.modelTier : null);
-  if (familyKey && config.families && config.families[familyKey]) {
+  if (!workerDef?.strictPin && familyKey && config.families && config.families[familyKey]) {
     const familyOverride = config.families[familyKey];
     if (!candidates.includes(familyOverride)) {
       candidates.unshift(familyOverride);
@@ -984,7 +993,8 @@ export function resolveAllWorkerModels({ stateDir, repoRoot, availableSlugs, exe
   }
 
   const workers = {};
-  for (const [workerId, workerDef] of Object.entries(WORKER_REGISTRY)) {
+  const workerRegistry = getMergedWorkerRegistry(stateDir);
+  for (const [workerId, workerDef] of Object.entries(workerRegistry)) {
     const workerOverride = config.workers?.[workerId] || {};
     const family = workerOverride.family || workerDef.modelFamily || workerDef.modelTier;
     const rolePool = workerOverride.rolePool || workerDef.rolePool || 'flash';
@@ -1016,6 +1026,7 @@ export function resolveAllWorkerModels({ stateDir, repoRoot, availableSlugs, exe
         config,
         cooldownLedger: config.cooldownLedger,
         catalog: config.catalog,
+        workerDef,
       });
     }
 
@@ -1088,12 +1099,13 @@ export function applyPinnedModelsToAgents({
   const updatedFiles = [];
   const unchangedFiles = [];
 
+  const workerRegistry = getMergedWorkerRegistry(stateDir);
   for (const [workerId, workerInfo] of Object.entries(workers)) {
     const agentPath = path.join(repoRoot, 'agents', `${workerId}.md`);
     if (!fs.existsSync(agentPath)) continue;
 
     const content = fs.readFileSync(agentPath, 'utf8');
-    const workerDef = WORKER_REGISTRY[workerId];
+    const workerDef = workerRegistry[workerId];
     const modelTier = workerInfo.modelTier || workerDef?.modelTier || 'pro';
     const targetEffort =
       workerInfo.targetEffort ||

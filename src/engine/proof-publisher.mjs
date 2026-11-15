@@ -77,7 +77,7 @@ export function validateProofImages(
   }
 
   const seenHashes = new Map();
-  const mobileNameRegex = /mobile|pwa|phone|portrait|iphone/i;
+  const mobileNameRegex = /mobile|tablet|pwa|phone|portrait|iphone/i;
 
   for (const img of images) {
     const fullPath = img.fullPath;
@@ -119,7 +119,7 @@ export function validateProofImages(
       const isMobileNamed = mobileNameRegex.test(img.name);
       if (!isMobileNamed && !allowMobileOnly && width < 1024) {
         throw new Error(
-          `Screenshot ${img.name} captured at cramped viewport (${width}x${height}). Primary feature proof screenshots must be desktop-first (width >= 1024, e.g. 1440x900) unless named with mobile/pwa/phone/portrait or --mobile-only is specified.`
+          `Screenshot ${img.name} captured at cramped viewport (${width}x${height}). Primary feature proof screenshots must be desktop-first (width >= 1024, e.g. 1440x900) unless named with mobile/tablet/pwa/phone/portrait or --mobile-only is specified.`
         );
       }
     }
