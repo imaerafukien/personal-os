@@ -19,6 +19,25 @@ export const PINNED_AGENT_POLICY = Object.freeze({
 
 export const PROPOSAL_KINDS = Object.freeze(['rule', 'skill', 'agent', 'code', 'lesson']);
 
+export const WORKFLOW_LANES = Object.freeze({
+  FUNNEL: Object.freeze({
+    id: 'FUNNEL',
+    name: '6-Stage Production Research Funnel',
+    requiresReviews: true,
+    requiresLinearBranch: true,
+    allowInlineImplementation: false,
+    verificationGate: 'project-standards-tests-and-outcome-review',
+  }),
+  DISCOVERY: Object.freeze({
+    id: 'DISCOVERY',
+    name: 'Fast Discovery & Vibe-Coding Lab',
+    requiresReviews: false,
+    requiresLinearBranch: false,
+    allowInlineImplementation: true,
+    verificationGate: 'local-verify-only',
+  }),
+});
+
 export const OS_AUTONOMY_POLICY = Object.freeze({
   domainId: 'OS',
   name: 'Personal OS (mise)',

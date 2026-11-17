@@ -8,6 +8,7 @@ import {
   DOMAIN_REGISTRY,
   WORKER_REGISTRY,
   PROPOSAL_KINDS,
+  WORKFLOW_LANES,
   SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
   getDomainConfig,
@@ -4383,6 +4384,76 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       assert.equal(convIdx >= 0 && resumeArgs[convIdx + 1] === 'conv-warm-77', true);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Discovery Fast-Iteration Lane (DISCOVERY vs FUNNEL)', () => {
+  it('defines WORKFLOW_LANES and routes DISCOVERY domains to DISCOVERY_FAST_LOOP without funnel reviews', async () => {
+    assert.equal(WORKFLOW_LANES.FUNNEL.requiresReviews, true);
+    assert.equal(WORKFLOW_LANES.DISCOVERY.requiresReviews, false);
+    assert.equal(WORKFLOW_LANES.DISCOVERY.allowInlineImplementation, true);
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-discovery-repo-'));
+    const tempSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-discovery-sandbox-'));
+    const stateDir = path.join(tempRepo, '.state');
+
+    try {
+      const code = await runCli([
+        'onboard',
+        '--domain', 'GAME',
+        '--lane', 'discovery',
+        '--path', tempSandbox,
+        '--verify', 'npm test && npm run build',
+        '--repo-root', tempRepo,
+      ]);
+      assert.equal(code, 0);
+
+      const profile = collectProjectProfile(DOMAIN_REGISTRY.GAME, { stateDir, repoRoot: tempRepo });
+      assert.equal(profile.workflowLane, 'DISCOVERY');
+      assert.equal(profile.onboarded, true);
+      assert.equal(profile.verifyCommand, 'npm test && npm run build');
+
+      const queue = buildAutoDispatchQueue({
+        domains: [DOMAIN_REGISTRY.GAME],
+        githubStatuses: [{ domainId: 'GAME', openPullRequests: [], openIssues: [] }],
+        linearIssues: {
+          issues: [
+            {
+              id: 'AGE-29',
+              title: '[GAME] Project onboarding, beginner game-dev research & player-experience goal alignment',
+              priority: 2,
+              priorityName: 'High',
+              status: 'In Progress',
+              domainId: 'GAME',
+            },
+          ],
+          byDomain: {},
+        },
+        projectProfiles: { GAME: profile },
+      });
+
+      assert.equal(queue.length, 1);
+      assert.equal(queue[0].action, 'DISCOVERY_FAST_LOOP');
+      assert.equal(queue[0].workflowLane, 'DISCOVERY');
+      assert.equal(queue[0].stageId, null);
+      assert.equal(queue[0].worker, 'sous');
+      assert.equal(queue[0].pinnedSlug, 'gemini-4-hydrogen-xhigh');
+
+      const briefing = renderBriefingMarkdown(
+        reduceStationSnapshot({
+          domains: [DOMAIN_REGISTRY.GAME],
+          gitStatuses: [{ domainId: 'GAME', exists: true, isClean: true, branch: 'main' }],
+          githubStatuses: [{ domainId: 'GAME', openPullRequests: [], openIssues: [] }],
+          linearIssues: { issues: queue.map((q) => ({ ...q, id: q.ticketId, status: 'In Progress' })), byDomain: { GAME: [] } },
+          projectProfiles: [profile],
+        })
+      );
+      assert.match(briefing, /DISCOVERY_FAST_LOOP/);
+      assert.match(briefing, /discovery-fast-loop/);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempSandbox, { recursive: true, force: true });
     }
   });
 });

@@ -127,8 +127,10 @@ When workers prepare to branch or code, `collectProjectProfile` dynamically disc
 
 ---
 
-## 5. 6-Stage Research Funnel & Staged Delivery Pipeline
-To eliminate scope drift, context hallucinations, and undocumented workarounds, all feature tickets and complex GitHub issues traverse a deterministic 6-Stage Research Funnel:
+## 5. Dual-Lane Workflow: Production Funnel vs. Fast Discovery (`FUNNEL` vs. `DISCOVERY`)
+`personal-os` supports two explicit workflow lanes configured per domain via `mise onboard --lane <funnel|discovery>`:
+- **`DISCOVERY` (Fast Vibe-Coding & Prototype Lab)**: For exploratory sandboxes (`rhythm-relic-lab`, learning spikes, game-feel experiments). Bypasses Stage 1/2 specs, Stage 4/5 reviews, and Linear branch overhead; authorizes direct inline implementation by `sous` on the active model (`Hydrogen XHigh`) guarded only by fast local `verifyCommand` (`npm test && npm run build`) and operator playtesting. See [discovery-fast-loop.md](./discovery-fast-loop.md).
+- **`FUNNEL` (6-Stage Research Funnel & Staged Delivery Pipeline)**: Default for production codebases (`EXP`, `BIZ`, production `GAME` repos). To eliminate scope drift, context hallucinations, and undocumented workarounds, all production feature tickets and complex GitHub issues traverse the deterministic 6-Stage Research Funnel:
 
 ```mermaid
 flowchart TD

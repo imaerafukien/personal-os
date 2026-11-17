@@ -6,6 +6,7 @@ import {
   WORKER_REGISTRY,
   PINNED_AGENT_POLICY,
   PROPOSAL_KINDS,
+  WORKFLOW_LANES,
   SIGNAL_KINDS,
   LINEAR_BASELINE_ISSUES,
   AUTONOMY_LADDER,
@@ -123,6 +124,7 @@ export {
   WORKER_REGISTRY,
   PINNED_AGENT_POLICY,
   PROPOSAL_KINDS,
+  WORKFLOW_LANES,
   loadCustomAgents,
   getMergedWorkerRegistry,
   parsePinnedSlug,
@@ -258,9 +260,14 @@ export function buildStationSnapshot({
   });
 
   const domains = Object.values(DOMAIN_REGISTRY);
+  const projectOverrides = loadProjectOverrides(stateDir);
+  const effectiveDomains = domains.map((d) => {
+    const ov = projectOverrides[d.id];
+    return ov ? { ...d, ...ov } : d;
+  });
 
-  const gitStatuses = domains.map((d) => collectGitStatus(d, execFn));
-  const githubStatuses = domains.map((d) => collectGitHubStatus(d, execFn));
+  const gitStatuses = effectiveDomains.map((d) => collectGitStatus(d, execFn));
+  const githubStatuses = effectiveDomains.map((d) => collectGitHubStatus(d, execFn));
   const projectProfiles = domains.map((d) =>
     collectProjectProfile(d, { stateDir, repoRoot })
   );

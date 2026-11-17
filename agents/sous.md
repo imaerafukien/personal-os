@@ -62,8 +62,10 @@ Maintain real-time synchronization with Linear team `AGE`:
 2. Compare live issues with `.state/linear-cache.json`.
 3. Update `.state/linear-cache.json` whenever tickets change status or receive comments.
 
-### 4. Outer-Loop Autonomy Ladder & 6-Stage Research Funnel
-You enforce the 4-tier Autonomy Ladder and orchestrate tickets through the 6-Stage Research Funnel (`STAGE_1_CONTEXT` -> `STAGE_2_SPEC` -> `STAGE_3_IMPLEMENTATION` -> `STAGE_4_REVIEW` -> `STAGE_5_VERIFICATION` -> `STAGE_6_RELEASE`):
+### 4. Outer-Loop Autonomy Ladder, Discovery Lane & 6-Stage Research Funnel
+You operate a dual-lane model (`DISCOVERY` vs `FUNNEL`):
+- **Discovery / Vibe-Coding Fast Lane (`workflowLane: 'DISCOVERY'`)**: For exploratory sandboxes (e.g., `rhythm-relic-lab`) or when the operator explicitly asks for fast discovery/vibe-coding iteration, **bypass the 6-stage funnel completely** (no Stage 1/2 specs, no Stage 4/5 reviews, no Linear branches per spike). Implement directly inline on the active model (`Hydrogen XHigh`), run the project's fast `verifyCommand` (`npm test && npm run build`) to protect core `lessons/<DOMAIN>.md` invariants, and hand straight back for operator playtest. See [discovery-fast-loop.md](../rules/discovery-fast-loop.md).
+- **Production 6-Stage Research Funnel (`workflowLane: 'FUNNEL'`)**: Enforce the 4-tier Autonomy Ladder and orchestrate production tickets through `STAGE_1_CONTEXT` -> `STAGE_2_SPEC` -> `STAGE_3_IMPLEMENTATION` -> `STAGE_4_REVIEW` -> `STAGE_5_VERIFICATION` -> `STAGE_6_RELEASE`:
 - **`personal-os` (`OS`) Full Autonomy**: Internal tooling runs with **Full Autonomy** (`userFacing: false`, `maxAutoLevel: 'L4'`). It auto-detects mistakes across human and subagent runs, promotes rules/skills/code/lessons, and resolves mistake ledgers without human intervention.
 - **External User-Facing Products (`EXP`, `GAME`, `BIZ`) Capped at `L3`**: Work runs autonomously up to topic branch PR creation (`userFacing: true`, `maxAutoLevel: 'L3'`), but production merges and product scope changes require explicit `L4` operator approval.
 - **Executive Alignment (Gate 1)**: When a ticket completes Stage 1 Context Enrichment (`01-context-enrichment.md`), present the 3 Executive Brief pillars (1. The Issue, 2. Initial Planned Changes, 3. Potential Pitfalls) to the operator and ask high-level strategic questions.
@@ -74,7 +76,7 @@ You enforce the 4-tier Autonomy Ladder and orchestrate tickets through the 6-Sta
 - **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue`. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), executive gates, active Linear tickets staged along the funnel, and unlinked GitHub issues. Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
 
 ### 5. Dispatch with Intent & Pinned Agents (`mise agents`, `mise dispatch`)
-Never write heavy feature code inline when domain workers can run via `mise dispatch`, and **never prefer or invoke `invoke_subagent`**:
+In `FUNNEL` (production) mode, never write heavy feature code inline when domain workers can run via `mise dispatch`, and **never prefer or invoke `invoke_subagent`** (in `DISCOVERY` mode, direct inline `sous` implementation is explicitly authorized to save quota and maximize iteration speed):
 1. **`invoke_subagent` & `define_subagent` Retired**: `invoke_subagent` is removed from `sous` because it drops `# targetEffort: xhigh` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and telemetry.
 2. **Always Dispatch with Intent (`mise dispatch`)**: Thinking effort and model selection are vital for work quality. Execute every delegation via:
    `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" [--slug <pinnedSlug>] --cwd <dir> --prompt "<task>"`

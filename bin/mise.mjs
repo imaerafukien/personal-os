@@ -152,6 +152,7 @@ const VALUE_FLAGS = new Set([
   'intent',
   'resume',
   'conversation',
+  'lane',
 ]);
 
 export function parseArgs(args) {
@@ -369,13 +370,24 @@ export async function runCli(args = process.argv.slice(2)) {
       (parsed.values.ticket ? parsed.values.ticket.toUpperCase() : null);
     if (!domainId) {
       console.error(
-        'Usage: mise onboard --domain <EXP|GAME|JOB|BIZ> [--path <dir>] [--repo <slug>] [--verify <cmd>] [--model <flash|pro|carbon>] [--autonomy <L1|L2|L3|L4>] [--standards <f1,f2>] [--dry-run]'
+        'Usage: mise onboard --domain <EXP|GAME|JOB|BIZ> [--path <dir>] [--repo <slug>] [--verify <cmd>] [--model <flash|pro|carbon>] [--autonomy <L1|L2|L3|L4>] [--lane <funnel|discovery>] [--standards <f1,f2>] [--dry-run]'
       );
       return 1;
     }
 
     const baseConfig = getDomainConfig(domainId) || { id: domainId, name: domainId };
     const override = {};
+
+    if (parsed.values.lane) {
+      const normalizedLane = String(parsed.values.lane).trim().toUpperCase();
+      if (normalizedLane !== 'FUNNEL' && normalizedLane !== 'DISCOVERY') {
+        console.error(
+          `Error: Invalid workflow lane '${parsed.values.lane}'. Allowed lanes: funnel, discovery.`
+        );
+        return 1;
+      }
+      override.workflowLane = normalizedLane;
+    }
 
     if (parsed.values.path) {
       override.localPath = parsed.values.path;
@@ -421,6 +433,7 @@ export async function runCli(args = process.argv.slice(2)) {
     console.log(`  Repo: ${profile.repoSlug || 'n/a'}`);
     console.log(`  Model Tier: ${profile.defaultModelTier}`);
     console.log(`  Max Autonomy: ${profile.maxAutoLevel}`);
+    console.log(`  Workflow Lane: ${profile.workflowLane}`);
     console.log(`  Verify Command: ${profile.verifyCommand}`);
     console.log(
       `  Discovered Standards: ${profile.discoveredStandardsFiles.join(', ') || 'none'}`

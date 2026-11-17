@@ -102,6 +102,7 @@ export function collectProjectProfile(
     repoSlug: merged.repoOwner && merged.repoName ? `${merged.repoOwner}/${merged.repoName}` : null,
     defaultModelTier: merged.defaultModelTier || 'pro',
     maxAutoLevel: merged.maxAutoLevel || 'L3',
+    workflowLane: String(merged.workflowLane || 'FUNNEL').toUpperCase() === 'DISCOVERY' ? 'DISCOVERY' : 'FUNNEL',
     onboarded: exists,
     standardsFiles: configuredStandards,
     discoveredStandardsFiles: exists ? discoveredStandardsFiles : [],
