@@ -94,6 +94,7 @@ import {
   definePinnedAgent,
   listPinnedAgents,
   validateAgentRegistry,
+  collectAgentMarkdownErrors,
   getMergedWorkerRegistry,
   PINNED_AGENT_POLICY,
 } from '../src/index.mjs';
@@ -175,8 +176,9 @@ describe('Domain and Worker Registry Invariants', () => {
     const sousContent = fs.readFileSync(path.join(repoRoot, 'agents', 'sous.md'), 'utf8');
     assert.equal(sousContent.includes('mainAgent: true'), true);
     assert.equal(sousContent.includes('- run_command'), true);
-    assert.equal(sousContent.includes('- write_file'), true);
-    assert.equal(sousContent.includes('- edit_file'), true);
+    assert.equal(sousContent.includes('- write_file'), false);
+    assert.equal(sousContent.includes('- edit_file'), false);
+    assert.equal(sousContent.includes('- notebook_edit'), false);
     assert.equal(sousContent.includes('- invoke_subagent'), false);
     assert.equal(sousContent.includes('- manage_subagents'), false);
     assert.equal(sousContent.includes('- define_subagent'), false);
@@ -235,6 +237,83 @@ describe('CLI Argument Parser', () => {
     assert.equal(parsed.command, 'models');
     assert.deepEqual(parsed.positionals, ['status']);
     assert.equal(parsed.flags.json, true);
+  });
+
+  it('treats --status as value flag for pipeline without breaking boolean --status station flag', async () => {
+    const pipelineBounce = parseArgs([
+      'pipeline',
+      '--ticket', 'AGE-10',
+      '--stage', 'STAGE_4_REVIEW',
+      '--status', 'BOUNCED_TO_IMPLEMENTER',
+    ]);
+    assert.equal(pipelineBounce.command, 'pipeline');
+    assert.equal(pipelineBounce.values.ticket, 'AGE-10');
+    assert.equal(pipelineBounce.values.stage, 'STAGE_4_REVIEW');
+    assert.equal(pipelineBounce.values.status, 'BOUNCED_TO_IMPLEMENTER');
+    assert.equal(pipelineBounce.flags.status, undefined);
+
+    const pipelineCompleted = parseArgs([
+      '--status', 'COMPLETED',
+      '--ticket', 'AGE-10',
+      '--stage', 'STAGE_3_IMPLEMENTATION',
+      'pipeline',
+    ]);
+    assert.equal(pipelineCompleted.command, 'pipeline');
+    assert.equal(pipelineCompleted.values.status, 'COMPLETED');
+    assert.equal(pipelineCompleted.flags.status, undefined);
+
+    const stationOnly = parseArgs(['--status']);
+    assert.equal(stationOnly.command, null);
+    assert.equal(stationOnly.flags.status, true);
+    assert.equal(stationOnly.values.status, undefined);
+
+    const stationJson = parseArgs(['--status', '--json']);
+    assert.equal(stationJson.command, null);
+    assert.equal(stationJson.flags.status, true);
+    assert.equal(stationJson.flags.json, true);
+    assert.equal(stationJson.values.status, undefined);
+
+    // End-to-end CLI pipeline bounce test
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-pipeline-status-'));
+    const ticketId = 'AGE-CLI-BOUNCE';
+    const ticketDir = path.join(tempRepo, '.state', 'pipeline', ticketId);
+    try {
+      fs.mkdirSync(ticketDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(ticketDir, 'manifest.json'),
+        JSON.stringify({
+          ticketId,
+          domainId: 'OS',
+          currentStage: 'STAGE_4_REVIEW',
+          awaitingExecutiveDecision: false,
+          stages: {
+            STAGE_1_CONTEXT: { status: 'COMPLETED' },
+            STAGE_2_SPEC: { status: 'COMPLETED' },
+            STAGE_3_IMPLEMENTATION: { status: 'COMPLETED', agentId: 'flash-implementer' },
+          },
+          history: [],
+        }),
+        'utf8'
+      );
+
+      const exitCode = await runCli([
+        'pipeline',
+        '--ticket', ticketId,
+        '--stage', 'STAGE_4_REVIEW',
+        '--status', 'BOUNCED_TO_IMPLEMENTER',
+        '--bounced-reason', 'Missing unit test coverage',
+        '--reviewer', 'outcome-reviewer',
+        '--repo-root', tempRepo,
+      ]);
+      assert.equal(exitCode, 0);
+
+      const manifest = JSON.parse(fs.readFileSync(path.join(ticketDir, 'manifest.json'), 'utf8'));
+      assert.equal(manifest.currentStage, 'STAGE_3_IMPLEMENTATION');
+      assert.equal(manifest.stages.STAGE_4_REVIEW.status, 'BOUNCED_TO_IMPLEMENTER');
+      assert.equal(manifest.stages.STAGE_4_REVIEW.bouncedReason, 'Missing unit test coverage');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
   });
 });
 
@@ -4395,6 +4474,50 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
     }
+  });
+
+  it('locks sous as strict orchestrator without file-editing tools and validates agents/sous.md', () => {
+    for (const bannedTool of ['write_file', 'edit_file', 'notebook_edit']) {
+      const badSousMarkdown = [
+        '---',
+        'name: sous',
+        'mainAgent: true',
+        'subagent: true',
+        'model: pro',
+        '# pinnedSlug: gemini-4-argon-high',
+        '# targetEffort: high',
+        'tools:',
+        '  - run_command',
+        `  - ${bannedTool}`,
+        '---',
+        '# Sous',
+      ].join('\n');
+
+      const errors = collectAgentMarkdownErrors('sous', badSousMarkdown);
+      assert.equal(
+        errors.includes(
+          `Agent 'agents/sous.md' declares banned orchestrator tool '${bannedTool}' (sous is strictly an orchestrator and cannot mount file-editing tools).`
+        ),
+        true,
+        `Expected banned orchestrator tool error for ${bannedTool}, got: ${JSON.stringify(errors)}`
+      );
+
+      // Workers remain permitted to declare file-editing tools
+      const implementerMarkdown = badSousMarkdown.replace('name: sous', 'name: flash-implementer');
+      assert.deepEqual(collectAgentMarkdownErrors('flash-implementer', implementerMarkdown), []);
+    }
+
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+    const repoValidation = validateAgentRegistry({
+      repoRoot,
+      stateDir: path.join(repoRoot, '.state'),
+      globalConfigDir: null,
+    });
+    assert.equal(repoValidation.valid, true, `Expected valid registry, got errors: ${repoValidation.errors.join('; ')}`);
+    assert.deepEqual(repoValidation.errors, []);
   });
 });
 

@@ -240,7 +240,7 @@ export function dispatchWorkerJob({
   stateDir = path.join(repoRoot, '.state'),
   appDataDir = null,
   claims = [],
-  timeoutMs = 600000,
+  timeoutMs = 900000,
   dryRun = false,
   spawnFn = null,
   execFn = null,

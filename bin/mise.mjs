@@ -168,13 +168,22 @@ export function parseArgs(args) {
     const arg = args[i];
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      const nextArg = i + 1 < args.length ? args[i + 1] : null;
+      // Treat --status as a value flag in `pipeline` or when followed by a non-flag, non-subcommand value
+      // (e.g. BOUNCED_TO_IMPLEMENTER / COMPLETED) while keeping standalone `--status` boolean.
+      const isContextualStatusValue =
+        key === 'status' &&
+        nextArg !== null &&
+        !nextArg.startsWith('-') &&
+        (parsed.command === 'pipeline' || !SUBCOMMANDS.has(nextArg));
+      const isBooleanOnly = BOOLEAN_FLAGS.has(key) && !isContextualStatusValue;
       const isExplicitValueFlag = VALUE_FLAGS.has(key);
       if (
-        !BOOLEAN_FLAGS.has(key) &&
-        i + 1 < args.length &&
-        (isExplicitValueFlag || (!args[i + 1].startsWith('-') && !SUBCOMMANDS.has(args[i + 1])))
+        !isBooleanOnly &&
+        nextArg !== null &&
+        (isExplicitValueFlag || (!nextArg.startsWith('-') && !SUBCOMMANDS.has(nextArg)))
       ) {
-        parsed.values[key] = args[i + 1];
+        parsed.values[key] = nextArg;
         i += 2;
       } else {
         parsed.flags[key] = true;
@@ -1343,7 +1352,7 @@ export async function runCli(args = process.argv.slice(2)) {
     const claims = parsed.values.claims
       ? (parsed.values.claims.includes(';') ? parsed.values.claims.split(';') : parsed.values.claims.split(',')).map((s) => s.trim()).filter(Boolean)
       : [];
-    const timeoutMs = parsed.values.timeout ? parseInt(parsed.values.timeout, 10) : 600000;
+    const timeoutMs = parsed.values.timeout ? parseInt(parsed.values.timeout, 10) : 900000;
     const dryRun = Boolean(parsed.flags['dry-run']);
     const isJson = Boolean(parsed.flags.json);
 

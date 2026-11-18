@@ -1,7 +1,7 @@
 /**
  * @purpose Declarative registry, scaffolding, and integrity validator for pinned subagent workers.
  * @primitive AgentRegistry
- * @invariant Every executable worker must be defined in WORKER_REGISTRY or .state/agents.json, declare a pinned model slug, ship valid agents/<id>.md frontmatter without define_subagent, and sync to ~/.gemini/config/.
+ * @invariant Every executable worker must be defined in WORKER_REGISTRY or .state/agents.json, declare a pinned model slug, ship valid agents/<id>.md frontmatter without define_subagent, sync to ~/.gemini/config/, and sous must not mount file-editing tools.
  * @sideEffects Reads/writes .state/agents.json, updates .state/models.json worker overrides, writes agents/<id>.md, and invokes syncAssetsToGlobal.
  * @whyNot Creating ephemeral runtime subagents via define_subagent or ad-hoc Model overrides bypasses effort pinning (--effort xhigh) and breaks reproducibility across sessions.
  */
@@ -30,6 +30,7 @@ const BANNED_AGENT_TOOLS = Object.freeze([
   'list_resources',
   'read_resource',
 ]);
+const BANNED_ORCHESTRATOR_TOOLS = Object.freeze(['write_file', 'edit_file', 'notebook_edit']);
 const DEFAULT_WORKER_TOOLS = Object.freeze([
   'send_message',
   'view_file',
@@ -394,9 +395,19 @@ export function collectAgentMarkdownErrors(id, content) {
   if (!/^#\s*targetEffort:\s*(max|xhigh|high|medium|low)\b/m.test(content)) {
     errors.push(`Agent 'agents/${id}.md' is missing '# targetEffort:' comment header.`);
   }
+  const declaresTool = (tool) => new RegExp(`^\\s*-\\s*${tool}\\b`, 'm').test(content);
   for (const banned of BANNED_AGENT_TOOLS) {
-    if (new RegExp(`^\\s*-\\s*${banned}\\b`, 'm').test(content)) {
+    if (declaresTool(banned)) {
       errors.push(`Agent 'agents/${id}.md' declares banned tool '${banned}'.`);
+    }
+  }
+  if (id === 'sous') {
+    for (const banned of BANNED_ORCHESTRATOR_TOOLS) {
+      if (declaresTool(banned)) {
+        errors.push(
+          `Agent 'agents/sous.md' declares banned orchestrator tool '${banned}' (sous is strictly an orchestrator and cannot mount file-editing tools).`
+        );
+      }
     }
   }
   return errors;
