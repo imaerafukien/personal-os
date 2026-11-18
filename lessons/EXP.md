@@ -94,3 +94,14 @@ Expanding column minimums inside desktop CSS Grid modals or rendering long trans
 - **Desktop Grid Min-Track Budget (`<= 1062px`)**: Inside `@media (min-width: 961px)` in `src/components/AddTransactionModal.css`, `.batch-tx-row` column track minimums plus `gap` totals (`7 * 0.65rem = 72.8px` across 8 Create Mode columns) must remain `<= 1062px` (`modal-content.batch-modal-content` inner width, enforced by **Test 9** in `test/modalCssLayout.test.mjs`).
 - **SOA Badge & Wrapper Containment**: Inside `src/components/SheetLedger.css`, `.account-badge` and `.category-badge` inside `SheetLedger` must keep `max-width: 100%` (with ellipsis truncation) alongside `.sheet-grid-wrapper` (`position: relative`), `.sheet-sr-only` (`left: 0`), and `.sheet-table` (`table-layout: fixed`) so long labels truncate cleanly within their column bounds (enforced by **Test 8** in `test/modalCssLayout.test.mjs`).
 
+---
+
+## Unique Asset/Liability Group Header Keys in Account Comboboxes
+
+In buildAccountSelectOptions (src/utils/accountHierarchy.ts:233,259), prefix Liquid Asset vs. Liability parent group header IDs distinctly (e.g., account-group-asset-... and account-group-liability-...) so a parent account group spanning both asset and credit-card children never produces duplicate React keys when Combobox Browse Mode renders all sections together.
+
+---
+
+## Windows Mobile Emulate and Multi-Timezone Clock Verification Invariant
+
+On Windows Chrome DevTools MCP, resize_page clamps viewport width near 500px; always use emulate(viewport='390x844x2,mobile,touch') for 390x844 mobile verification and clear via emulate() + resize_page(1440, 900) before desktop capture. For non-local timezone boundary testing (e.g., UTC midnight rollover), pair live local runtime verification with TZ/injected-Date unit tests in test/accountingPeriod.test.mjs.
