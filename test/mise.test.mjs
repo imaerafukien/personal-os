@@ -13,6 +13,7 @@ import {
   LINEAR_BASELINE_ISSUES,
   getDomainConfig,
   syncAssetsToGlobal,
+  validateSkillFrontmatter,
   collectGitStatus,
   collectGitHubStatus,
   collectLinearStatus,
@@ -25,6 +26,8 @@ import {
   collectSessionRetrospect,
   promoteProposal,
   autoPromotePendingProposals,
+  resolveMarkdownPromotionContent,
+  resolveLessonPromotionContent,
   reduceStationSnapshot,
   renderBriefingMarkdown,
   buildSousPrompt,
@@ -331,7 +334,10 @@ describe('Asset Syncer Idempotency', () => {
 
     fs.writeFileSync(path.join(tempRepoRoot, 'agents', 'sous.md'), '# Sous Agent');
     fs.writeFileSync(path.join(tempRepoRoot, 'rules', 'test-rule.md'), '# Test Rule');
-    fs.writeFileSync(path.join(tempRepoRoot, 'skills', 'test-skill', 'SKILL.md'), '# Test Skill');
+    fs.writeFileSync(
+      path.join(tempRepoRoot, 'skills', 'test-skill', 'SKILL.md'),
+      '---\nname: test-skill\ndescription: "Test skill for asset syncer idempotency"\n---\n\n# Test Skill\n'
+    );
   });
 
   afterEach(() => {
@@ -359,6 +365,72 @@ describe('Asset Syncer Idempotency', () => {
     assert.equal(secondRun.changed, false);
     assert.equal(secondRun.copiedFiles.length, 0);
     assert.equal(secondRun.unchangedFiles.length, 3);
+  });
+
+  it('rejects missing or malformed SKILL.md frontmatter without syncing broken skills to globalConfigDir', () => {
+    fs.writeFileSync(
+      path.join(tempRepoRoot, 'skills', 'test-skill', 'SKILL.md'),
+      'Fragment without YAML frontmatter'
+    );
+
+    assert.throws(
+      () =>
+        syncAssetsToGlobal({
+          repoRoot: tempRepoRoot,
+          globalConfigDir: tempGlobalConfig,
+          dryRun: false,
+        }),
+      /Invalid skill frontmatter/
+    );
+
+    assert.equal(fs.existsSync(path.join(tempGlobalConfig, 'skills', 'test-skill', 'SKILL.md')), false);
+    assert.equal(fs.existsSync(path.join(tempGlobalConfig, 'rules', 'test-rule.md')), false);
+  });
+
+  it('validates SKILL.md YAML frontmatter strictly and passes all checked-in personal-os skills', () => {
+    const validQuoted = '---\nname: sample-skill\ndescription: "Valid quoted description: with colon"\n---\n\n# Sample\n';
+    const parsedValid = validateSkillFrontmatter(validQuoted, 'skills/sample-skill/SKILL.md');
+    assert.equal(parsedValid.valid, true);
+    assert.equal(parsedValid.name, 'sample-skill');
+    assert.equal(parsedValid.description, 'Valid quoted description: with colon');
+
+    const validBomCrlf = '\uFEFF---\r\nname: bom-skill\r\ndescription: Handles BOM and CRLF\r\n---\r\n\r\n# Body\r\n';
+    const parsedBom = validateSkillFrontmatter(validBomCrlf, 'skills/bom-skill/SKILL.md');
+    assert.equal(parsedBom.valid, true);
+    assert.equal(parsedBom.name, 'bom-skill');
+
+    const malformedCases = [
+      '',
+      'No frontmatter at all',
+      '---\nname: unclosed\ndescription: "missing delimiter"\n',
+      '---\n---\n# Empty frontmatter',
+      '---\ndescription: "missing name"\n---\n',
+      '---\nname: missing-description\n---\n',
+      '---\nname: bad-quote\ndescription: "unclosed quote\n---\n',
+      '---\nname: bad-yaml\nnot a valid yaml line\ndescription: "ok"\n---\n',
+      '---\nname: unquoted-colon\ndescription: Step 1: broken unquoted colon\n---\n',
+    ];
+    for (const bad of malformedCases) {
+      assert.throws(() => validateSkillFrontmatter(bad, 'SKILL.md'), /Invalid skill frontmatter/);
+    }
+
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+    const skillsDir = path.join(repoRoot, 'skills');
+    const skillEntries = fs.readdirSync(skillsDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+    assert.equal(skillEntries.length >= 13, true);
+
+    for (const entry of skillEntries) {
+      const skillFile = path.join(skillsDir, entry.name, 'SKILL.md');
+      if (!fs.existsSync(skillFile)) continue;
+      const content = fs.readFileSync(skillFile, 'utf8');
+      const result = validateSkillFrontmatter(content, `skills/${entry.name}/SKILL.md`);
+      assert.equal(result.valid, true);
+      assert.equal(result.name, entry.name);
+      assert.equal(result.description.length > 0, true);
+    }
   });
 });
 
@@ -1714,6 +1786,182 @@ describe('Closed-Loop Retrospect and Mistake-Learning Invariants', () => {
       });
       assert.equal(supersetRes.promoted, true);
       assert.equal(fs.readFileSync(lessonPath, 'utf8'), fullSuperset);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('promoteProposal with kind skill and rule appends without clobbering frontmatter and exposes resolveLessonPromotionContent alias', () => {
+    assert.equal(resolveLessonPromotionContent, resolveMarkdownPromotionContent);
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-rule-append-'));
+    try {
+      const stateDir = path.join(tempRepo, '.state');
+      const skillPath = path.join(tempRepo, 'skills', 'app-verification', 'SKILL.md');
+      const rulePath = path.join(tempRepo, 'rules', 'job-failure-app-verifier.md');
+      fs.mkdirSync(path.dirname(skillPath), { recursive: true });
+      fs.mkdirSync(path.dirname(rulePath), { recursive: true });
+
+      const initialSkill = [
+        '---',
+        'name: app-verification',
+        'description: "Stage 5 live verification skill"',
+        '---',
+        '',
+        '# Multi-Source App Verification',
+        '',
+        '## 2. Verification Modalities',
+        '',
+        'Original browser check guidance.',
+        '',
+      ].join('\n');
+      fs.writeFileSync(skillPath, initialSkill, 'utf8');
+
+      const initialRule = 'Job execution failed for worker app-verifier: Process exited with code 1\nJob: job-001\n';
+      fs.writeFileSync(rulePath, initialRule, 'utf8');
+
+      // 1. Fragment skill proposal appends without clobbering YAML frontmatter or original body
+      writeWorkerReport({
+        stateDir,
+        workerId: 'app-verifier',
+        domainId: 'OS',
+        summary: 'Add Windows mobile emulate guidance',
+        proposals: [
+          {
+            id: 'prop-skill-fragment',
+            kind: 'skill',
+            title: 'Prefer chrome-devtools-mcp emulate for 390x844 mobile viewport checks on Windows',
+            target: 'skills/app-verification/SKILL.md',
+            content: "When verifying mobile viewports (390x844) on Windows desktop Chrome via chrome-devtools-mcp, use emulate({ pageId, viewport: '390x844x2,mobile,touch' }).",
+          },
+          {
+            id: 'prop-skill-prose-title',
+            kind: 'skill',
+            title: 'Original',
+            target: 'skills/app-verification/SKILL.md',
+            content: 'Prose-matching title should still append when no heading matches Original.',
+          },
+          {
+            id: 'prop-rule-fragment',
+            kind: 'rule',
+            title: 'Failure remediation for app-verifier',
+            target: 'rules/job-failure-app-verifier.md',
+            content: 'Job execution failed for worker app-verifier: Process exited with code 1\nJob: job-002',
+          },
+        ],
+      });
+
+      const skillFragRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-skill-fragment',
+        verifyTests: false,
+      });
+      assert.equal(skillFragRes.promoted, true);
+
+      const afterSkillFrag = fs.readFileSync(skillPath, 'utf8');
+      assert.equal(validateSkillFrontmatter(afterSkillFrag, skillPath).name, 'app-verification');
+      assert.equal(afterSkillFrag.includes('Original browser check guidance.'), true);
+      assert.equal(
+        afterSkillFrag.includes('## Prefer chrome-devtools-mcp emulate for 390x844 mobile viewport checks on Windows'),
+        true
+      );
+      assert.equal(afterSkillFrag.includes("viewport: '390x844x2,mobile,touch'"), true);
+
+      // 2. Title appearing only in prose (not heading) still appends
+      const proseTitleRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-skill-prose-title',
+        verifyTests: false,
+      });
+      assert.equal(proseTitleRes.promoted, true);
+      const afterProseTitle = fs.readFileSync(skillPath, 'utf8');
+      assert.equal(afterProseTitle.includes('## Original\n\nProse-matching title should still append'), true);
+
+      // 3. Fragment rule proposal appends rather than clobbering prior job record
+      const ruleFragRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-rule-fragment',
+        verifyTests: false,
+      });
+      assert.equal(ruleFragRes.promoted, true);
+      const afterRuleFrag = fs.readFileSync(rulePath, 'utf8');
+      assert.equal(afterRuleFrag.includes('Job: job-001'), true);
+      assert.equal(afterRuleFrag.includes('Job: job-002'), true);
+
+      // 4. Proposal embedding previousContent WITHOUT top-of-file frontmatter must NEVER overwrite SKILL.md frontmatter
+      const wrappedWithoutTopFrontmatter = `# Unrelated Header\n\n${afterProseTitle}`;
+      const resolvedWrapped = resolveMarkdownPromotionContent(
+        {
+          kind: 'skill',
+          title: 'Wrapped Fragment',
+          target: 'skills/app-verification/SKILL.md',
+          content: wrappedWithoutTopFrontmatter,
+        },
+        afterProseTitle,
+        { targetPath: 'skills/app-verification/SKILL.md' }
+      );
+      assert.equal(validateSkillFrontmatter(resolvedWrapped).name, 'app-verification');
+      assert.equal(resolvedWrapped.startsWith('---\n'), true);
+
+      // 5. Full SKILL.md replacement starting with valid YAML frontmatter succeeds cleanly
+      const fullSkillReplacement = [
+        '---',
+        'name: app-verification',
+        'description: "Updated full Stage 5 skill"',
+        '---',
+        '',
+        '# Updated Multi-Source App Verification',
+        '',
+        'Complete rewrite with valid frontmatter.',
+        '',
+      ].join('\n');
+      writeWorkerReport({
+        stateDir,
+        workerId: 'app-verifier',
+        domainId: 'OS',
+        summary: 'Full valid skill replacement',
+        proposals: [
+          {
+            id: 'prop-skill-full-replace',
+            kind: 'skill',
+            title: 'Full skill rewrite',
+            target: 'skills/app-verification/SKILL.md',
+            content: fullSkillReplacement,
+          },
+          {
+            id: 'prop-new-broken-skill',
+            kind: 'skill',
+            title: 'New broken skill without frontmatter',
+            target: 'skills/broken-new-skill/SKILL.md',
+            content: '# Missing frontmatter entirely',
+          },
+        ],
+      });
+
+      const fullReplaceRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-skill-full-replace',
+        verifyTests: false,
+      });
+      assert.equal(fullReplaceRes.promoted, true);
+      assert.equal(fs.readFileSync(skillPath, 'utf8'), fullSkillReplacement);
+
+      // 6. Creating a brand-new SKILL.md without valid YAML frontmatter fails loudly
+      assert.throws(
+        () =>
+          promoteProposal({
+            repoRoot: tempRepo,
+            stateDir,
+            proposalId: 'prop-new-broken-skill',
+            verifyTests: false,
+          }),
+        /Invalid skill frontmatter/
+      );
+      assert.equal(fs.existsSync(path.join(tempRepo, 'skills', 'broken-new-skill', 'SKILL.md')), false);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
     }

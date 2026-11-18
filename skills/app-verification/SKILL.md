@@ -1,6 +1,6 @@
 ---
 name: app-verification
-description: Stage 5 Research Funnel skill for multi-source live verification (Chrome DevTools UI, Firestore/backend data state, and self-improving verifier contracts).
+description: "Stage 5 Research Funnel skill for multi-source live verification (Chrome DevTools UI, Firestore/backend data state, and self-improving verifier contracts)."
 ---
 
 # Multi-Source App Verification Protocol (Stage 5)
@@ -46,6 +46,7 @@ Depending on the domain and job type, the verifier must collect independent empi
 2. **Real Browser Automation (`chrome-devtools-mcp`)**:
    - Navigate page and inspect console logs for runtime exceptions or hydration errors.
    - **Desktop-First Framing (`1440x900`)**: All primary feature verification screenshots (`01`..`N-1`) MUST be captured at a clean Desktop viewport (`1440x900` via `resize_page({ width: 1440, height: 900 })`) so tables, multi-column cards, and modals are wide, legible, and uncramped. Reserve mobile emulation (`390x844` portrait) specifically for the dedicated Mobile Viewport screenshot (e.g. `06-*-mobile-viewport.png` or filenames matching `*mobile*` / `*pwa*` / `*portrait*`). Pure mobile-only feature proofs must pass `--mobile-only`.
+   - **Windows Mobile Emulation (`390x844`)**: When verifying mobile viewports (`390x844`) on Windows desktop Chrome via `chrome-devtools-mcp`, use `emulate({ pageId, viewport: '390x844x2,mobile,touch' })` (followed by `emulate({ pageId })` to reset before subsequent desktop captures) instead of `resize_page(390, 844)` alone, because Windows desktop Chrome clamps `resize_page` width at `500px` minimum and only `emulate` activates `touch` / `(pointer: coarse)`.
    - **Active-State & Scroll-Target Framing**:
      - When proving an **inline edit or modal feature** (e.g. Category Inline Edit), take the screenshot **while the inline edit input + color swatches are actively open on screen** (or side-by-side / scrolled to the updated holding pill), NEVER after closing the modal back to the static header.
      - When proving a **table or financial statement section** (e.g. `/insights` Income Statement or Balance Sheet), **scroll the target section into the center of the viewport** before calling `take_screenshot` so the relevant rows (e.g. Operating Expenses breakdown & Investment/Asset rows) are clearly visible in the image.

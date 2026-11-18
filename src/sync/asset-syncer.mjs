@@ -1,12 +1,27 @@
+/**
+ * @purpose Validate skill frontmatter invariants and atomically synchronize agents, rules, and skills into ~/.gemini/config/.
+ * @invariant Every skills/<name>/SKILL.md file must carry valid YAML frontmatter ('name' and 'description') before any asset is synced to globalConfigDir.
+ * @sideEffects Reads repository asset directories and writes changed files atomically via temp-file rename into globalConfigDir.
+ * @whyNot Syncing unvalidated SKILL.md fragments to ~/.gemini/config/skills/ breaks Antigravity's skill loader at session startup.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
 
+const SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
+/**
+ * @purpose Compute SHA-256 hex digest for idempotent global config asset comparison.
+ */
 function computeDigest(bufferOrString) {
   return crypto.createHash('sha256').update(bufferOrString).digest('hex');
 }
 
+/**
+ * @purpose Recursively collect all regular file paths under a directory tree.
+ */
 function listFilesRecursive(directory) {
   if (!fs.existsSync(directory)) return [];
   const entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -24,10 +39,175 @@ function listFilesRecursive(directory) {
   return files;
 }
 
+/**
+ * @purpose Parse and validate a leading YAML frontmatter block ('---' ... '---') from a markdown document.
+ * @invariant Tolerates optional UTF-8 BOM and CRLF line endings while rejecting missing delimiters, duplicate keys, unclosed quotes, or malformed YAML lines.
+ */
+export function parseYamlFrontmatter(content, filePath = 'document.md') {
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error(`Invalid skill frontmatter in ${filePath}: file is empty.`);
+  }
+
+  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) {
+    throw new Error(
+      `Invalid skill frontmatter in ${filePath}: must start with opening '---' YAML frontmatter delimiter.`
+    );
+  }
+
+  const afterOpening = normalized.slice(4);
+  if (/^---(?:\n|$)/.test(afterOpening)) {
+    throw new Error(`Invalid skill frontmatter in ${filePath}: frontmatter block is empty.`);
+  }
+
+  const endMatch = afterOpening.match(/\n---(?:\n|$)/);
+  if (!endMatch) {
+    throw new Error(
+      `Invalid skill frontmatter in ${filePath}: missing closing '---' YAML frontmatter delimiter.`
+    );
+  }
+
+  const frontmatterBlock = afterOpening.slice(0, endMatch.index);
+  const bodyStart = 4 + endMatch.index + endMatch[0].length;
+  const body = normalized.slice(bodyStart);
+
+  const lines = frontmatterBlock.split('\n');
+  const fields = {};
+  let currentKey = null;
+  let inBlockScalar = false;
+  let blockLines = [];
+
+  const flushBlockScalar = () => {
+    if (inBlockScalar && currentKey) {
+      fields[currentKey] = blockLines.join('\n').trim();
+    }
+    inBlockScalar = false;
+    blockLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (inBlockScalar) {
+      if (!trimmed || /^\s+/.test(rawLine)) {
+        blockLines.push(rawLine.replace(/^\s{2}/, ''));
+        continue;
+      }
+      flushBlockScalar();
+    }
+
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    if (/^\s+/.test(rawLine)) {
+      if (!currentKey) {
+        throw new Error(
+          `Invalid skill frontmatter in ${filePath}: unexpected indented line '${trimmed}' before any key.`
+        );
+      }
+      continue;
+    }
+
+    const keyMatch = rawLine.match(/^([a-zA-Z0-9_-]+):(.*)$/);
+    if (!keyMatch) {
+      throw new Error(
+        `Invalid skill frontmatter in ${filePath}: malformed YAML line '${trimmed}'.`
+      );
+    }
+
+    const key = keyMatch[1];
+    if (Object.hasOwn(fields, key)) {
+      throw new Error(
+        `Invalid skill frontmatter in ${filePath}: duplicate YAML key '${key}'.`
+      );
+    }
+
+    const rawVal = keyMatch[2].trim();
+    currentKey = key;
+
+    if (rawVal === '|' || rawVal === '>' || rawVal === '|-' || rawVal === '>-') {
+      inBlockScalar = true;
+      blockLines = [];
+      fields[key] = '';
+      continue;
+    }
+
+    if (rawVal.startsWith('"')) {
+      const doubleQuotedMatch = rawVal.match(/^"((?:[^"\\]|\\.)*)"$/);
+      if (!doubleQuotedMatch) {
+        throw new Error(
+          `Invalid skill frontmatter in ${filePath}: invalid or unclosed double-quoted value for '${key}'.`
+        );
+      }
+      fields[key] = doubleQuotedMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim();
+    } else if (rawVal.startsWith("'")) {
+      const singleQuotedMatch = rawVal.match(/^'((?:[^']|'')*)'$/);
+      if (!singleQuotedMatch) {
+        throw new Error(
+          `Invalid skill frontmatter in ${filePath}: invalid or unclosed single-quoted value for '${key}'.`
+        );
+      }
+      fields[key] = singleQuotedMatch[1].replace(/''/g, "'").trim();
+    } else {
+      if (rawVal.includes(': ')) {
+        throw new Error(
+          `Invalid skill frontmatter in ${filePath}: unquoted ': ' in '${key}' value; wrap the value in quotes.`
+        );
+      }
+      fields[key] = rawVal;
+    }
+  }
+
+  flushBlockScalar();
+
+  return { fields, frontmatterBlock, body };
+}
+
+/**
+ * @purpose Validate that a SKILL.md document contains valid YAML frontmatter with required non-empty 'name' and 'description'.
+ * @invariant Fails loudly with an explicit diagnostic Error when YAML delimiters, 'name', or 'description' are missing or malformed.
+ */
+export function validateSkillFrontmatter(content, filePath = 'SKILL.md') {
+  const { fields } = parseYamlFrontmatter(content, filePath);
+
+  if (typeof fields.name !== 'string' || !fields.name.trim()) {
+    throw new Error(
+      `Invalid skill frontmatter in ${filePath}: missing required non-empty 'name' field.`
+    );
+  }
+
+  const trimmedName = fields.name.trim();
+  if (!SKILL_NAME_RE.test(trimmedName)) {
+    throw new Error(
+      `Invalid skill frontmatter in ${filePath}: invalid skill 'name' value '${trimmedName}'.`
+    );
+  }
+
+  if (typeof fields.description !== 'string' || !fields.description.trim()) {
+    throw new Error(
+      `Invalid skill frontmatter in ${filePath}: missing required non-empty 'description' field.`
+    );
+  }
+
+  return {
+    valid: true,
+    name: trimmedName,
+    description: fields.description.trim(),
+    fields,
+  };
+}
+
+/**
+ * @purpose Sync repository agents, rules, and skills into globalConfigDir after validating all SKILL.md YAML frontmatter blocks.
+ * @invariant Fails loudly before writing any files if any skills/<name>/SKILL.md fails validateSkillFrontmatter.
+ * @sideEffects Writes changed files atomically into globalConfigDir when dryRun is false.
+ */
 export function syncAssetsToGlobal({
   repoRoot = process.cwd(),
   globalConfigDir = path.join(os.homedir(), '.gemini', 'config'),
   dryRun = false,
+  validateSkills = true,
 } = {}) {
   const syncPairs = [];
 
@@ -62,10 +242,17 @@ export function syncAssetsToGlobal({
     const skillFiles = listFilesRecursive(skillsDir);
     for (const filePath of skillFiles) {
       const relToSkills = path.relative(skillsDir, filePath).replace(/\\/g, '/');
+      const relPath = path.posix.join('skills', relToSkills);
+
+      if (validateSkills && path.basename(filePath).toUpperCase() === 'SKILL.MD') {
+        const rawSkillContent = fs.readFileSync(filePath, 'utf8');
+        validateSkillFrontmatter(rawSkillContent, relPath);
+      }
+
       syncPairs.push({
         sourcePath: filePath,
         targetPath: path.join(globalConfigDir, 'skills', relToSkills),
-        relPath: path.posix.join('skills', relToSkills),
+        relPath,
       });
     }
   }

@@ -42,7 +42,11 @@ import {
   sliceMaintainabilityTickets,
   formatMaintainabilityReport,
 } from './engine/maintainer.mjs';
-import { syncAssetsToGlobal } from './sync/asset-syncer.mjs';
+import {
+  parseYamlFrontmatter,
+  syncAssetsToGlobal,
+  validateSkillFrontmatter,
+} from './sync/asset-syncer.mjs';
 import { collectGitStatus } from './collectors/git-collector.mjs';
 import { collectGitHubStatus } from './collectors/gh-collector.mjs';
 import { collectLinearStatus, updateLinearCache } from './collectors/linear-collector.mjs';
@@ -63,7 +67,12 @@ import {
   collectSessionRetrospect,
   resolveMistakes,
 } from './collectors/retrospect-collector.mjs';
-import { promoteProposal, autoPromotePendingProposals } from './sync/promoter.mjs';
+import {
+  promoteProposal,
+  autoPromotePendingProposals,
+  resolveMarkdownPromotionContent,
+  resolveLessonPromotionContent,
+} from './sync/promoter.mjs';
 import {
   reduceStationSnapshot,
   renderBriefingMarkdown,
@@ -148,7 +157,9 @@ export {
   MODEL_BASE_EFFORTS,
   canAutoExecute,
   getDomainConfig,
+  parseYamlFrontmatter,
   syncAssetsToGlobal,
+  validateSkillFrontmatter,
   collectGitStatus,
   collectGitHubStatus,
   collectLinearStatus,
@@ -166,6 +177,8 @@ export {
   resolveMistakes,
   promoteProposal,
   autoPromotePendingProposals,
+  resolveMarkdownPromotionContent,
+  resolveLessonPromotionContent,
   reduceStationSnapshot,
   renderBriefingMarkdown,
   buildAutoDispatchQueue,
