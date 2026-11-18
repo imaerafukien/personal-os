@@ -53,12 +53,10 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
 6. **Fix regression**: identify changes made *in response to* earlier reviews or feedback. Re-run the journey walk on each one. Review fixes get less scrutiny than original code, and they can quietly undo the vision.
 7. **Environment fit**: is every new artifact placed, named, and configured where its runtime discovers and honors it (loader paths, discovery dirs, build inclusion, platform-specific behavior of new runtime surfaces)? For CSS grids/flex layouts with state modifiers (e.g., `.is-edit-mode`), confirm desktop multi-column track rules cannot out-specify mobile `@media` rules and verify responsive `minmax(0, 1fr)` / `box-sizing: border-box` parity across viewport sizes.
 8. **Numeric, Duration & Table Consistency Gate**: cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) strictly match rendered outputs (e.g., `~200m`, never `~20m` from naive single-token matching). Verify that duration calculations, unit conversions, and table column numbers align accurately with inputs, and that invalid CLI inputs exit non-zero with an actionable tooltip rather than silently falling back.
-9. **Maintainability, Docstrings & Anti-Spaghetti Gate**:
-   - Audit that docstrings (`/** ... */`), single-line comments (`// ...`), and blank lines are strictly excluded from executable code line calculations.
+9. **Maintainability, Deep Modules & Docstrings Gate (`codebase-design`)**:
+   - Audit module design using the `codebase-design` vocabulary (**module**, **interface**, **implementation**, **depth**, **seam**, **adapter**, **leverage**, **locality**). Flag shallow pass-through wrappers or leaky seams, and never penalize cohesive deep modules for file line count.
    - Verify every module header and function adheres to the Tiered Semantic Docstring Standard (`@purpose` mandatory; `@primitive`, `@invariant`, `@sideEffects`, `@whyNot` conditional).
-   - Enforce Two-Track Bounce Routing:
-     - **Track A (Missing Docstrings)**: Immediately bounce directly back to Stage 3 (`flash-implementer`) via `status: BOUNCED_TO_IMPLEMENTER` without Operator interruption.
-     - **Track B (>500 Code Lines)**: Files exceeding 500 executable code lines without prior operator approval trigger a bounce to `sous` (`status: SOFT_CAP_JUSTIFICATION_REQUIRED` / `GATE_2_TRADEOFF_SELECTION`).
+   - **Missing Docstrings Bounce Routing**: Immediately bounce missing `@purpose` docstrings directly back to Stage 3 (`flash-implementer`) via `status: BOUNCED_TO_IMPLEMENTER` without Operator interruption.
 
 **Blind dispatched passes (`mise dispatch`).** For large changes, split lenses across parallel blind worker dispatches via `node bin/mise.mjs dispatch --worker outcome-reviewer --intent "Blind fresh-eyes outcome lens pass (pro/high)"` (prefer dedicated pinned profiles over UI subagents): (1+6), (2+4), (3+7), (5). Each dispatched worker prompt contains **only**:
 - the verbatim anchor

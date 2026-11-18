@@ -1,18 +1,20 @@
 /**
  * @purpose Universal Maintainer Engine for personal-os and managed domains.
- *          Provides deterministic executable code line counting, project-wide maintainability audits,
+ *          Provides deterministic executable code line counting, project-wide semantic docstring audits,
  *          blast-radius-aware ticket slicing, and formatted Markdown reporting.
+ *          Numeric file line caps are retired in favor of `codebase-design` & `improve-codebase-architecture`
+ *          deep-module and seam governance.
  *
  * @primitive MaintainerAuditResult (Domain: OS)
  *
  * @invariant 1. Code lines measure executable statements only; docstrings, comments, and blank lines never penalize maintainability.
- * @invariant 2. Every file exceeding 500 executable code lines must be sliced into its own dedicated isolated refactor ticket.
+ * @invariant 2. Numeric file line caps are retired (`softCodeLineCap: null`) to prevent shallow module splitting and metric gaming.
  * @invariant 3. Batch documentation enrichment tickets must preserve 100% of runtime behavior.
  *
  * @sideEffects Pure calculation functions; auditProjectMaintainability reads files from disk without mutation.
  *
- * @whyNot Monolithic refactoring: Grouping multiple God-file decompositions into a single PR creates unreviewable
- *         blast radiuses and merge conflicts. Slicing by blast radius isolates risk while enabling rapid batch doc passes.
+ * @whyNot Numeric line caps: Enforcing a 500-line file cap causes agents to split cohesive deep modules into
+ *         shallow pass-through files with wide interfaces and poor locality.
  */
 
 import fs from 'node:fs';
@@ -224,8 +226,12 @@ export function countFileLinesAndDocstrings(content, options = {}) {
     }
   }
 
+  const cap =
+    options.softCodeLineCap !== undefined
+      ? options.softCodeLineCap
+      : MAINTAINABILITY_RULES.softCodeLineCap;
   const exceedsSoftCap =
-    codeLines > MAINTAINABILITY_RULES.softCodeLineCap && !hasSoftCapJustification;
+    typeof cap === 'number' && cap > 0 ? codeLines > cap && !hasSoftCapJustification : false;
 
   return {
     totalLines,
@@ -305,6 +311,11 @@ export function auditProjectMaintainability(projectPath, options = {}) {
     };
   }
 
+  const cap =
+    options.softCodeLineCap !== undefined
+      ? options.softCodeLineCap
+      : MAINTAINABILITY_RULES.softCodeLineCap;
+
   function processFile(filePath) {
     const relPath = path.relative(projectPath, filePath).replace(/\\/g, '/');
     let content;
@@ -315,7 +326,10 @@ export function auditProjectMaintainability(projectPath, options = {}) {
     }
 
     totalFiles++;
-    const metrics = countFileLinesAndDocstrings(content, { filePath: relPath });
+    const metrics = countFileLinesAndDocstrings(content, {
+      filePath: relPath,
+      softCodeLineCap: cap,
+    });
     totalCodeLines += metrics.codeLines;
     totalCommentAndDocLines += metrics.commentAndDocLines;
     totalBlankLines += metrics.blankLines;
@@ -323,13 +337,13 @@ export function auditProjectMaintainability(projectPath, options = {}) {
     let hasViolation = false;
     let hasGap = false;
 
-    if (metrics.exceedsSoftCap) {
+    if (metrics.exceedsSoftCap && typeof cap === 'number') {
       hasViolation = true;
       softCapViolations.push({
         filePath: relPath,
         codeLines: metrics.codeLines,
         totalLines: metrics.totalLines,
-        overage: metrics.codeLines - MAINTAINABILITY_RULES.softCodeLineCap,
+        overage: metrics.codeLines - cap,
         commentRatioPercent:
           metrics.totalLines > 0
             ? Number(((metrics.commentAndDocLines / metrics.totalLines) * 100).toFixed(1))

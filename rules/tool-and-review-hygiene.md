@@ -19,8 +19,10 @@
 ## 5. Custom Agent Frontmatter Tool Registry
 - In `agents/*.md`, `inheritMcp: true` automatically binds MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`). Never list `call_mcp_tool`, `list_resources`, or `read_resource` explicitly under the `tools:` YAML array, as `agy` rejects them with `unknown component: tool call_mcp_tool not found in registry`. Always verify changes to `agents/*.md` by running `agy --agent sous -p Reply`.
 
-## 6. Dispatched Job Continuity (`--resume`) & Background Task Hygiene
+## 6. Dispatched Job Continuity (`--resume`), Reactive Wakeup & Zero Polling Invariant
 - Prefer `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<rationale>"` (with `WaitMsBeforeAsync: 500` in `run_command` when running concurrently) over UI subagents so exact model and reasoning effort are enforced and logged.
+- **Strictly Zero Polling on Background Tasks (`WaitMsBeforeAsync: 500`)**: When a background `run_command` or `mise dispatch` is running, **NEVER** poll `.state/pipeline/` manifests, `.state/jobs/`, or `manage_task` in a loop. End your turn immediately with **zero tool calls** (`call no more tools`); the Antigravity reactive wakeup system automatically resumes `sous` the instant the background task finishes.
+- **Child Worker `WaitMsBeforeAsync` Rule**: Headless `agy.exe` worker processes dispatched via `mise dispatch` must pass `WaitMsBeforeAsync: 10000` (synchronous completion) for quick shell commands (`git diff`, `npm test`, `npm run check-all`) so `agy.exe` does not hang at `root agent idle; waiting for 1 background task(s) to finish` until the 10-minute subprocess timeout.
 - **Warm Worker Continuity (`--resume`)**: For follow-up fixes or visual polish on an active ticket (`AGE-29`, GitHub PRs) before Stage 6 merge, pass `--resume <jobId|conversationId>` to `mise dispatch` (which invokes `agy --conversation <id>`) so the worker preserves full implementation context without spawning a disconnected UI subagent.
 - Before ending a session or finishing a turn cleanly, inspect `manage_task({ Action: 'list' })` so no orphaned background tasks linger unintentionally.
 

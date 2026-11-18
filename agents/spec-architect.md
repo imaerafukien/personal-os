@@ -5,6 +5,7 @@ mainAgent: true
 subagent: true
 preloadSkills:
   - proposal-enrichment
+  - codebase-design
 model: pro
 # pinnedSlug: gemini-4-argon-high
 # targetEffort: high

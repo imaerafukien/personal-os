@@ -39,7 +39,7 @@ The specification must define:
 4. **Step-by-Step TDD Cases**: Specific unit and integration test assertions to write first.
 5. **Feature Flag / Shadow Mode**: Precise configuration key and rollout condition.
 6. **Verification Recipe**: Explicit command line to verify green status (e.g. `npm run check-all && npm run build`).
-7. **500 Executable Code-Line Soft Cap Matrix**: Estimate `codeLines` per file (excluding comments, docstrings, and blank lines). Any file exceeding 500 code lines must provide an explicit cohesive deep module justification or define submodule decomposition; otherwise flag `hasTradeoffs: true` for `GATE_2_TRADEOFF_SELECTION`.
+7. **Deep Module & Seam Design (`codebase-design`)**: Design modules with small, simple **interfaces** that hide substantial internal **implementation** at clean **seams**, maximizing **leverage** and **locality**. Do **not** enforce numeric file line caps (`500L`) or split cohesive logic into shallow pass-through files; flag `hasTradeoffs: true` for `GATE_2_TRADEOFF_SELECTION` only when genuine architectural seam or data-model trade-offs exist (use `DESIGN-IT-TWICE.md` when comparing competing interface shapes).
 8. **Tiered Semantic Docstrings**: Require `@purpose` on every module header and function, with conditional `@primitive`, `@invariant`, `@sideEffects`, and `@whyNot` tags.
 
 ---

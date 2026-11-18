@@ -5,6 +5,7 @@ mainAgent: true
 subagent: true
 preloadSkills:
   - spec-implementation
+  - codebase-design
   - un-spaghetti
 model: pro
 # pinnedSlug: gemini-4-argon-high

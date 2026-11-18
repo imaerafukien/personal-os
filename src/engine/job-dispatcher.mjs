@@ -332,7 +332,9 @@ export function dispatchWorkerJob({
 
   const jobsDir = path.join(stateDir, 'jobs');
   fs.mkdirSync(jobsDir, { recursive: true });
-  fs.writeFileSync(path.join(jobsDir, `${jobId}.json`), JSON.stringify({ ...baseJob, status: 'RUNNING' }, null, 2), 'utf8');
+  const runningJob = { ...baseJob, status: 'RUNNING' };
+  fs.writeFileSync(path.join(jobsDir, `${jobId}.json`), JSON.stringify(runningJob, null, 2), 'utf8');
+  updateJobsLedger(stateDir, runningJob);
 
   const fallbackChainTried = [];
   let fallbackTriggered = false;
@@ -349,10 +351,11 @@ export function dispatchWorkerJob({
     if (fallbackChainTried.length > 1) fallbackTriggered = true;
 
     try {
+      const effectivePrompt = `${prompt}\n\n[EXECUTION HYGIENE: For fast shell commands like git status, git diff, npm test, or npm run check-all, always pass WaitMsBeforeAsync: 10000 so commands complete synchronously instead of lingering as background tasks.]`;
       const args = [
         '--agent', workerId,
         ...(plan.resumedConversationId ? ['--conversation', plan.resumedConversationId] : []),
-        '--prompt', prompt,
+        '--prompt', effectivePrompt,
         '--model', candidate.baseSlug,
         '--effort', candidate.effort,
         '--add-dir', workspaceDir,

@@ -159,6 +159,28 @@ export function resolveMistakes(
   return current;
 }
 
+export function loadDispatchedJobMatchers(stateDir) {
+  const conversationIds = new Set();
+  const promptPrefixes = [];
+  if (!stateDir) return { conversationIds, promptPrefixes };
+  const jobsDir = path.join(stateDir, 'jobs');
+  if (!fs.existsSync(jobsDir)) return { conversationIds, promptPrefixes };
+  try {
+    const files = fs.readdirSync(jobsDir).filter((f) => f.endsWith('.json'));
+    for (const file of files) {
+      try {
+        const job = JSON.parse(fs.readFileSync(path.join(jobsDir, file), 'utf8'));
+        if (job?.conversationId) conversationIds.add(job.conversationId);
+        if (job?.resumedConversationId) conversationIds.add(job.resumedConversationId);
+        if (typeof job?.prompt === 'string' && job.prompt.trim().length >= 24) {
+          promptPrefixes.push(job.prompt.trim().replace(/\s+/g, ' ').slice(0, 120));
+        }
+      } catch {}
+    }
+  } catch {}
+  return { conversationIds, promptPrefixes };
+}
+
 export function collectSessionRetrospect({
   brainDir = null,
   brainDirs = null,
@@ -170,6 +192,7 @@ export function collectSessionRetrospect({
   const ackFilePath = stateDir ? path.join(stateDir, 'retrospect-ack.json') : null;
   const ackedIds = loadAcknowledgedIds(ackFilePath);
   const resolvedMap = loadResolvedMistakes(stateDir).resolved || {};
+  const dispatchedMatchers = loadDispatchedJobMatchers(stateDir);
 
   const signalsByKind = {
     CORRECTION: [],
@@ -246,14 +269,23 @@ export function collectSessionRetrospect({
     let sessionErrors = 0;
     const sessionErrorRecords = [];
 
-    // Pre-check for human turns
-    for (const step of steps) {
-      const isUserTurn = step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT';
-      if (isUserTurn && step.content) {
-        const clean = stripPromptEnvelopes(step.content);
-        if (clean && !isIgnoredUserPrompt(clean)) {
-          hasHumanInput = true;
-          break;
+    // Pre-check for human turns (excluding headless mise dispatch worker prompts)
+    const isKnownDispatchedConversation = dispatchedMatchers.conversationIds.has(session.id);
+    if (!isKnownDispatchedConversation) {
+      for (const step of steps) {
+        const isUserTurn = step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT';
+        if (isUserTurn && step.content) {
+          const clean = stripPromptEnvelopes(step.content);
+          if (clean && !isIgnoredUserPrompt(clean)) {
+            const normClean = clean.replace(/\s+/g, ' ');
+            const isDispatchedPrompt = dispatchedMatchers.promptPrefixes.some((prefix) =>
+              normClean.startsWith(prefix)
+            );
+            if (!isDispatchedPrompt) {
+              hasHumanInput = true;
+              break;
+            }
+          }
         }
       }
     }
@@ -295,7 +327,7 @@ export function collectSessionRetrospect({
       }
 
       const isUserTurn = step.source === 'USER_EXPLICIT' || step.type === 'USER_INPUT';
-      if (!isUserTurn) continue;
+      if (!isUserTurn || sessionRole === 'subagent') continue;
 
       const cleanText = stripPromptEnvelopes(step.content);
       if (!cleanText) continue;

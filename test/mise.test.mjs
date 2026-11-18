@@ -1545,6 +1545,8 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'codebase-design',
+      'improve-codebase-architecture',
       'un-spaghetti',
     ]);
 
@@ -3336,7 +3338,7 @@ describe('Deterministic Code-Line Counter (countFileLinesAndDocstrings)', () => 
     assert.equal(metrics.exceedsSoftCap, false);
   });
 
-  it('flags files with >500 executable code lines', () => {
+  it('retires default numeric softCodeLineCap while supporting opt-in softCodeLineCap parameter', () => {
     const lines = [];
     for (let i = 0; i < 20; i++) {
       lines.push(`// Comment line ${i}`);
@@ -3346,10 +3348,13 @@ describe('Deterministic Code-Line Counter (countFileLinesAndDocstrings)', () => 
     }
 
     const content = lines.join('\n');
-    const metrics = countFileLinesAndDocstrings(content);
-    assert.equal(metrics.codeLines, 520);
-    assert.equal(metrics.commentAndDocLines, 20);
-    assert.equal(metrics.exceedsSoftCap, true);
+    const defaultMetrics = countFileLinesAndDocstrings(content);
+    assert.equal(defaultMetrics.codeLines, 520);
+    assert.equal(defaultMetrics.commentAndDocLines, 20);
+    assert.equal(defaultMetrics.exceedsSoftCap, false);
+
+    const optInMetrics = countFileLinesAndDocstrings(content, { softCodeLineCap: 500 });
+    assert.equal(optInMetrics.exceedsSoftCap, true);
   });
 
   it('detects module docstrings and exported symbol docstring gaps', () => {
@@ -3423,9 +3428,7 @@ describe('Project Maintainability Audit & Work Slicing', () => {
 
     const auditResult = auditProjectMaintainability(tempDir, { domainId: 'TEST' });
     assert.equal(auditResult.totalFiles, 3);
-    assert.equal(auditResult.softCapViolations.length, 1);
-    assert.equal(auditResult.softCapViolations[0].filePath, 'oversized.mjs');
-    assert.equal(auditResult.softCapViolations[0].codeLines > 500, true);
+    assert.equal(auditResult.softCapViolations.length, 0);
     assert.equal(auditResult.docstringGaps.length >= 1, true);
     const undocGap = auditResult.docstringGaps.find((g) => g.filePath === 'undoc.mjs');
     assert.ok(undocGap);
@@ -3528,7 +3531,10 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
       'gemini-4-hydrogen',
     ]);
     assert.ok(MAINTAINABILITY_RULES);
-    assert.equal(MAINTAINABILITY_RULES.softCodeLineCap, 500);
+    assert.equal(MAINTAINABILITY_RULES.softCodeLineCap, null);
+    assert.equal(MAINTAINABILITY_RULES.designPhilosophy, 'deep-modules-and-seams');
+    assert.equal(MAINTAINABILITY_RULES.vocabularySkill, 'codebase-design');
+    assert.equal(MAINTAINABILITY_RULES.architectureReviewSkill, 'improve-codebase-architecture');
     assert.deepEqual(MAINTAINABILITY_RULES.tieredDocstrings.mandatory, ['@purpose']);
   });
 
@@ -4088,6 +4094,10 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
   });
 
   it('proves all 13 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
     const workerKeys = Object.keys(WORKER_REGISTRY);
     assert.equal(workerKeys.length, 13);
 
@@ -4095,7 +4105,7 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
       const def = WORKER_REGISTRY[key];
       assert.ok(Array.isArray(def.preloadSkills), `Worker ${key} must declare preloadSkills array`);
 
-      const agentPath = path.join(process.cwd(), 'agents', `${key}.md`);
+      const agentPath = path.join(repoRoot, 'agents', `${key}.md`);
       assert.equal(fs.existsSync(agentPath), true, `agents/${key}.md must exist`);
       const content = fs.readFileSync(agentPath, 'utf8');
 

@@ -117,7 +117,7 @@ Each domain operates with isolated standards and verification gates:
 
 ### 7. Dispatched Job Continuity, Warm Resume & Task Hygiene
 Because all delegated workers run via `mise dispatch`, every job records its `conversationId`, `intent`, and `executedSlug` under `.state/jobs/<jobId>.json`:
-- **One-Shot Research/Review Jobs (`context-enricher`, `spec-architect`, `outcome-reviewer`, `app-verifier`)**: Spawn asynchronously (`WaitMsBeforeAsync: 500`), verify their completion output, and stamp verdicts via `node bin/mise.mjs job --id <jobId> --verdict <PASS|FAIL|BOUNCED>`.
+- **One-Shot Research/Review Jobs (`context-enricher`, `spec-architect`, `outcome-reviewer`, `app-verifier`)**: Spawn asynchronously (`WaitMsBeforeAsync: 500`), **immediately end the turn with zero further tool calls** (never poll `.state/pipeline/` or `.state/jobs/` in a loop; rely strictly on Antigravity reactive wakeup when the background task finishes), verify their completion output, and stamp verdicts via `node bin/mise.mjs job --id <jobId> --verdict <PASS|FAIL|BOUNCED>`.
 - **Warm Implementer Continuity (`flash-implementer` / `hydrogen-xhigh-implementer`)**: Retain the Stage 3 `jobId` until Stage 6 Release (`MERGED`). For follow-up fixes or visual polish items, resume the exact same worker context intentionally with `node bin/mise.mjs dispatch --worker <id> --resume <jobId> --intent "<follow-up rationale>" --prompt "<fix instructions>"` (`agy --conversation`).
 
 ### 8. Session Closeout Protocol (`mise` Wrap-Up)

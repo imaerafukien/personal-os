@@ -289,7 +289,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'depth',
     stageId: 'STAGE_2_SPEC',
     isBackground: true,
-    preloadSkills: Object.freeze(['proposal-enrichment']),
+    preloadSkills: Object.freeze(['proposal-enrichment', 'codebase-design']),
   }),
   'flash-implementer': Object.freeze({
     id: 'flash-implementer',
@@ -337,7 +337,7 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'depth',
     stageId: null,
     isBackground: true,
-    preloadSkills: Object.freeze(['spec-implementation', 'un-spaghetti']),
+    preloadSkills: Object.freeze(['spec-implementation', 'codebase-design', 'un-spaghetti']),
   }),
   'flash-scanner': Object.freeze({
     id: 'flash-scanner',
@@ -377,7 +377,7 @@ export const WORKER_REGISTRY = Object.freeze({
   }),
   maintainer: Object.freeze({
     id: 'maintainer',
-    role: 'Universal Codebase Maintainer, Primitive Evolution Architect, and Anti-Spaghetti Auditor',
+    role: 'Universal Codebase Maintainer, Deep-Module Architect, and Anti-Spaghetti Auditor',
     modelTier: 'pro',
     modelFamily: 'pro',
     targetEffort: 'medium',
@@ -385,7 +385,11 @@ export const WORKER_REGISTRY = Object.freeze({
     rolePool: 'maintainer',
     stageId: null,
     isBackground: true,
-    preloadSkills: Object.freeze(['un-spaghetti']),
+    preloadSkills: Object.freeze([
+      'codebase-design',
+      'improve-codebase-architecture',
+      'un-spaghetti',
+    ]),
   }),
   'hydrogen-xhigh-implementer': Object.freeze({
     id: 'hydrogen-xhigh-implementer',
@@ -443,7 +447,10 @@ export const WORKER_POOL = WORKER_REGISTRY;
 export const ROLE_MODEL_POOLS = DEFAULT_ROLE_POOLS;
 
 export const MAINTAINABILITY_RULES = Object.freeze({
-  softCodeLineCap: 500,
+  softCodeLineCap: null,
+  designPhilosophy: 'deep-modules-and-seams',
+  vocabularySkill: 'codebase-design',
+  architectureReviewSkill: 'improve-codebase-architecture',
   tieredDocstrings: Object.freeze({
     mandatory: Object.freeze(['@purpose']),
     conditional: Object.freeze(['@primitive', '@invariant', '@sideEffects', '@whyNot']),
@@ -452,6 +459,7 @@ export const MAINTAINABILITY_RULES = Object.freeze({
     'boolean-mode-flag-proliferation',
     'dual-legacy-modern-drift',
     'silent-error-swallowing',
+    'shallow-pass-through-wrappers',
   ]),
 });
 
@@ -478,6 +486,8 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'codebase-design',
+      'improve-codebase-architecture',
       'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['CONTRIBUTING.md', 'SPECS.md', 'README.md', 'firestore.rules']),
@@ -507,6 +517,8 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'codebase-design',
+      'improve-codebase-architecture',
       'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['GDD.md', 'CONTRIBUTING.md', 'README.md']),
@@ -535,6 +547,8 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'codebase-design',
+      'improve-codebase-architecture',
       'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['RUBRIC.md', 'README.md']),
@@ -564,6 +578,8 @@ export const DOMAIN_REGISTRY = Object.freeze({
       'outcome-review',
       'app-verification',
       'progressive-release',
+      'codebase-design',
+      'improve-codebase-architecture',
       'un-spaghetti',
     ]),
     standardsFiles: Object.freeze(['VALIDATION.md', 'README.md']),
