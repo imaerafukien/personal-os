@@ -23,6 +23,7 @@ flowchart TD
 
 ### 1. High-Level Governance & Blast Radius Control
 Direct, ungated deployments to production branches (`main`) are strictly prohibited in `personal-os`.
+- **Mandatory Pre-Build & Pre-Deploy Lesson + Script Gate**: Before executing **any** build or deployment in a domain, the operator/agent **MUST** read `lessons/<DOMAIN>.md` in `personal-os` and use the repository's canonical deployment script if present (for `EXP`, always execute `.\deploy.ps1 -Environment staging` or `.\deploy.ps1 -Environment prod`; **never** run raw `npm run build && npx firebase deploy`, which skips Cloud Run MCP and risks baking `.env.local` emulator settings into `dist/`).
 - **User-Facing Blast Radius**: User-facing domains (`EXP`, `GAME`, `BIZ`) affect live users and financial/database records.
 - **The L4 Human Gate**: Releasing to production requires explicit executive authorization from the human operator.
 - **Dark Launch Discipline**: Code merged into `main` must initially run dormant behind a feature flag or in shadow calculation mode, ensuring an immediate rollback path if edge-case regressions occur.
@@ -32,14 +33,15 @@ Direct, ungated deployments to production branches (`main`) are strictly prohibi
 ### 2. The 5-Step Progressive Release Sequence
 
 #### Step 1: Merge & Deploy to Staging
-1. Merge the verified topic branch into the `staging` branch:
+1. Read `lessons/<DOMAIN>.md` in `personal-os` and confirm the domain's canonical deployment script and environment invariants before building or deploying.
+2. Merge the verified topic branch into the `staging` branch:
    ```bash
    git checkout staging && git pull origin staging
    git merge marvenpmanzano/age-<ticket>-<slug> --ff-only
    git push origin staging
    ```
-2. Trigger the automated staging build and preview deployment.
-3. Confirm that Stage 5 Visual Verification Proof comments and links are posted on both the Pull Request and the linked GitHub Issue (`mise publish-proof`). If visual proof is missing for UI changes, block progression until `app-verifier` attaches evidence.
+3. Trigger the staging build and deployment via the repository's canonical deployment script if present (for `EXP`, run `.\deploy.ps1 -Environment staging` — never raw `npm run build && npx firebase deploy`).
+4. Confirm that Stage 5 Visual Verification Proof comments and links are posted on both the Pull Request and the linked GitHub Issue (`mise publish-proof`). If visual proof is missing for UI changes, block progression until `app-verifier` attaches evidence.
 
 #### Step 2: CI/CD Observation & Log Inspection
 1. Confirm automated CI checks pass completely on `staging`.
@@ -55,7 +57,7 @@ Direct, ungated deployments to production branches (`main`) are strictly prohibi
 
 #### Step 4: Dark Launch to Production
 1. Confirm visual verification proof comment and screenshot links are verified on PR and linked GitHub Issue.
-2. Squash-and-merge into `main` with the feature flag initially disabled.
+2. Re-verify `lessons/<DOMAIN>.md` pre-deploy invariants, squash-and-merge into `main` with the feature flag initially disabled, and run the repository's canonical production deployment script if present (for `EXP`, execute `.\deploy.ps1 -Environment prod` — never raw `npm run build && npx firebase deploy`).
 3. Verify production build succeeds and the existing application remains 100% functional (zero downtime).
 
 #### Step 5: Live Verification & Feature Flag Enablement
@@ -72,6 +74,7 @@ The worker writes `.state/pipeline/<ticketId>/06-release-checklist.md`:
 # Progressive Release Checklist: <Ticket ID> - <Title>
 
 ## 1. Staging Verification
+- [x] Read `lessons/<DOMAIN>.md` and executed canonical deployment script (for `EXP`: `.\deploy.ps1 -Environment staging`).
 - [x] Merged to `staging` (Commit: `abcdef1`).
 - [x] Automated CI/CD build: Succeeded.
 - [x] Staging URL smoke test: Healthy.
@@ -84,6 +87,7 @@ The worker writes `.state/pipeline/<ticketId>/06-release-checklist.md`:
 
 ## 3. Production Deployment Plan
 - Target Branch: `main`
+- Canonical Production Deploy Command: Use repository deploy script if present (for `EXP`: `.\deploy.ps1 -Environment prod`; never raw `npm run build && npx firebase deploy`).
 - Rollback Command: `git revert HEAD` or toggle feature flag to `false`.
 
 ## 4. Executive Sign-Off

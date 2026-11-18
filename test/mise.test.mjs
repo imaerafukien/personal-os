@@ -1555,6 +1555,170 @@ describe('Closed-Loop Retrospect and Mistake-Learning Invariants', () => {
     }
   });
 
+  it('promoteProposal with kind lesson appends to existing lessons/EXP.md without clobbering and stays idempotent', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'lesson-append-'));
+    try {
+      const stateDir = path.join(tempRepo, '.state');
+      const lessonPath = path.join(tempRepo, 'lessons', 'EXP.md');
+      fs.mkdirSync(path.dirname(lessonPath), { recursive: true });
+      const initialContent = [
+        '# EXP Domain Technical Lessons & Invariants',
+        '',
+        '## 1. Leaf-Account Default Invariant',
+        '',
+        'Only leaf accounts may be marked default.',
+        '',
+      ].join('\n');
+      fs.writeFileSync(lessonPath, initialContent, 'utf8');
+
+      // 1. Appends plain body under ## <title> when lesson is new
+      writeWorkerReport({
+        stateDir,
+        workerId: 'pro-coder',
+        domainId: 'EXP',
+        summary: 'Add deploy script lesson',
+        proposals: [
+          {
+            id: 'prop-lesson-deploy',
+            kind: 'lesson',
+            title: 'Staging Deploy Script Invariant',
+            target: 'lessons/EXP.md',
+            content: 'Always execute .\\deploy.ps1 -Environment staging before hosting.',
+          },
+        ],
+      });
+
+      const appendRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-lesson-deploy',
+        verifyTests: false,
+      });
+      assert.equal(appendRes.promoted, true);
+
+      const afterAppend = fs.readFileSync(lessonPath, 'utf8');
+      assert.equal(afterAppend.includes('## 1. Leaf-Account Default Invariant'), true);
+      assert.equal(afterAppend.includes('Only leaf accounts may be marked default.'), true);
+      assert.equal(
+        afterAppend.includes(
+          '\n---\n\n## Staging Deploy Script Invariant\n\nAlways execute .\\deploy.ps1 -Environment staging before hosting.\n'
+        ),
+        true
+      );
+
+      // 2. Appends section directly when proposal content already starts with '## '
+      writeWorkerReport({
+        stateDir,
+        workerId: 'pro-coder',
+        domainId: 'EXP',
+        summary: 'Add grid budget lesson with heading',
+        proposals: [
+          {
+            id: 'prop-lesson-grid',
+            kind: 'lesson',
+            title: 'Desktop CSS Grid Min-Track Sum',
+            target: 'lessons/EXP.md',
+            content:
+              '## 7. Desktop CSS Grid Min-Track Sum\n\nTrack minimums plus gaps must remain <= 1062px.',
+          },
+        ],
+      });
+
+      const headingRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-lesson-grid',
+        verifyTests: false,
+      });
+      assert.equal(headingRes.promoted, true);
+
+      const afterHeadingAppend = fs.readFileSync(lessonPath, 'utf8');
+      assert.equal(afterHeadingAppend.includes('## 1. Leaf-Account Default Invariant'), true);
+      assert.equal(afterHeadingAppend.includes('## Staging Deploy Script Invariant'), true);
+      assert.equal(
+        afterHeadingAppend.includes(
+          '## 7. Desktop CSS Grid Min-Track Sum\n\nTrack minimums plus gaps must remain <= 1062px.\n'
+        ),
+        true
+      );
+      assert.equal(
+        afterHeadingAppend.includes('## Desktop CSS Grid Min-Track Sum\n\n## 7.'),
+        false
+      );
+
+      // 3. Stays idempotent when matching content or title (case-insensitive) already exists
+      writeWorkerReport({
+        stateDir,
+        workerId: 'self-healer',
+        domainId: 'EXP',
+        summary: 'Duplicate lesson checks',
+        proposals: [
+          {
+            id: 'prop-lesson-dup-content',
+            kind: 'lesson',
+            title: 'Unrelated New Title',
+            target: 'lessons/EXP.md',
+            content: 'Always execute .\\deploy.ps1 -Environment staging before hosting.',
+          },
+          {
+            id: 'prop-lesson-dup-title',
+            kind: 'lesson',
+            title: 'leaf-account default invariant',
+            target: 'lessons/EXP.md',
+            content: 'Different phrasing for existing lesson title.',
+          },
+        ],
+      });
+
+      const dupContentRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-lesson-dup-content',
+        verifyTests: false,
+      });
+      assert.equal(dupContentRes.promoted, true);
+      assert.equal(fs.readFileSync(lessonPath, 'utf8'), afterHeadingAppend);
+
+      const dupTitleRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-lesson-dup-title',
+        verifyTests: false,
+      });
+      assert.equal(dupTitleRes.promoted, true);
+      assert.equal(fs.readFileSync(lessonPath, 'utf8'), afterHeadingAppend);
+
+      // 4. Full superset update starting with '# ' that contains previousContent applies cleanly
+      const fullSuperset = `${afterHeadingAppend.trimEnd()}\n\n---\n\n## 8. Superset Addition\n\nAppended via full document.\n`;
+      writeWorkerReport({
+        stateDir,
+        workerId: 'pro-coder',
+        domainId: 'EXP',
+        summary: 'Full document superset update',
+        proposals: [
+          {
+            id: 'prop-lesson-superset',
+            kind: 'lesson',
+            title: 'EXP Domain Technical Lessons & Invariants',
+            target: 'lessons/EXP.md',
+            content: fullSuperset,
+          },
+        ],
+      });
+
+      const supersetRes = promoteProposal({
+        repoRoot: tempRepo,
+        stateDir,
+        proposalId: 'prop-lesson-superset',
+        verifyTests: false,
+      });
+      assert.equal(supersetRes.promoted, true);
+      assert.equal(fs.readFileSync(lessonPath, 'utf8'), fullSuperset);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
   it('verifies lessons/EXP.md exists in repository with real domain lessons', () => {
     const repoRoot = path.resolve(
       path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),

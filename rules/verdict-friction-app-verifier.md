@@ -1,0 +1,2 @@
+Self-healing report for job job-1795009996764-app-verifier-52ec12 with non-passing verdict: BOUNCED. Notes: Stage 5 bounced on AddTransactionModal.css:108 13px desktop Create Mode grid track sum overflow (1074.8px > 1062px)
+Job: job-1795009996764-app-verifier-52ec12

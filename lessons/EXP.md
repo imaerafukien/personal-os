@@ -82,3 +82,15 @@ Modals and forms that share desktop grid markup with state modifiers (such as `.
 - **CSS Specificity Parity**: Scope multi-column desktop CSS Grid rules inside `@media (min-width: 961px)` (or override identical modifier specificity inside every breakpoint) and use `minmax(0, 1fr)` track sizing plus `width: 100%; max-width: 100%; box-sizing: border-box;` on mobile modals (never `width: 100vw` inside padded overlays).
 - **Create + Edit State Matrix**: Always test both Create (`Add`) and Edit (`Edit`) modal states across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`).
 - **Programmatic DOM Overflow Telemetry**: Every Stage 5 verification run must assert `document.documentElement.scrollWidth <= window.innerWidth + 1` and verify via `getBoundingClientRect()` that zero controls escape their parent card/modal container before marking any UI check passing.
+
+---
+
+## 7. Desktop CSS Grid Min-Track Sum & SOA Badge Containment Invariant
+
+### High Level Context
+Expanding column minimums inside desktop CSS Grid modals or rendering long transfer/category badge labels inside fixed-width ledger tables can silently push controls past container boundaries (for example, Create Mode grid tracks overflowing the `1062px` inner modal width, or unbounded badges widening Statement of Accounts columns).
+
+### Technical Specifics & Domain Invariant
+- **Desktop Grid Min-Track Budget (`<= 1062px`)**: Inside `@media (min-width: 961px)` in `src/components/AddTransactionModal.css`, `.batch-tx-row` column track minimums plus `gap` totals (`7 * 0.65rem = 72.8px` across 8 Create Mode columns) must remain `<= 1062px` (`modal-content.batch-modal-content` inner width, enforced by **Test 9** in `test/modalCssLayout.test.mjs`).
+- **SOA Badge & Wrapper Containment**: Inside `src/components/SheetLedger.css`, `.account-badge` and `.category-badge` inside `SheetLedger` must keep `max-width: 100%` (with ellipsis truncation) alongside `.sheet-grid-wrapper` (`position: relative`), `.sheet-sr-only` (`left: 0`), and `.sheet-table` (`table-layout: fixed`) so long labels truncate cleanly within their column bounds (enforced by **Test 8** in `test/modalCssLayout.test.mjs`).
+

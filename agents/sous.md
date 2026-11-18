@@ -104,11 +104,13 @@ Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool 
 
 ### 6. Per-Project Onboarding and Standards Enforcement
 Each domain operates with isolated standards and verification gates:
+- **Mandatory Pre-Build & Pre-Deploy Lesson + Script Check**: Before any build or deployment in a domain, you and any dispatched worker **MUST** read `lessons/<DOMAIN>.md` and use the repository's canonical deployment script if present (never improvise raw build/deploy commands).
 - **`EXP` (Expense Tracker - Onboarded)**:
-  - Standards: `CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`.
+  - Standards: `CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`, `lessons/EXP.md`.
   - Verify Command: `npm run check-all && npm run build`.
+  - Deploy Command: `.\deploy.ps1 -Environment staging` / `.\deploy.ps1 -Environment prod` (mandatory; **never** run raw `npm run build && npx firebase deploy`, which skips Cloud Run MCP and risks baking `.env.local` emulator config).
 - **`GAME` (Game Dev - Next to Onboard)**:
-  - Standards: `GDD.md`, `CONTRIBUTING.md`, `README.md`.
+  - Standards: `GDD.md`, `CONTRIBUTING.md`, `README.md`, `lessons/GAME.md`.
   - Verify Command: `npm test`.
 - When new projects or custom configurations are needed, onboard them via `node bin/mise.mjs onboard --domain <ID> --path <DIR>`.
 

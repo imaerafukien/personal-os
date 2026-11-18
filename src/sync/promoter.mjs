@@ -1,3 +1,10 @@
+/**
+ * @purpose Atomically promotes validated worker report proposals into repository assets, lessons, and code with verification rollback.
+ * @invariant Lesson promotions against existing files append new sections idempotently without overwriting prior invariants unless a full "# " superset embeds previousContent.
+ * @sideEffects Writes repository target files, updates or archives .state/reports JSON, optionally creates git branches/PRs, and syncs assets to globalConfigDir.
+ * @whyNot Directly overwriting lessons/<DOMAIN>.md destroys accumulated domain invariants whenever single-lesson proposals are promoted.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -6,6 +13,9 @@ import { ingestWorkerReports, validateProposalTarget } from '../collectors/repor
 import { resolveMistakes } from '../collectors/retrospect-collector.mjs';
 import { syncAssetsToGlobal } from './asset-syncer.mjs';
 
+/**
+ * @purpose Execute synchronous child commands with captured UTF-8 output for verification and git steps.
+ */
 function defaultExecFn(command, args, options = {}) {
   return execFileSync(command, args, {
     encoding: 'utf8',
@@ -15,6 +25,9 @@ function defaultExecFn(command, args, options = {}) {
   });
 }
 
+/**
+ * @purpose Run the repository unit test suite to verify code or guarded proposal promotions.
+ */
 function defaultVerifyFn(repoRoot, execFn = defaultExecFn) {
   execFn(process.execPath, ['--test', 'test/mise.test.mjs'], {
     cwd: repoRoot,
@@ -22,12 +35,61 @@ function defaultVerifyFn(repoRoot, execFn = defaultExecFn) {
   });
 }
 
+/**
+ * @purpose Persist JSON files safely via a temporary sibling file and atomic rename.
+ */
 function writeJsonAtomically(filePath, data) {
   const tempPath = `${filePath}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tempPath, filePath);
 }
 
+/**
+ * @purpose Merge an incoming lesson proposal into an existing lessons/<DOMAIN>.md document without clobbering prior sections.
+ * @invariant Preserves existing content verbatim when matching content or title already exists, unless a full "# " superset embeds previousContent.
+ */
+function resolveLessonPromotionContent(proposal, previousContent) {
+  const trimmedProposal = (proposal.content || '').trim();
+  const trimmedTitle = typeof proposal.title === 'string' ? proposal.title.trim() : '';
+
+  const normalizedPrevious = previousContent.replace(/\r\n/g, '\n');
+  const normalizedProposal = trimmedProposal.replace(/\r\n/g, '\n');
+  const normalizedPreviousTrimmed = normalizedPrevious.trim();
+
+  const isFullSuperset =
+    trimmedProposal.startsWith('# ') &&
+    normalizedPreviousTrimmed.length > 0 &&
+    (proposal.content.includes(previousContent) ||
+      normalizedProposal.includes(normalizedPreviousTrimmed));
+
+  if (isFullSuperset) {
+    return proposal.content;
+  }
+
+  const alreadyContainsContent =
+    normalizedProposal.length > 0 &&
+    (previousContent.includes(trimmedProposal) ||
+      normalizedPrevious.includes(normalizedProposal));
+  const alreadyContainsTitle =
+    trimmedTitle.length > 0 &&
+    normalizedPrevious.toLowerCase().includes(trimmedTitle.toLowerCase());
+
+  if (alreadyContainsContent || alreadyContainsTitle) {
+    return previousContent;
+  }
+
+  const section = trimmedProposal.startsWith('## ')
+    ? trimmedProposal
+    : `## ${trimmedTitle}\n\n${trimmedProposal}`;
+
+  return `${previousContent.trimEnd()}\n\n---\n\n${section}\n`;
+}
+
+/**
+ * @purpose Promote a single pending worker proposal into the repository with boundary validation, verification rollback, and archive bookkeeping.
+ * @invariant Target paths cannot escape repoRoot; existing lesson targets append idempotently instead of being clobbered.
+ * @sideEffects Writes resolvedTarget, updates report state/archives, resolves linked mistakes, and optionally commits/pushes a branch PR.
+ */
 export function promoteProposal({
   repoRoot = process.cwd(),
   stateDir = path.join(process.cwd(), '.state'),
@@ -71,10 +133,14 @@ export function promoteProposal({
 
   const hadPreviousTarget = fs.existsSync(resolvedTarget);
   const previousContent = hadPreviousTarget ? fs.readFileSync(resolvedTarget, 'utf8') : null;
+  const contentToWrite =
+    proposal.kind === 'lesson' && hadPreviousTarget
+      ? resolveLessonPromotionContent(proposal, previousContent)
+      : proposal.content;
 
   fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
   const tempTarget = `${resolvedTarget}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tempTarget, proposal.content, 'utf8');
+  fs.writeFileSync(tempTarget, contentToWrite, 'utf8');
   fs.renameSync(tempTarget, resolvedTarget);
 
   const shouldVerifyTests =
@@ -202,6 +268,10 @@ export function promoteProposal({
   };
 }
 
+/**
+ * @purpose Batch-promote all eligible pending worker proposals and sync promoted assets globally.
+ * @sideEffects Promotes safe config/lesson proposals (and code when includeCode/autoApply is set) and syncs to globalConfigDir when at least one succeeds.
+ */
 export function autoPromotePendingProposals({
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
