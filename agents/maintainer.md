@@ -10,6 +10,8 @@ preloadSkills:
 model: pro
 # pinnedSlug: claude-opus-5-5-medium
 # targetEffort: medium
+# activeSlug: gemini-4-argon-medium
+# fallbackReason: Fallback to gemini-4-argon (priority 1)
 # fallback: gemini-4-argon-medium -> gemini-4-hydrogen-xhigh
 inheritCustomizations: true
 inheritMcp: true

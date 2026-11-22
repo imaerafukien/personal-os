@@ -105,3 +105,27 @@ In buildAccountSelectOptions (src/utils/accountHierarchy.ts:233,259), prefix Liq
 ## Windows Mobile Emulate and Multi-Timezone Clock Verification Invariant
 
 On Windows Chrome DevTools MCP, resize_page clamps viewport width near 500px; always use emulate(viewport='390x844x2,mobile,touch') for 390x844 mobile verification and clear via emulate() + resize_page(1440, 900) before desktop capture. For non-local timezone boundary testing (e.g., UTC midnight rollover), pair live local runtime verification with TZ/injected-Date unit tests in test/accountingPeriod.test.mjs.
+
+---
+
+## Vertical Modal Overflow and Combobox Popover Containment Gate
+
+Modals containing Combobox dropdowns must scroll on the overlay (.inv-modal-overlay overflow-y: auto) with overflow: visible and margin: auto on the modal card (matching AddTransactionModal.css), and mobile @media (max-width: 540px) padding/gaps must fit modal action buttons cleanly above MobileBottomNav (y < 780px on 390x844). Stage 5 DOM telemetry must assert vertical unclipped submit buttons (submitRect.bottom <= modalRect.bottom) and unclipped open [role='listbox'] popovers in addition to horizontal bounds.
+
+---
+
+## Direct Production Rollout After Stage 5 Verification Gate
+
+For EXP (small active user base), rely primarily on the Stage 5 multi-source live verification gate (Firebase Emulators + Chrome DevTools Desktop/Tablet/Mobile + programmatic DOM telemetry) rather than mandatory Staging deploys. At L4_PRODUCTION_RELEASE_GATE, default directly to squash-merging verified PRs to main and running .\deploy.ps1 -Environment prod (keeping .\deploy.ps1 -Environment staging optional on explicit operator request).
+
+---
+
+## EXP Verification Stack Port-Collision Isolation (--vite-port Fallback)
+
+When another local workspace already binds Vite default port 5173, verify-stack.mjs launch exits 1 rather than colliding. Support an optional --vite-port <port> (or launch Firebase Emulators + MCP Server + Vite on an alternate free port such as 5174) so Stage 5 verification never interrupts concurrent dev servers on 5173.
+
+---
+
+## FormulaBar URL-Synced Input Typing Invariant (press_key vs Rapid fill/type_text)
+
+In src/pages/Dashboard.tsx, FormulaBar filterQuery is controlled directly from React Router useSearchParams (searchParams.get('q')) and updated synchronously via setSearchParams(..., { replace: true }) on every onChange. Rapid 0ms Chrome DevTools MCP fill() or type_text() drops intermediate characters down to the final character ('g'/'s'). When automating FormulaBar live tests, use sequential press_key events (or navigate_page to /?q=...) and consider adding local input state / debounced URL sync in a future polish pass.
