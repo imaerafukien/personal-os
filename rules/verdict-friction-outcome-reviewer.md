@@ -1,2 +1,0 @@
-Self-healing report for job job-1794684855827-outcome-reviewer-b29c14 with non-passing verdict: FAIL. Notes: spawnSync hit 600s timeout (status: null, signal: SIGTERM); fixed job-dispatcher.mjs to detect result.error/result.signal as non-zero exit
-Job: job-1794684855827-outcome-reviewer-b29c14

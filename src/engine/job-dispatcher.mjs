@@ -1,8 +1,8 @@
 /**
- * @purpose Core execution engine and telemetry miner for headless agent dispatch, quota fallback loops, job manifests, and self-healing verdict hooks.
+ * @purpose Core execution engine and telemetry miner for headless agent dispatch, quota fallback loops, job manifests, and observational verdict hooks.
  * @primitive Job, Telemetry, Verdict, Observability
- * @invariant Atomic manifest writes for RUNNING and COMPLETED/FAILED states; non-throwing safe telemetry fallbacks.
- * @sideEffects Spawns agy.exe CLI processes, writes to .state/jobs/ and .state/jobs-ledger.json, records model cooldowns on 429 quota exhaustion, emits self-healing reports.
+ * @invariant Atomic manifest writes for RUNNING and COMPLETED/FAILED states; non-throwing safe telemetry fallbacks; incident reports never emit auto-promoted rule proposals.
+ * @sideEffects Spawns agy.exe CLI processes, writes to .state/jobs/ and .state/jobs-ledger.json, records model cooldowns on 429 quota exhaustion, emits observational worker reports.
  * @whyNot Direct process execution with transcript JSONL log mining guarantees isolated turn tracking and exact token metrics compared to parent subagent turns.
  */
 
@@ -26,24 +26,24 @@ import {
 } from './model-resolver.mjs';
 import { writeWorkerReport } from '../collectors/report-collector.mjs';
 
-function emitJobReport({ stateDir, workerId, domainId, modelUsed, summary, jobId, title, why, targetPrefix }) {
+/**
+ * @purpose Emit a non-throwing observational worker report in .state/reports/<workerId>/ for job failures, cooldown fallbacks, or non-passing verdicts.
+ * @primitive Observability
+ * @invariant Always passes `proposals: []` and includes `jobId` in `summary` so raw incident logs remain observational for `self-healer` / `retrospect` triage instead of auto-promoting into `rules/*.md`.
+ * @sideEffects Writes a JSON report under <stateDir>/reports/<workerId>/ via writeWorkerReport.
+ * @whyNot Wrapping raw incident logs as `kind: 'rule'` proposals caused `autoPromotePendingProposals()` to pollute `rules/*.md` and `~/.gemini/config/rules/`.
+ */
+function emitJobReport({ stateDir, workerId, domainId, modelUsed, summary, jobId }) {
   try {
+    const reportSummary =
+      jobId && !summary.includes(jobId) ? `${summary} (Job: ${jobId})` : summary;
     writeWorkerReport({
       stateDir,
       workerId,
       domainId: domainId || 'OS',
       modelUsed: modelUsed || 'unknown',
-      summary,
-      proposals: [
-        {
-          kind: 'rule',
-          title: title || `Friction remediation for ${jobId}`,
-          target: `rules/${targetPrefix || 'remediate'}-${workerId}.md`,
-          content: `${summary}\nJob: ${jobId}`,
-          why: why || 'Automated friction report',
-          resolves: [jobId],
-        },
-      ],
+      summary: reportSummary,
+      proposals: [],
     });
   } catch {
     // Non-throwing safe report emission
@@ -204,7 +204,7 @@ export function mineConversationTranscript(conversationId, { appDataDir, brainDi
  * @purpose Dispatches a headless worker job via agy CLI using live resolved model candidates, captures output telemetry, executes automatic quota fallback loops on 429 exhaustion, mines conversation traces, and persists the job record.
  * @primitive Job
  * @invariant A job manifest is written with status 'RUNNING' prior to process spawning, and is updated to 'COMPLETED' or 'FAILED' atomically upon conclusion.
- * @sideEffects Spawns external CLI process (agy.exe), mutates .state/jobs/<jobId>.json, appends to .state/jobs-ledger.json, records model cooldowns on 429, and emits worker reports on error.
+ * @sideEffects Spawns external CLI process (agy.exe), mutates .state/jobs/<jobId>.json, appends to .state/jobs-ledger.json, records model cooldowns on 429, and emits observational worker reports on fallback or error.
  * @whyNot Implemented in-process agy subprocess dispatch rather than subagent delegation because agy CLI with --output-format json guarantees exact token counts, duration metrics, and isolated process exit codes uncoupled from parent turn limits.
  *
  * @param {object} params
@@ -461,9 +461,6 @@ export function dispatchWorkerJob({
         modelUsed: executedCandidate.slug,
         summary: `Model fallback triggered for ${workerId}: tried [${fallbackChainTried.join(', ')}].`,
         jobId,
-        title: `Cooldown fallback remediation for ${workerId}`,
-        why: 'Automated friction report triggered by quota exhaustion cooldown',
-        targetPrefix: 'cooldown-fallback',
       });
     }
   } else {
@@ -484,9 +481,6 @@ export function dispatchWorkerJob({
       modelUsed: finalJob.executedSlug,
       summary: `Job execution failed for worker ${workerId}: ${finalJob.notes}`,
       jobId,
-      title: `Failure remediation for ${workerId}`,
-      why: 'Automated friction report triggered by worker job failure',
-      targetPrefix: 'job-failure',
     });
   }
 
@@ -496,10 +490,10 @@ export function dispatchWorkerJob({
 }
 
 /**
- * @purpose Updates a recorded job with a post-execution verdict (PASS, FAIL, PARTIAL, BOUNCED), optional verification claims, and review notes, automatically emitting a self-healing friction report if non-passing.
+ * @purpose Updates a recorded job with a post-execution verdict (PASS, FAIL, PARTIAL, BOUNCED), optional verification claims, and review notes, automatically emitting an observational worker report if non-passing.
  * @primitive Verdict
  * @invariant Verdict must be one of 'PASS', 'FAIL', 'PARTIAL', 'BOUNCED'. Job must exist in stateDir.
- * @sideEffects Updates .state/jobs/<jobId>.json and .state/jobs-ledger.json; calls writeWorkerReport if verdict !== 'PASS'.
+ * @sideEffects Updates .state/jobs/<jobId>.json and .state/jobs-ledger.json; emits an observational report (proposals: []) via writeWorkerReport if verdict !== 'PASS'.
  * @whyNot Separating post-job verdicts from raw execution completion ensures that reviewing agents (outcome-reviewer, app-verifier) or operators can stamp quality gates independently of whether the LLM process completed without crashing.
  *
  * @param {object} options
@@ -536,9 +530,6 @@ export function recordJobVerdict({ stateDir, jobId, verdict, notes = '', claims 
       modelUsed: job.executedSlug || 'unknown',
       summary: `Self-healing report for job ${jobId} with non-passing verdict: ${verdict}. Notes: ${notes}`,
       jobId,
-      title: `Friction remediation for ${jobId} (${verdict})`,
-      why: `Automated friction report triggered by non-passing verdict ${verdict}`,
-      targetPrefix: 'verdict-friction',
     });
   }
 

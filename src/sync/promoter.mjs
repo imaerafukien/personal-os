@@ -341,7 +341,8 @@ export function promoteProposal({
 
 /**
  * @purpose Batch-promote all eligible pending worker proposals and sync promoted assets globally.
- * @sideEffects Promotes safe config/lesson proposals (and code when includeCode/autoApply is set) and syncs to globalConfigDir when at least one succeeds.
+ * @invariant Proposals with explicit `autoApply === false` are skipped unconditionally (across all kinds including rule/skill/agent/lesson and even when `includeCode: true`) so they remain pending for explicit `mise promote --id <id>` or `self-healer` review.
+ * @sideEffects Promotes eligible safe config/lesson proposals (and code when includeCode/autoApply is set, unless `autoApply === false`) and syncs to globalConfigDir when at least one succeeds.
  */
 export function autoPromotePendingProposals({
   repoRoot = process.cwd(),
@@ -362,6 +363,7 @@ export function autoPromotePendingProposals({
   const failed = [];
 
   for (const proposal of pendingProposals) {
+    if (proposal.autoApply === false) continue;
     const isSafeConfig = ['rule', 'skill', 'agent', 'lesson'].includes(proposal.kind);
     const isEligible = isSafeConfig || includeCode || Boolean(proposal.autoApply);
     if (!isEligible) continue;

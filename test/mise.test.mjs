@@ -756,6 +756,102 @@ describe('Report Collector Isolation, 4-Kind Validation, Rollback, and Auto-Prom
     assert.equal(fs.existsSync(path.join(globalDir, 'agents', 'retrospect.md')), true);
     assert.equal(fs.existsSync(path.join(globalDir, 'rules', 'proactive.md')), true);
   });
+
+  it('autoPromotePendingProposals({ includeCode: true }) skips explicit autoApply: false across rule/skill/agent/lesson while promoting true or omitted', () => {
+    const reportsDir = path.join(stateDir, 'reports', 'self-healer');
+    fs.mkdirSync(reportsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(reportsDir, 'report-auto-apply-filter.json'),
+      JSON.stringify({
+        reportId: 'rep-auto-apply-filter',
+        workerId: 'self-healer',
+        domainId: 'OS',
+        summary: 'Verify autoApply filtering',
+        proposals: [
+          {
+            id: 'prop-rule-false',
+            kind: 'rule',
+            title: 'Skipped rule',
+            target: 'rules/skipped-rule.md',
+            content: '# Skipped Rule',
+            autoApply: false,
+            state: 'PENDING',
+          },
+          {
+            id: 'prop-skill-false',
+            kind: 'skill',
+            title: 'Skipped skill',
+            target: 'skills/skipped-skill/SKILL.md',
+            content: '---\nname: skipped-skill\ndescription: Skipped\n---\n\n# Skipped Skill\n',
+            autoApply: false,
+            state: 'PENDING',
+          },
+          {
+            id: 'prop-agent-false',
+            kind: 'agent',
+            title: 'Skipped agent',
+            target: 'agents/skipped-agent.md',
+            content: '# Skipped Agent',
+            autoApply: false,
+            state: 'PENDING',
+          },
+          {
+            id: 'prop-lesson-false',
+            kind: 'lesson',
+            title: 'Skipped lesson',
+            target: 'lessons/SKIPPED.md',
+            content: '# Skipped Lesson',
+            autoApply: false,
+            state: 'PENDING',
+          },
+          {
+            id: 'prop-rule-true',
+            kind: 'rule',
+            title: 'Applied rule',
+            target: 'rules/applied-rule.md',
+            content: '# Applied Rule',
+            autoApply: true,
+            state: 'PENDING',
+          },
+          {
+            id: 'prop-lesson-omitted',
+            kind: 'lesson',
+            title: 'Applied lesson omitted autoApply',
+            target: 'lessons/APPLIED.md',
+            content: '# Applied Lesson',
+            state: 'PENDING',
+          },
+        ],
+      }),
+      'utf8'
+    );
+
+    const autoRes = autoPromotePendingProposals({
+      repoRoot: tempDir,
+      stateDir,
+      globalConfigDir: globalDir,
+      dryRun: false,
+      includeCode: true,
+    });
+
+    assert.equal(autoRes.promoted.length, 2);
+    assert.deepEqual(
+      autoRes.promoted.map((p) => p.proposalId).sort(),
+      ['prop-lesson-omitted', 'prop-rule-true']
+    );
+    assert.equal(fs.existsSync(path.join(tempDir, 'rules', 'applied-rule.md')), true);
+    assert.equal(fs.existsSync(path.join(tempDir, 'lessons', 'APPLIED.md')), true);
+    assert.equal(fs.existsSync(path.join(tempDir, 'rules', 'skipped-rule.md')), false);
+    assert.equal(fs.existsSync(path.join(tempDir, 'skills', 'skipped-skill', 'SKILL.md')), false);
+    assert.equal(fs.existsSync(path.join(tempDir, 'agents', 'skipped-agent.md')), false);
+    assert.equal(fs.existsSync(path.join(tempDir, 'lessons', 'SKIPPED.md')), false);
+
+    const after = ingestWorkerReports(stateDir);
+    assert.deepEqual(
+      after.pendingProposals.map((p) => p.id).sort(),
+      ['prop-agent-false', 'prop-lesson-false', 'prop-rule-false', 'prop-skill-false']
+    );
+  });
 });
 
 describe('Pure Engine Snapshot and Dry-Run Invariants', () => {
@@ -4428,6 +4524,107 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
       notes: 'All tests pass',
     });
     assert.equal(passed.verdict, 'PASS');
+  });
+
+  it('emits observational reports with proposals: [] for fallback, failed job, and non-PASS verdict without creating rules/*.md on auto-promote', () => {
+    const globalDir = path.join(tempDir, 'global-config');
+
+    // 1. Quota fallback scenario
+    let fallbackCall = 0;
+    const fallbackJob = dispatchWorkerJob({
+      workerId: 'maintainer',
+      prompt: 'Fallback test',
+      ticketId: 'AGE-99',
+      repoRoot: tempDir,
+      stateDir,
+      appDataDir,
+      spawnFn: () => {
+        fallbackCall++;
+        if (fallbackCall === 1) {
+          return {
+            status: 1,
+            stderr: 'RESOURCE_EXHAUSTED: Quota exceeded for 3p-5h window, resets in 1h',
+          };
+        }
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            conversation_id: 'obs-fallback-convo',
+            status: 'SUCCESS',
+            duration_seconds: 1.0,
+            usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+          }),
+        };
+      },
+    });
+    assert.equal(fallbackJob.status, 'COMPLETED');
+    assert.equal(fallbackJob.fallbackTriggered, true);
+
+    // 2. All-candidates-failed job execution
+    const failedJob = dispatchWorkerJob({
+      workerId: 'app-verifier',
+      prompt: 'Failure test',
+      ticketId: 'AGE-99',
+      repoRoot: tempDir,
+      stateDir,
+      appDataDir,
+      spawnFn: () => ({
+        error: new Error('Fatal runtime crash'),
+        stderr: 'Fatal runtime crash',
+      }),
+    });
+    assert.equal(failedJob.status, 'FAILED');
+
+    // 3. Non-PASS verdict
+    const verdictJobId = 'job-obs-verdict-1';
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jobsDir, `${verdictJobId}.json`),
+      JSON.stringify({
+        jobId: verdictJobId,
+        status: 'COMPLETED',
+        workerId: 'outcome-reviewer',
+        ticketId: 'AGE-99',
+        domainId: 'OS',
+        executedSlug: 'claude-opus-5-5-medium',
+        wallTimeMs: 500,
+        startedAt: new Date().toISOString(),
+      }),
+      'utf8'
+    );
+    const failedVerdict = recordJobVerdict({
+      stateDir,
+      jobId: verdictJobId,
+      verdict: 'FAIL',
+      notes: 'Verification failed',
+    });
+    assert.equal(failedVerdict.verdict, 'FAIL');
+
+    // Verify all emitted reports are observational (proposals: []) and include jobId in summary
+    const ingested = ingestWorkerReports(stateDir);
+    assert.equal(ingested.reports.length, 3);
+    assert.equal(ingested.pendingProposals.length, 0);
+
+    const byWorker = Object.fromEntries(ingested.reports.map((r) => [r.workerId, r]));
+    assert.deepEqual(byWorker['maintainer'].proposals, []);
+    assert.equal(byWorker['maintainer'].summary.includes(fallbackJob.jobId), true);
+    assert.deepEqual(byWorker['app-verifier'].proposals, []);
+    assert.equal(byWorker['app-verifier'].summary.includes(failedJob.jobId), true);
+    assert.deepEqual(byWorker['outcome-reviewer'].proposals, []);
+    assert.equal(byWorker['outcome-reviewer'].summary.includes(verdictJobId), true);
+
+    // Running autoPromotePendingProposals afterwards promotes nothing and creates zero rules/*.md
+    const autoRes = autoPromotePendingProposals({
+      repoRoot: tempDir,
+      stateDir,
+      globalConfigDir: globalDir,
+      dryRun: false,
+      includeCode: true,
+    });
+    assert.equal(autoRes.promoted.length, 0);
+    assert.equal(fs.existsSync(path.join(tempDir, 'rules')), false);
+    assert.equal(fs.existsSync(path.join(globalDir, 'rules')), false);
   });
 
   it('aggregates listJobs and computeJobStats correctly', () => {
