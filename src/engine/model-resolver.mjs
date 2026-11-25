@@ -130,6 +130,7 @@ export function extractQuotaFailureTelemetry(errorText) {
   let baseSlug = null;
   const allKnownBases = [
     ...Object.keys(MODEL_BASE_EFFORTS),
+    'gemini-4-neon',
     'gemini-4-hydrogen',
     'gemini-4-argon',
     'gemini-4-carbon',
@@ -422,7 +423,7 @@ export function parseAgyModelsOutput(rawOutput) {
  * Maps quota group names and bucket IDs to model base slugs.
  * - Group "Gemini 4 Argon" (or bucket id containing argon) -> ['gemini-4-argon']
  * - Group "Claude and GPT models" (or bucket id starting with 3p-) -> ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b']
- * - Group "Gemini Models" (or bucket id starting with gemini- excluding argon) -> ['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash']
+ * - Group "Gemini Models" (or bucket id starting with gemini- excluding argon) -> ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash']
  *
  * @param {string} [groupName='']
  * @param {string} [bucketId='']
@@ -442,7 +443,14 @@ export function mapQuotaBucketToModels(groupName = '', bucketId = '') {
     gName.includes('gemini') ||
     (bId.startsWith('gemini-') && !bId.includes('argon'))
   ) {
-    return ['gemini-4-hydrogen', 'gemini-4-flash', 'gemini-3.8-flash'];
+    return [
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-4-argon',
+      'gemini-4-hydrogen',
+      'gemini-4-flash',
+      'gemini-3.8-flash',
+    ];
   }
   return [];
 }
@@ -836,7 +844,7 @@ export function resolveModelWithFallback({
     (config.rolePools && config.rolePools[effectivePool]) ||
     DEFAULT_ROLE_POOLS[effectivePool] ||
     (family && DEFAULT_MODEL_FAMILIES[family]?.preferredPrefixes) ||
-    ['gemini-4-hydrogen', 'gemini-4-argon'];
+    ['gemini-4-hydrogen', 'gemini-4-neon'];
 
   if (workerDef?.strictPin && workerDef?.pinnedSlug) {
     const strictMatch = workerDef.pinnedSlug.match(/^(.*?)-(max|xhigh|high|medium|low)$/);
@@ -912,30 +920,28 @@ export function resolveModelWithFallback({
     candidateEfforts = ['high', 'medium', 'low'];
   }
 
+  const effectiveTargetEffort =
+    (workerDef?.modelEfforts && workerDef.modelEfforts[selectedCandidate]) || targetEffort;
+
   let resolvedEffort = null;
-  // Funnel Effort Invariant: any change funnel worker resolving to gemini-4-hydrogen forced to xhigh
-  if (selectedCandidate === 'gemini-4-hydrogen') {
-    resolvedEffort = 'xhigh';
-  } else {
-    const ladderIndex = EFFORT_LADDER.indexOf(targetEffort);
-    const startIndex = ladderIndex >= 0 ? ladderIndex : 2;
-    for (let i = startIndex; i < EFFORT_LADDER.length; i++) {
+  const ladderIndex = EFFORT_LADDER.indexOf(effectiveTargetEffort);
+  const startIndex = ladderIndex >= 0 ? ladderIndex : 2;
+  for (let i = startIndex; i < EFFORT_LADDER.length; i++) {
+    if (candidateEfforts.includes(EFFORT_LADDER[i])) {
+      resolvedEffort = EFFORT_LADDER[i];
+      break;
+    }
+  }
+  if (!resolvedEffort) {
+    for (let i = 0; i < EFFORT_LADDER.length; i++) {
       if (candidateEfforts.includes(EFFORT_LADDER[i])) {
         resolvedEffort = EFFORT_LADDER[i];
         break;
       }
     }
-    if (!resolvedEffort) {
-      for (let i = 0; i < EFFORT_LADDER.length; i++) {
-        if (candidateEfforts.includes(EFFORT_LADDER[i])) {
-          resolvedEffort = EFFORT_LADDER[i];
-          break;
-        }
-      }
-    }
-    if (!resolvedEffort) {
-      resolvedEffort = targetEffort;
-    }
+  }
+  if (!resolvedEffort) {
+    resolvedEffort = effectiveTargetEffort;
   }
 
   const resolvedSlug = `${selectedCandidate}-${resolvedEffort}`;

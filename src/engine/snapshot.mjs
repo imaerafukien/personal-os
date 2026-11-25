@@ -121,10 +121,10 @@ export function buildAutoDispatchQueue({
         stageId: 'STAGE_4_REVIEW',
         autonomyLevel: 'L3',
         worker: 'outcome-reviewer',
-        pinnedSlug: PIPELINE_STAGES.STAGE_4_REVIEW.pinnedSlug || 'gemini-4-argon-high',
+        pinnedSlug: PIPELINE_STAGES.STAGE_4_REVIEW.pinnedSlug || 'gemini-4-neon-high',
         modelTier: profile.defaultModelTier || domain.defaultModelTier || 'pro',
         thinkingEffort: 'high',
-        preferredModelSeries: 'argon-or-carbon',
+        preferredModelSeries: 'neon-or-opus',
         domainId: domain.id,
         title: pr.title,
         url: pr.url,
@@ -178,9 +178,9 @@ export function buildAutoDispatchQueue({
         workflowLane: 'DISCOVERY',
         autonomyLevel: 'L2',
         worker: 'sous',
-        pinnedSlug: 'gemini-4-hydrogen-xhigh',
+        pinnedSlug: 'gemini-4-hydrogen-high',
         modelTier: 'flash',
-        thinkingEffort: 'xhigh',
+        thinkingEffort: 'high',
         preferredModelSeries: 'hydrogen',
         domainId: issue.domainId || 'OS',
         ticketId: issue.id,
@@ -199,11 +199,11 @@ export function buildAutoDispatchQueue({
         action: 'BOOTSTRAP_DOMAIN_WORKSPACE',
         stageId: null,
         autonomyLevel: 'L3',
-        worker: 'pro-coder',
-        pinnedSlug: WORKER_REGISTRY['pro-coder']?.pinnedSlug || 'gemini-4-argon-high',
+        worker: 'neon-high-implementer',
+        pinnedSlug: WORKER_REGISTRY['neon-high-implementer']?.pinnedSlug || 'gemini-4-neon-high',
         modelTier: profile.defaultModelTier || domain?.defaultModelTier || 'pro',
-        thinkingEffort: 'medium',
-        preferredModelSeries: 'argon-or-carbon',
+        thinkingEffort: 'high',
+        preferredModelSeries: 'neon',
         domainId: issue.domainId || 'OS',
         ticketId: issue.id,
         priority: issue.priority,
@@ -220,21 +220,21 @@ export function buildAutoDispatchQueue({
       let action;
       let stageId;
       let autonomyLevel = 'L3';
-      let worker = 'pro-coder';
-      let pinnedSlug = WORKER_REGISTRY['pro-coder']?.pinnedSlug || 'gemini-4-argon-high';
+      let worker = 'neon-high-implementer';
+      let pinnedSlug = WORKER_REGISTRY['neon-high-implementer']?.pinnedSlug || 'gemini-4-neon-high';
       let modelTier = profile.defaultModelTier || domain?.defaultModelTier || 'pro';
-      let thinkingEffort = 'medium';
-      let preferredModelSeries = 'argon-or-carbon';
+      let thinkingEffort = 'high';
+      let preferredModelSeries = 'neon-or-opus';
 
       if (manifest?.awaitingExecutiveDecision) {
         action = manifest.executiveGate || 'GATE_1_EXECUTIVE_ALIGNMENT';
         stageId = manifest.currentStage || 'STAGE_1_CONTEXT';
         autonomyLevel = 'L4';
         worker = 'sous';
-        pinnedSlug = WORKER_REGISTRY.sous?.pinnedSlug || 'gemini-4-argon-high';
+        pinnedSlug = WORKER_REGISTRY.sous?.pinnedSlug || 'gemini-4-neon-high';
         modelTier = 'pro';
-        thinkingEffort = 'medium';
-        preferredModelSeries = 'argon-or-carbon';
+        thinkingEffort = 'high';
+        preferredModelSeries = 'neon-or-opus';
       } else {
         stageId = manifest?.currentStage || 'STAGE_1_CONTEXT';
         action = stageId;
@@ -304,18 +304,18 @@ export function buildAutoDispatchQueue({
       let action;
       let stageId;
       let autonomyLevel = 'L3';
-      let worker = 'pro-coder';
-      let pinnedSlug = WORKER_REGISTRY['pro-coder']?.pinnedSlug || 'gemini-4-argon-high';
+      let worker = 'neon-high-implementer';
+      let pinnedSlug = WORKER_REGISTRY['neon-high-implementer']?.pinnedSlug || 'gemini-4-neon-high';
       let modelTier = profile.defaultModelTier || domain.defaultModelTier || 'pro';
-      let thinkingEffort = 'medium';
-      let preferredModelSeries = 'argon-or-carbon';
+      let thinkingEffort = 'high';
+      let preferredModelSeries = 'neon-or-opus';
 
       if (manifest?.awaitingExecutiveDecision) {
         action = manifest.executiveGate || 'GATE_1_EXECUTIVE_ALIGNMENT';
         stageId = manifest.currentStage || 'STAGE_1_CONTEXT';
         autonomyLevel = 'L4';
         worker = 'sous';
-        pinnedSlug = WORKER_REGISTRY.sous?.pinnedSlug || 'gemini-4-argon-high';
+        pinnedSlug = WORKER_REGISTRY.sous?.pinnedSlug || 'gemini-4-neon-high';
       } else if (manifest?.currentStage) {
         stageId = manifest.currentStage;
         action = stageId;

@@ -8,7 +8,6 @@ preloadSkills:
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high
-# activeSlug: gemini-4-hydrogen-xhigh
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -40,7 +39,7 @@ flowchart LR
 ## Execution Rules
 
 ### 1. Fast Execution Boundary
-Do not perform heavy refactoring, architecture redesigns, or deep algorithm work. If an issue requires architectural intervention, file a report requesting delegation to `pro-coder`.
+Do not perform heavy refactoring, architecture redesigns, or deep algorithm work. If an issue requires architectural intervention, file a report requesting delegation to `neon-high-implementer` or `spec-architect`.
 
 ### 2. Read-Heavy Inspection
 Use lightweight CLI and MCP read commands:

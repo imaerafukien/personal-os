@@ -591,21 +591,21 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('    Probes live agy /usage quota, evaluates reserve thresholds, and updates cooldown ledger.');
       console.log('    Example: node bin/mise.mjs models probe --reserve 0.05');
       console.log('');
-      console.log('  chain --role <breadth|depth|orchestrator|flash> (--models <m1,m2,...> | --replace <old=new>) [--dry-run]');
+      console.log('  chain --role <breadth|depth|orchestrator|flash|hydrogen|neon|maintainer> (--models <m1,m2,...> | --replace <old=new>) [--dry-run]');
       console.log('    Configures role priority chains or replaces a model in the chain.');
-      console.log('    Example: node bin/mise.mjs models chain --role depth --replace gemini-4-argon=gemini-4-carbon');
+      console.log('    Example: node bin/mise.mjs models chain --role depth --replace gemini-4-neon=gemini-4-carbon');
       console.log('');
-      console.log('  add --model <baseSlug> [--efforts <e1,e2,...>] [--role <breadth|depth|orchestrator|flash>] [--position <start|end>] [--allow-unlisted] [--dry-run]');
+      console.log('  add --model <baseSlug> [--efforts <e1,e2,...>] [--role <breadth|depth|orchestrator|flash|hydrogen|neon|maintainer>] [--position <start|end>] [--allow-unlisted] [--dry-run]');
       console.log('    Registers a model into the catalog and/or assigns it to a role pool.');
       console.log('    Example: node bin/mise.mjs models add --model gemini-5-pro --efforts max,xhigh,high,medium,low --role depth');
       console.log('');
-      console.log('  remove --role <breadth|depth|orchestrator|flash> --model <baseSlug> [--dry-run]');
+      console.log('  remove --role <breadth|depth|orchestrator|flash|hydrogen|neon|maintainer> --model <baseSlug> [--dry-run]');
       console.log('    Removes a model from a role pool.');
-      console.log('    Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon');
+      console.log('    Example: node bin/mise.mjs models remove --role depth --model gemini-4-neon');
       console.log('');
       console.log('  pin --worker <workerId> (--slug <slug> | --effort <effort> | --role <role>) [--dry-run]');
       console.log('    Pins an override for a specific worker.');
-      console.log('    Example: node bin/mise.mjs models pin --worker flash-implementer --effort xhigh');
+      console.log('    Example: node bin/mise.mjs models pin --worker flash-implementer --effort high');
       console.log('');
       console.log('  unpin --worker <workerId> [--dry-run]');
       console.log('    Removes a worker-specific override.');
@@ -613,11 +613,11 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('');
       console.log('  cooldown --model <baseSlug> [--ttl <duration>] [--reason <text>] [--dry-run]');
       console.log('    Places a model on cooldown in the ledger.');
-      console.log('    Example: node bin/mise.mjs models cooldown --model gemini-4-argon --ttl 5h --reason "429 quota exhaustion"');
+      console.log('    Example: node bin/mise.mjs models cooldown --model gemini-4-neon --ttl 5h --reason "429 quota exhaustion"');
       console.log('');
       console.log('  clear-cooldown (--model <baseSlug> | --all) [--dry-run]');
       console.log('    Clears a model cooldown or all active cooldowns.');
-      console.log('    Example: node bin/mise.mjs models clear-cooldown --model gemini-4-argon');
+      console.log('    Example: node bin/mise.mjs models clear-cooldown --model gemini-4-neon');
       console.log('');
       console.log('  sync [--probe] [--reserve <number>] [--dry-run]');
       console.log('    Re-resolves all workers, updates agent frontmatter comments, and syncs assets.');
@@ -644,7 +644,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Invalid role '${role || ''}'.\n` +
           `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
-          `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-argon,gemini-4-hydrogen`
+          `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-neon,gemini-4-hydrogen`
         );
         return 1;
       }
@@ -654,7 +654,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Missing required flag --models or --replace.\n` +
           `Provide a comma-separated list of model base slugs or an old=new replacement pair.\n` +
-          `Example: node bin/mise.mjs models chain --role depth --replace gemini-4-argon=gemini-4-carbon`
+          `Example: node bin/mise.mjs models chain --role depth --replace gemini-4-neon=gemini-4-carbon`
         );
         return 1;
       }
@@ -665,7 +665,7 @@ export async function runCli(args = process.argv.slice(2)) {
         if (!replaceStr.includes('=')) {
           console.error(
             `Error: Invalid --replace format '${replaceStr}'. Expected format: oldModel=newModel.\n` +
-            `Example: node bin/mise.mjs models chain --role depth --replace gemini-4-argon=gemini-4-carbon`
+            `Example: node bin/mise.mjs models chain --role depth --replace gemini-4-neon=gemini-4-carbon`
           );
           return 1;
         }
@@ -731,7 +731,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Invalid role '${role}'.\n` +
           `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
-          `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-argon,gemini-4-hydrogen`
+          `Example: node bin/mise.mjs models chain --role depth --models claude-opus-5-5,gemini-4-neon,gemini-4-hydrogen`
         );
         return 1;
       }
@@ -772,7 +772,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Invalid role '${role || ''}'.\n` +
           `Allowed roles: ${ALLOWED_ROLES.join(', ')}.\n` +
-          `Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon`
+          `Example: node bin/mise.mjs models remove --role depth --model gemini-4-neon`
         );
         return 1;
       }
@@ -780,7 +780,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Missing required flag --model.\n` +
           `Specify the model base slug to remove from role '${role}'.\n` +
-          `Example: node bin/mise.mjs models remove --role depth --model gemini-4-argon`
+          `Example: node bin/mise.mjs models remove --role depth --model gemini-4-neon`
         );
         return 1;
       }
@@ -802,7 +802,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (!workerId || !ALLOWED_WORKERS.includes(workerId)) {
         console.error(
           `Error: Unknown worker '${workerId || ''}'.\n` +
-          `Allowed workers: sous, context-enricher, spec-architect, flash-implementer, outcome-reviewer, app-verifier, pro-coder, flash-scanner, self-healer, retrospect.\n` +
+          `Allowed workers: ${ALLOWED_WORKERS.join(', ')}.\n` +
           `Example: node bin/mise.mjs models pin --worker spec-architect --effort high`
         );
         return 1;
@@ -812,7 +812,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Invalid effort '${effort}'.\n` +
           `Allowed efforts: max, xhigh, high, medium, low.\n` +
-          `Example: node bin/mise.mjs models pin --worker flash-implementer --effort xhigh`
+          `Example: node bin/mise.mjs models pin --worker flash-implementer --effort high`
         );
         return 1;
       }
@@ -845,7 +845,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (!workerId || !ALLOWED_WORKERS.includes(workerId)) {
         console.error(
           `Error: Unknown worker '${workerId || ''}'.\n` +
-          `Allowed workers: sous, context-enricher, spec-architect, flash-implementer, outcome-reviewer, app-verifier, pro-coder, flash-scanner, self-healer, retrospect.\n` +
+          `Allowed workers: ${ALLOWED_WORKERS.join(', ')}.\n` +
           `Example: node bin/mise.mjs models unpin --worker spec-architect`
         );
         return 1;
@@ -868,7 +868,7 @@ export async function runCli(args = process.argv.slice(2)) {
         console.error(
           `Error: Missing required flag --model.\n` +
           `Specify the model base slug to place on cooldown.\n` +
-          `Example: node bin/mise.mjs models cooldown --model gemini-4-argon --ttl 5h --reason "429 quota exhaustion"`
+          `Example: node bin/mise.mjs models cooldown --model gemini-4-neon --ttl 5h --reason "429 quota exhaustion"`
         );
         return 1;
       }
@@ -899,7 +899,7 @@ export async function runCli(args = process.argv.slice(2)) {
       if (!target) {
         console.error(
           `Error: Missing target model to clear. Specify --model <baseSlug> or --all.\n` +
-          `Example: node bin/mise.mjs models clear-cooldown --model gemini-4-argon`
+          `Example: node bin/mise.mjs models clear-cooldown --model gemini-4-neon`
         );
         return 1;
       }
@@ -1313,10 +1313,10 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('Usage: node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" --prompt "<task>" [options]');
       console.log('');
       console.log('Options:');
-      console.log('  --worker <id>                  Registered pinned worker ID (e.g. hydrogen-xhigh-implementer, pro-coder)');
+      console.log('  --worker <id>                  Registered pinned worker ID (e.g. hydrogen-high-implementer, neon-high-implementer)');
       console.log('  --intent "<rationale>"         REQUIRED rationale explaining why this model and effort suit the task');
       console.log('  --prompt "<task>"              Task prompt passed to agy --agent');
-      console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-hydrogen-xhigh)');
+      console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-hydrogen-high)');
       console.log('  --model <base> --effort <lvl>  Explicit model + effort override (rejected on strictPin=true workers)');
       console.log('  --resume <jobId|convId>        Resume a previous warm worker session via agy --conversation');
       console.log('  --cwd <dir>                    Workspace directory passed to --add-dir');

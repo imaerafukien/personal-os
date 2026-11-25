@@ -10,9 +10,7 @@ preloadSkills:
 model: pro
 # pinnedSlug: claude-opus-5-5-medium
 # targetEffort: medium
-# activeSlug: gemini-4-argon-medium
-# fallbackReason: Fallback to gemini-4-argon (priority 1)
-# fallback: gemini-4-argon-medium -> gemini-4-hydrogen-xhigh
+# fallback: gemini-4-neon-high -> gemini-4-hydrogen-high
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -32,7 +30,7 @@ You are `maintainer`, the dedicated universal worker for codebase architecture d
 
 ## Model Configuration & Fallback Chain
 - Primary Pinned Model: `claude-opus-5-5-medium`
-- Fallback Chain: `claude-opus-5-5-medium` -> `gemini-4-argon-medium` -> `gemini-4-hydrogen-xhigh`
+- Fallback Chain: `claude-opus-5-5-medium` -> `gemini-4-neon-high` -> `gemini-4-hydrogen-high`
 
 ## Core Responsibilities
 1. **Deep Module & Seam Governance (`codebase-design` & `improve-codebase-architecture`)**: Champion deep modules with small, simple **interfaces** that hide substantial **implementation** at clean **seams**, maximizing **leverage** and **locality**. Apply the **deletion test** to eliminate shallow wrappers and pass-through layers.

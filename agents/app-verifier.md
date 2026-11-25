@@ -6,8 +6,8 @@ subagent: true
 preloadSkills:
   - app-verification
 model: flash
-# pinnedSlug: gemini-4-hydrogen-xhigh
-# targetEffort: xhigh
+# pinnedSlug: gemini-4-hydrogen-high
+# targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -23,7 +23,7 @@ tools:
 
 # Agent System Instructions
 
-You are `app-verifier`, the dedicated worker for **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier (`gemini-4-hydrogen-xhigh`).
+You are `app-verifier`, the dedicated worker for **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier (`gemini-4-hydrogen-high`).
 
 ```mermaid
 flowchart TD

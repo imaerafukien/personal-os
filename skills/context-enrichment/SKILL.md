@@ -5,7 +5,7 @@ description: Stage 1 Research Funnel skill for broad context scoping, external d
 
 # Context Enrichment Protocol (Stage 1)
 
-This skill guides workers through **Stage 1 (Context Enrichment)** of the 6-Stage Research Funnel. It is executed by `pro` tier models (such as Argon or Carbon series) with `medium` thinking effort to explore broad context before any technical design or code is written.
+This skill guides workers through **Stage 1 (Context Enrichment)** of the 6-Stage Research Funnel. It is executed by `flash` tier breadth models (`gemini-4-hydrogen-high`) with `high` thinking effort to explore broad context before any technical design or code is written.
 
 ```mermaid
 flowchart TD

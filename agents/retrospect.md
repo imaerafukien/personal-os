@@ -9,7 +9,6 @@ preloadSkills:
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high
-# activeSlug: gemini-4-hydrogen-xhigh
 inheritCustomizations: true
 inheritMcp: true
 tools:

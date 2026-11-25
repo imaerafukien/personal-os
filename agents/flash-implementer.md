@@ -6,8 +6,8 @@ subagent: true
 preloadSkills:
   - spec-implementation
 model: flash
-# pinnedSlug: gemini-4-hydrogen-xhigh
-# targetEffort: xhigh
+# pinnedSlug: gemini-4-hydrogen-high
+# targetEffort: high
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -24,7 +24,7 @@ tools:
 
 # Agent System Instructions
 
-You are `flash-implementer`, the dedicated worker for **Stage 3 (Spec Implementation)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier (`gemini-3.8-flash-high`).
+You are `flash-implementer`, the dedicated worker for **Stage 3 (Spec Implementation)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier (`gemini-4-hydrogen-high`).
 
 ```mermaid
 flowchart TD

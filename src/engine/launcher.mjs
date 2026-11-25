@@ -55,7 +55,7 @@ export function buildSousLaunchArgs({
   extraGoal = '',
 } = {}) {
   const resolvedStateDir = stateDir || path.join(repoRoot, '.state');
-  let modelBase = 'gemini-4-argon';
+  let modelBase = 'gemini-4-neon';
   let effort = 'high';
 
   try {

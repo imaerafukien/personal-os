@@ -99,6 +99,8 @@ import {
   validateAgentRegistry,
   collectAgentMarkdownErrors,
   getMergedWorkerRegistry,
+  resolveDispatchPlan,
+  parsePinnedSlug,
   PINNED_AGENT_POLICY,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
@@ -117,21 +119,24 @@ describe('Domain and Worker Registry Invariants', () => {
       'flash-implementer',
       'outcome-reviewer',
       'app-verifier',
-      'pro-coder',
+      'neon-high-implementer',
       'flash-scanner',
       'self-healer',
       'retrospect',
       'maintainer',
-      'hydrogen-xhigh-implementer',
-      'hydrogen-xhigh-researcher',
+      'hydrogen-high-implementer',
+      'hydrogen-high-researcher',
     ]);
-    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
-    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'].strictPin, true);
-    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
-    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['pro-coder'], undefined);
+    assert.equal(WORKER_REGISTRY['neon-high-implementer'].pinnedSlug, 'gemini-4-neon-high');
+    assert.equal(WORKER_REGISTRY['neon-high-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].strictPin, true);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
     assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-high');
-    assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
     assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
     assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
   });
@@ -1268,7 +1273,7 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[0].linkedLinearId, 'AGE-6');
     assert.equal(queue[0].branch, 'feat/issue-10-mobile-app-voice-flow');
     assert.equal(queue[0].worker, 'outcome-reviewer');
-    assert.equal(queue[0].pinnedSlug, 'gemini-4-argon-high');
+    assert.equal(queue[0].pinnedSlug, 'gemini-4-neon-high');
 
     // 2. Active Linear ticket on onboarded domain defaults to STAGE_1_CONTEXT
     assert.equal(queue[1].action, 'STAGE_1_CONTEXT');
@@ -1276,9 +1281,9 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[1].domainId, 'EXP');
     assert.equal(queue[1].ticketId, 'AGE-7');
     assert.equal(queue[1].worker, 'context-enricher');
-    assert.equal(queue[1].pinnedSlug, 'gemini-4-argon-medium');
-    assert.equal(queue[1].thinkingEffort, 'medium');
-    assert.equal(queue[1].preferredModelSeries, 'argon-or-carbon');
+    assert.equal(queue[1].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(queue[1].thinkingEffort, 'high');
+    assert.equal(queue[1].preferredModelSeries, 'hydrogen');
 
     // 3. Unlinked open GitHub issue (#13) enters STAGE_1_CONTEXT
     assert.equal(queue[2].action, 'STAGE_1_CONTEXT');
@@ -1286,14 +1291,14 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[2].domainId, 'EXP');
     assert.equal(queue[2].githubIssueNumber, 13);
     assert.equal(queue[2].worker, 'context-enricher');
-    assert.equal(queue[2].pinnedSlug, 'gemini-4-argon-medium');
+    assert.equal(queue[2].pinnedSlug, 'gemini-4-hydrogen-high');
 
     // 4. Non-onboarded domain ticket triggers bootstrap
     assert.equal(queue[3].action, 'BOOTSTRAP_DOMAIN_WORKSPACE');
     assert.equal(queue[3].domainId, 'GAME');
     assert.equal(queue[3].ticketId, 'AGE-8');
-    assert.equal(queue[3].worker, 'pro-coder');
-    assert.equal(queue[3].pinnedSlug, 'gemini-4-argon-high');
+    assert.equal(queue[3].worker, 'neon-high-implementer');
+    assert.equal(queue[3].pinnedSlug, 'gemini-4-neon-high');
   });
 
   it('reduceStationSnapshot includes autoDispatchQueue and projectProfile, and briefing renders table', () => {
@@ -1995,32 +2000,43 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
     assert.equal(Object.isFrozen(PIPELINE_STAGES), true);
 
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.order, 1);
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.modelTier, 'pro');
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.preferredModelSeries, 'argon-or-carbon');
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'medium');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.modelTier, 'flash');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.preferredModelSeries, 'hydrogen');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.gateName, 'GATE_1_EXECUTIVE_ALIGNMENT');
 
     assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.order, 2);
     assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.preferredModelSeries, 'neon-or-opus');
     assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.pinnedSlug, 'gemini-4-neon-high');
     assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.gateName, 'GATE_2_TRADEOFF_SELECTION');
 
     assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.order, 3);
     assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.modelTier, 'flash');
-    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.preferredModelSeries, 'flash-3.8+');
-    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.thinkingEffort, 'xhigh');
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.preferredModelSeries, 'hydrogen');
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(PIPELINE_STAGES.STAGE_3_IMPLEMENTATION.upwardBounceTo, 'STAGE_2_SPEC');
 
     assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.order, 4);
     assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.preferredModelSeries, 'neon-or-opus');
+    assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.pinnedSlug, 'gemini-4-neon-high');
     assert.equal(PIPELINE_STAGES.STAGE_4_REVIEW.mustDifferFromStage, 'STAGE_3_IMPLEMENTATION');
 
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.order, 5);
-    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.modelTier, 'flash');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.preferredModelSeries, 'hydrogen');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.mustDifferFromStage, 'STAGE_3_IMPLEMENTATION');
 
     assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.order, 6);
+    assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.worker, 'neon-high-implementer');
     assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.modelTier, 'pro');
+    assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.preferredModelSeries, 'neon');
+    assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.pinnedSlug, 'gemini-4-neon-high');
     assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.gateName, 'L4_PRODUCTION_RELEASE_GATE');
   });
 
@@ -2658,8 +2674,8 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
         'gemini-4-flash-high',
         'gemini-4-flash-medium',
         'gemini-3.8-flash-high',
-        'gemini-4-argon-high',
-        'gemini-4-argon-medium',
+        'gemini-4-neon-high',
+        'gemini-4-neon-medium',
       ];
       const allRes = resolveAllWorkerModels({
         stateDir: tempDir,
@@ -2680,7 +2696,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       );
       assert.equal(
         allRes.workers['spec-architect'].resolvedBaseSlug,
-        'gemini-4-argon'
+        'gemini-4-neon'
       );
 
       // Worker specific override
@@ -2696,7 +2712,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       assert.equal(workerRes.workers['spec-architect'].resolvedEffort, 'medium');
       assert.equal(
         workerRes.workers['spec-architect'].resolvedSlug,
-        'gemini-4-argon-medium'
+        'gemini-4-neon-medium'
       );
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -2879,13 +2895,13 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     const availableSlugs = [
       'claude-opus-5-5-high',
       'claude-opus-5-5-medium',
-      'gemini-4-argon-high',
-      'gemini-4-argon-medium',
+      'gemini-4-neon-high',
+      'gemini-4-neon-medium',
       'gemini-4-hydrogen-xhigh',
       'gemini-4-hydrogen-high',
     ];
     const rolePools = {
-      depth: ['claude-opus-5-5', 'gemini-4-argon', 'gemini-4-hydrogen'],
+      depth: ['claude-opus-5-5', 'gemini-4-neon', 'gemini-4-hydrogen'],
     };
 
     // 1. Primary available
@@ -2900,7 +2916,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     assert.equal(res1.activeFallback, false);
     assert.equal(res1.priorityIndex, 0);
 
-    // 2. Primary in cooldown -> fallback to argon
+    // 2. Primary in cooldown -> fallback to neon
     const now = Date.now();
     const cooldown1 = {
       'claude-opus-5-5': {
@@ -2917,14 +2933,14 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       cooldownLedger: cooldown1,
       now,
     });
-    assert.equal(res2.resolvedSlug, 'gemini-4-argon-high');
+    assert.equal(res2.resolvedSlug, 'gemini-4-neon-high');
     assert.equal(res2.activeFallback, true);
     assert.equal(res2.priorityIndex, 1);
 
-    // 3. Both in cooldown -> fallback to hydrogen (xhigh forced)
+    // 3. Both in cooldown -> fallback to hydrogen honoring targetEffort ('high', NOT forced xhigh)
     const cooldown2 = {
       ...cooldown1,
-      'gemini-4-argon': {
+      'gemini-4-neon': {
         throttledAt: new Date(now).toISOString(),
         retryAfter: new Date(now + 60000).toISOString(),
         reason: '429',
@@ -2938,12 +2954,12 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       cooldownLedger: cooldown2,
       now,
     });
-    assert.equal(res3.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(res3.resolvedSlug, 'gemini-4-hydrogen-high');
     assert.equal(res3.activeFallback, true);
     assert.equal(res3.priorityIndex, 2);
   });
 
-  it('Test 5: enforces the Funnel Effort Invariant forcing gemini-4-hydrogen to xhigh', () => {
+  it('Test 5: honors declared targetEffort on gemini-4-hydrogen without forcing xhigh, while honoring per-model modelEfforts', () => {
     const availableSlugs = [
       'gemini-4-hydrogen-xhigh',
       'gemini-4-hydrogen-high',
@@ -2953,11 +2969,11 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     const w1 = resolveModelWithFallback({
       workerId: 'context-enricher',
       rolePool: 'breadth',
-      targetEffort: 'medium',
+      targetEffort: 'high',
       availableSlugs,
     });
-    assert.equal(w1.resolvedEffort, 'xhigh');
-    assert.equal(w1.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(w1.resolvedEffort, 'high');
+    assert.equal(w1.resolvedSlug, 'gemini-4-hydrogen-high');
 
     const w2 = resolveModelWithFallback({
       workerId: 'spec-architect',
@@ -2965,28 +2981,38 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       targetEffort: 'high',
       availableSlugs,
     });
-    assert.equal(w2.resolvedEffort, 'xhigh');
-    assert.equal(w2.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(w2.resolvedEffort, 'high');
+    assert.equal(w2.resolvedSlug, 'gemini-4-hydrogen-high');
 
     const w3 = resolveModelWithFallback({
       workerId: 'flash-scanner',
       rolePool: 'flash',
-      targetEffort: 'high',
+      targetEffort: 'medium',
       availableSlugs,
     });
-    assert.equal(w3.resolvedEffort, 'xhigh');
-    assert.equal(w3.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(w3.resolvedEffort, 'medium');
+    assert.equal(w3.resolvedSlug, 'gemini-4-hydrogen-medium');
+
+    // Explicit xhigh target still resolves cleanly when requested
+    const w4 = resolveModelWithFallback({
+      workerId: 'flash-scanner',
+      rolePool: 'flash',
+      targetEffort: 'xhigh',
+      availableSlugs,
+    });
+    assert.equal(w4.resolvedEffort, 'xhigh');
+    assert.equal(w4.resolvedSlug, 'gemini-4-hydrogen-xhigh');
   });
 
   it('Test 6: enforces frontmatter alignment and preserves pinnedSlug during cooldown fallback', () => {
     const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
     const ceContent = fs.readFileSync(path.join(repoRoot, 'agents', 'context-enricher.md'), 'utf8');
     assert.equal(ceContent.includes('model: flash'), true);
-    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-xhigh'), true);
+    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-high'), true);
 
     const avContent = fs.readFileSync(path.join(repoRoot, 'agents', 'app-verifier.md'), 'utf8');
     assert.equal(avContent.includes('model: flash'), true);
-    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-xhigh'), true);
+    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-high'), true);
 
     const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-frontmatter-test-'));
     try {
@@ -2994,7 +3020,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       fs.mkdirSync(agentsDir, { recursive: true });
       fs.writeFileSync(
         path.join(agentsDir, 'spec-architect.md'),
-        '---\nname: spec-architect\nmodel: pro\n# pinnedSlug: gemini-4-argon-high\n# targetEffort: high\nsubagent: true\n---\n# Instructions'
+        '---\nname: spec-architect\nmodel: pro\n# pinnedSlug: gemini-4-neon-high\n# targetEffort: high\nsubagent: true\n---\n# Instructions'
       );
 
       // Active fallback scenario
@@ -3002,7 +3028,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
         'spec-architect': {
           modelTier: 'pro',
           targetEffort: 'high',
-          resolvedSlug: 'gemini-4-hydrogen-xhigh',
+          resolvedSlug: 'gemini-4-hydrogen-high',
           activeFallback: true,
           reason: 'Cooldown fallback',
         },
@@ -3016,8 +3042,8 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
 
       const updated = fs.readFileSync(path.join(agentsDir, 'spec-architect.md'), 'utf8');
       assert.equal(updated.includes('model: pro'), true);
-      assert.equal(updated.includes('# pinnedSlug: gemini-4-argon-high'), true);
-      assert.equal(updated.includes('# activeSlug: gemini-4-hydrogen-xhigh'), true);
+      assert.equal(updated.includes('# pinnedSlug: gemini-4-neon-high'), true);
+      assert.equal(updated.includes('# activeSlug: gemini-4-hydrogen-high'), true);
       assert.equal(updated.includes('# fallbackReason: Cooldown fallback'), true);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
@@ -3170,9 +3196,12 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     assert.equal(parsed.ok, true);
     assert.equal(parsed.groups.length, 3);
 
-    // Group 0: Gemini Models
+    // Group 0: Gemini Models (unified bucket covering Neon, Carbon, Argon, Hydrogen, Flash)
     assert.equal(parsed.groups[0].name, 'Gemini Models');
     assert.deepEqual(parsed.groups[0].buckets[0].models, [
+      'gemini-4-neon',
+      'gemini-4-carbon',
+      'gemini-4-argon',
       'gemini-4-hydrogen',
       'gemini-4-flash',
       'gemini-3.8-flash',
@@ -3354,14 +3383,24 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
 
   it('Test 13: evaluates effortUpgraded vs downgraded semantics and verifies applyPinnedModelsToAgents baseline preservation on sync', () => {
     // 1. Effort upgraded vs downgraded semantics
-    // Target 'high', hydrogen forced to 'xhigh' by Funnel Effort Invariant -> upgrade!
+    // Maintainer targets 'medium' on Opus, but modelEfforts upgrades fallback on Neon to 'high' -> upgrade!
+    const now = Date.now();
     const upgraded = resolveModelWithFallback({
-      workerId: 'flash-scanner',
-      rolePool: 'breadth',
-      targetEffort: 'high',
-      availableSlugs: ['gemini-4-hydrogen-xhigh'],
+      workerId: 'maintainer',
+      rolePool: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs: ['claude-opus-5-5-medium', 'gemini-4-neon-high', 'gemini-4-hydrogen-high'],
+      cooldownLedger: {
+        'claude-opus-5-5': {
+          throttledAt: new Date(now).toISOString(),
+          retryAfter: new Date(now + 60000).toISOString(),
+          reason: '429',
+        },
+      },
+      now,
     });
-    assert.equal(upgraded.resolvedEffort, 'xhigh');
+    assert.equal(upgraded.resolvedBaseSlug, 'gemini-4-neon');
+    assert.equal(upgraded.resolvedEffort, 'high');
     assert.equal(upgraded.effortUpgraded, true);
     assert.equal(upgraded.effortAdjusted, true);
     assert.equal(upgraded.downgraded, true); // backward-compatible flag
@@ -3387,7 +3426,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     try {
       fs.writeFileSync(
         path.join(agentsDir, 'spec-architect.md'),
-        '---\nname: spec-architect\nmodel: pro\n# pinnedSlug: gemini-4-argon-high\n# targetEffort: high\nsubagent: true\n---\n# Instructions'
+        '---\nname: spec-architect\nmodel: pro\n# pinnedSlug: gemini-4-neon-high\n# targetEffort: high\nsubagent: true\n---\n# Instructions'
       );
 
       // When called without explicit resolvedWorkers, applyPinnedModelsToAgents preserves baseline
@@ -3398,7 +3437,7 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
       });
 
       const updatedSpec = fs.readFileSync(path.join(agentsDir, 'spec-architect.md'), 'utf8');
-      assert.equal(updatedSpec.includes('# pinnedSlug: gemini-4-argon-high'), true);
+      assert.equal(updatedSpec.includes('# pinnedSlug: gemini-4-neon-high'), true);
       assert.equal(updatedSpec.includes('# activeSlug: claude-opus-5-5-high'), true);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
@@ -4018,9 +4057,13 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
     assert.equal(ROLE_MODEL_POOLS, DEFAULT_ROLE_POOLS);
     assert.deepEqual(DEFAULT_ROLE_POOLS.maintainer, [
       'claude-opus-5-5',
-      'gemini-4-argon',
+      'gemini-4-neon',
       'gemini-4-hydrogen',
     ]);
+    assert.deepEqual(WORKER_REGISTRY.maintainer.modelEfforts, {
+      'gemini-4-neon': 'high',
+      'gemini-4-hydrogen': 'high',
+    });
     assert.ok(MAINTAINABILITY_RULES);
     assert.equal(MAINTAINABILITY_RULES.softCodeLineCap, null);
     assert.equal(MAINTAINABILITY_RULES.designPhilosophy, 'deep-modules-and-seams');
@@ -4034,9 +4077,10 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
       'claude-opus-5-5-high',
       'claude-opus-5-5-medium',
       'claude-opus-5-5-low',
-      'gemini-4-argon-high',
-      'gemini-4-argon-medium',
-      'gemini-4-argon-low',
+      'gemini-4-neon-xhigh',
+      'gemini-4-neon-high',
+      'gemini-4-neon-medium',
+      'gemini-4-neon-low',
       'gemini-4-hydrogen-xhigh',
       'gemini-4-hydrogen-high',
       'gemini-4-hydrogen-medium',
@@ -4053,7 +4097,7 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
     assert.equal(resHealthy.resolvedSlug, 'claude-opus-5-5-medium');
     assert.equal(resHealthy.activeFallback, false);
 
-    // 2. claude-opus-5-5 in cooldown: resolves gemini-4-argon-medium
+    // 2. claude-opus-5-5 in cooldown: resolves gemini-4-neon-high via per-model modelEfforts
     const now = Date.now();
     const cooldownClaude = {
       'claude-opus-5-5': {
@@ -4062,7 +4106,7 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
         reason: 'Rate limited',
       },
     };
-    const resArgon = resolveModelWithFallback({
+    const resNeon = resolveModelWithFallback({
       workerId: 'maintainer',
       rolePool: 'maintainer',
       targetEffort: 'medium',
@@ -4070,14 +4114,14 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
       cooldownLedger: cooldownClaude,
       now,
     });
-    assert.equal(resArgon.resolvedBaseSlug, 'gemini-4-argon');
-    assert.equal(resArgon.resolvedSlug, 'gemini-4-argon-medium');
-    assert.equal(resArgon.activeFallback, true);
+    assert.equal(resNeon.resolvedBaseSlug, 'gemini-4-neon');
+    assert.equal(resNeon.resolvedSlug, 'gemini-4-neon-high');
+    assert.equal(resNeon.activeFallback, true);
 
-    // 3. Both claude-opus-5-5 and gemini-4-argon in cooldown: resolves gemini-4-hydrogen-xhigh
+    // 3. Both claude-opus-5-5 and gemini-4-neon in cooldown: resolves gemini-4-hydrogen-high
     const cooldownBoth = {
       ...cooldownClaude,
-      'gemini-4-argon': {
+      'gemini-4-neon': {
         throttledAt: new Date(now).toISOString(),
         retryAfter: new Date(now + 3600000).toISOString(),
         reason: 'Rate limited',
@@ -4092,7 +4136,7 @@ describe('Worker Registry & Model Fallback Chain for Maintainer', () => {
       now,
     });
     assert.equal(resHydrogen.resolvedBaseSlug, 'gemini-4-hydrogen');
-    assert.equal(resHydrogen.resolvedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(resHydrogen.resolvedSlug, 'gemini-4-hydrogen-high');
     assert.equal(resHydrogen.activeFallback, true);
   });
 });
@@ -4317,9 +4361,9 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
     assert.equal(job.fallbackTriggered, true);
     assert.deepEqual(job.fallbackChainTried, [
       'claude-opus-5-5-medium',
-      'gemini-4-argon-medium',
+      'gemini-4-neon-high',
     ]);
-    assert.equal(job.executedSlug, 'gemini-4-argon-medium');
+    assert.equal(job.executedSlug, 'gemini-4-neon-high');
 
     // Verify cooldown is recorded in models.json
     const modelsPath = path.join(stateDir, 'models.json');
@@ -4643,11 +4687,17 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       const resolved = resolveAllWorkerModels({
         stateDir,
         repoRoot: tempRepo,
-        availableSlugs: ['gemini-4-hydrogen-xhigh', 'gemini-4-argon-high', 'claude-opus-5-5-high'],
+        availableSlugs: [
+          'gemini-4-hydrogen-xhigh',
+          'gemini-4-hydrogen-high',
+          'gemini-4-neon-high',
+          'claude-opus-5-5-high',
+        ],
       });
       assert.equal(resolved.workers['hydrogen-xhigh-reviewer'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
-      assert.equal(resolved.workers['hydrogen-xhigh-implementer'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
-      assert.equal(resolved.workers['hydrogen-xhigh-researcher'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(resolved.workers['hydrogen-high-implementer'].resolvedSlug, 'gemini-4-hydrogen-high');
+      assert.equal(resolved.workers['hydrogen-high-researcher'].resolvedSlug, 'gemini-4-hydrogen-high');
+      assert.equal(resolved.workers['neon-high-implementer'].resolvedSlug, 'gemini-4-neon-high');
 
       // CLI list & pin compatibility
       const exitList = await runCli(['agents', 'list', '--repo-root', tempRepo, '--json']);
@@ -4694,14 +4744,14 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         /Unknown or unpinned workerId/
       );
 
-      // Strict pin must not silently fall back to argon/opus when configured strictly on hydrogen
+      // Strict pin must not silently fall back to neon/opus when configured strictly on hydrogen
       fs.writeFileSync(
-        path.join(agentsDir, 'hydrogen-xhigh-implementer.md'),
-        '---\nname: hydrogen-xhigh-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-xhigh\n# targetEffort: xhigh\n---\n# Test'
+        path.join(agentsDir, 'hydrogen-high-implementer.md'),
+        '---\nname: hydrogen-high-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-high\n# targetEffort: high\n---\n# Test'
       );
       const triedModels = [];
       const failJob = dispatchWorkerJob({
-        workerId: 'hydrogen-xhigh-implementer',
+        workerId: 'hydrogen-high-implementer',
         prompt: 'Strict pin check',
         repoRoot: tempRepo,
         stateDir,
@@ -4713,12 +4763,12 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         },
       });
       assert.equal(failJob.status, 'FAILED');
-      assert.deepEqual(triedModels, ['gemini-4-hydrogen-xhigh']);
+      assert.deepEqual(triedModels, ['gemini-4-hydrogen-high']);
 
       // Honors models.json worker override cleanly
       fs.writeFileSync(
         path.join(agentsDir, 'flash-implementer.md'),
-        '---\nname: flash-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-xhigh\n# targetEffort: xhigh\n---\n# Test'
+        '---\nname: flash-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-high\n# targetEffort: high\n---\n# Test'
       );
       await runCli(['models', 'pin', '--worker', 'flash-implementer', '--slug', 'gemini-4-flash-high', '--repo-root', tempRepo, '--dry-run']);
       saveModelConfig(stateDir, {
@@ -4768,7 +4818,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         true
       );
 
-      // Clean pro-coder + strict hydrogen-xhigh-implementer fixtures
+      // Clean spec-architect + strict hydrogen-high-implementer + strict neon-high-implementer fixtures
       fs.rmSync(path.join(agentsDir, 'sous.md'));
       for (const id of Object.keys(WORKER_REGISTRY)) {
         const def = WORKER_REGISTRY[id];
@@ -4786,7 +4836,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       try {
         missingIntentCode = await runCli([
           'dispatch',
-          '--worker', 'pro-coder',
+          '--worker', 'spec-architect',
           '--prompt', 'Refactor state',
           '--dry-run',
           '--repo-root', tempRepo,
@@ -4797,10 +4847,10 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       assert.equal(missingIntentCode, 1);
       assert.match(errLogs.join('\n'), /--intent/);
 
-      // 2. CLI dispatch WITH --intent and explicit --slug works
+      // 2. CLI dispatch WITH --intent and explicit --slug works (including explicit hydrogen xhigh opt-in)
       const intentionalCode = await runCli([
         'dispatch',
-        '--worker', 'pro-coder',
+        '--worker', 'spec-architect',
         '--intent', 'Need xhigh hydrogen exploratory reasoning for prototype synthesis',
         '--slug', 'gemini-4-hydrogen-xhigh',
         '--prompt', 'Build feel prototype',
@@ -4814,7 +4864,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       assert.throws(
         () =>
           dispatchWorkerJob({
-            workerId: 'pro-coder',
+            workerId: 'spec-architect',
             intent: 'Invalid effort test',
             slug: 'claude-opus-5-5-xhigh',
             prompt: 'Test',
@@ -4825,13 +4875,26 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         /does not support effort 'xhigh'/
       );
 
-      // 4. Explicit override on strictPin=true worker rejects cleanly
+      // 4. Explicit override on strictPin=true workers rejects cleanly
       assert.throws(
         () =>
           dispatchWorkerJob({
-            workerId: 'hydrogen-xhigh-implementer',
+            workerId: 'hydrogen-high-implementer',
             intent: 'Attempt downgrade',
             effort: 'low',
+            prompt: 'Test',
+            repoRoot: tempRepo,
+            stateDir,
+            dryRun: true,
+          }),
+        /strictPin=true/
+      );
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'neon-high-implementer',
+            intent: 'Attempt override on neon strictPin',
+            effort: 'medium',
             prompt: 'Test',
             repoRoot: tempRepo,
             stateDir,
@@ -4843,7 +4906,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       // 5. Explicit --slug records intent + selectionMode, and --resume <jobId> passes --conversation
       let firstArgs = [];
       const firstJob = dispatchWorkerJob({
-        workerId: 'pro-coder',
+        workerId: 'spec-architect',
         intent: 'Initial deep implementation on hydrogen xhigh',
         slug: 'gemini-4-hydrogen-xhigh',
         prompt: 'Implement v1',
@@ -4864,7 +4927,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
 
       let resumeArgs = [];
       const resumedJob = dispatchWorkerJob({
-        workerId: 'pro-coder',
+        workerId: 'spec-architect',
         intent: 'Continue warm context for follow-up polish on hydrogen xhigh',
         slug: 'gemini-4-hydrogen-xhigh',
         resume: firstJob.jobId,
@@ -4983,7 +5046,8 @@ describe('Discovery Fast-Iteration Lane (DISCOVERY vs FUNNEL)', () => {
       assert.equal(queue[0].workflowLane, 'DISCOVERY');
       assert.equal(queue[0].stageId, null);
       assert.equal(queue[0].worker, 'sous');
-      assert.equal(queue[0].pinnedSlug, 'gemini-4-hydrogen-xhigh');
+      assert.equal(queue[0].pinnedSlug, 'gemini-4-hydrogen-high');
+      assert.equal(queue[0].thinkingEffort, 'high');
 
       const briefing = renderBriefingMarkdown(
         reduceStationSnapshot({
@@ -5000,5 +5064,187 @@ describe('Discovery Fast-Iteration Lane (DISCOVERY vs FUNNEL)', () => {
       fs.rmSync(tempRepo, { recursive: true, force: true });
       fs.rmSync(tempSandbox, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restructure', () => {
+  it('enforces maintainer per-model fallback effort chain in both resolveModelWithFallback and resolveDispatchPlan', () => {
+    const availableSlugs = [
+      'claude-opus-5-5-medium',
+      'gemini-4-neon-xhigh',
+      'gemini-4-neon-high',
+      'gemini-4-neon-medium',
+      'gemini-4-hydrogen-xhigh',
+      'gemini-4-hydrogen-high',
+      'gemini-4-hydrogen-medium',
+    ];
+    const now = Date.now();
+
+    // resolveModelWithFallback: Opus -> Neon High -> Hydrogen High
+    const r1 = resolveModelWithFallback({
+      workerId: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs,
+      cooldownLedger: {},
+      now,
+    });
+    assert.equal(r1.resolvedSlug, 'claude-opus-5-5-medium');
+
+    const r2 = resolveModelWithFallback({
+      workerId: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs,
+      cooldownLedger: {
+        'claude-opus-5-5': {
+          throttledAt: new Date(now).toISOString(),
+          retryAfter: new Date(now + 60000).toISOString(),
+          reason: '429',
+        },
+      },
+      now,
+    });
+    assert.equal(r2.resolvedSlug, 'gemini-4-neon-high');
+
+    const r3 = resolveModelWithFallback({
+      workerId: 'maintainer',
+      targetEffort: 'medium',
+      availableSlugs,
+      cooldownLedger: {
+        'claude-opus-5-5': {
+          throttledAt: new Date(now).toISOString(),
+          retryAfter: new Date(now + 60000).toISOString(),
+          reason: '429',
+        },
+        'gemini-4-neon': {
+          throttledAt: new Date(now).toISOString(),
+          retryAfter: new Date(now + 60000).toISOString(),
+          reason: '429',
+        },
+      },
+      now,
+    });
+    assert.equal(r3.resolvedSlug, 'gemini-4-hydrogen-high');
+
+    // resolveDispatchPlan: default candidateSlugs honor per-model effort overrides
+    const planDefault = resolveDispatchPlan({
+      workerId: 'maintainer',
+      workerDef: WORKER_REGISTRY.maintainer,
+      intent: 'Deepen module seam',
+      requireIntent: true,
+    });
+    assert.deepEqual(
+      planDefault.candidateSlugs.map((c) => c.slug),
+      ['claude-opus-5-5-medium', 'gemini-4-neon-high', 'gemini-4-hydrogen-high']
+    );
+
+    // Explicit --effort overrides per-model defaults cleanly
+    const planExplicit = resolveDispatchPlan({
+      workerId: 'maintainer',
+      workerDef: WORKER_REGISTRY.maintainer,
+      intent: 'Explicit low effort pass',
+      requireIntent: true,
+      effort: 'low',
+    });
+    assert.deepEqual(
+      planExplicit.candidateSlugs.map((c) => c.slug),
+      ['claude-opus-5-5-low', 'gemini-4-neon-low', 'gemini-4-hydrogen-low']
+    );
+  });
+
+  it('honors declared targetEffort on gemini-4-hydrogen while permitting explicit --slug gemini-4-hydrogen-xhigh', () => {
+    const resolved = resolveModelWithFallback({
+      workerId: 'flash-implementer',
+      targetEffort: 'high',
+      availableSlugs: ['gemini-4-hydrogen-xhigh', 'gemini-4-hydrogen-high'],
+    });
+    assert.equal(resolved.resolvedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(resolved.resolvedEffort, 'high');
+    assert.equal(resolved.effortUpgraded, false);
+
+    const planExplicitXhigh = resolveDispatchPlan({
+      workerId: 'flash-implementer',
+      workerDef: WORKER_REGISTRY['flash-implementer'],
+      intent: 'Explicit xhigh opt-in for tough debugging',
+      requireIntent: true,
+      slug: 'gemini-4-hydrogen-xhigh',
+    });
+    assert.equal(planExplicitXhigh.requestedSlug, 'gemini-4-hydrogen-xhigh');
+    assert.equal(planExplicitXhigh.requestedEffort, 'xhigh');
+  });
+
+  it('rejects xhigh on gemini-4-carbon and keeps carbon opt-in (excluded from default rolePools)', () => {
+    assert.deepEqual(MODEL_BASE_EFFORTS['gemini-4-carbon'], ['high', 'medium', 'low']);
+    assert.equal(MODEL_BASE_EFFORTS['gemini-4-carbon'].includes('xhigh'), false);
+
+    // Carbon must not appear in any automatic fallback rolePool
+    for (const [poolName, models] of Object.entries(DEFAULT_ROLE_POOLS)) {
+      assert.equal(
+        models.includes('gemini-4-carbon'),
+        false,
+        `DEFAULT_ROLE_POOLS.${poolName} must not automatically include opt-in gemini-4-carbon`
+      );
+      assert.equal(
+        models.includes('gemini-4-argon'),
+        false,
+        `DEFAULT_ROLE_POOLS.${poolName} must not include retired gemini-4-argon`
+      );
+    }
+
+    assert.throws(
+      () =>
+        resolveDispatchPlan({
+          workerId: 'spec-architect',
+          workerDef: WORKER_REGISTRY['spec-architect'],
+          intent: 'Attempt invalid carbon xhigh',
+          requireIntent: true,
+          slug: 'gemini-4-carbon-xhigh',
+        }),
+      /does not support effort 'xhigh'/
+    );
+
+    // Opt-in carbon high works cleanly
+    const carbonHighPlan = resolveDispatchPlan({
+      workerId: 'spec-architect',
+      workerDef: WORKER_REGISTRY['spec-architect'],
+      intent: 'Explicit carbon high opt-in',
+      requireIntent: true,
+      slug: 'gemini-4-carbon-high',
+    });
+    assert.equal(carbonHighPlan.requestedSlug, 'gemini-4-carbon-high');
+  });
+
+  it('defines neon-high-implementer, hydrogen-high-implementer, hydrogen-high-researcher with strictPin and removes pro-coder', () => {
+    assert.equal(Object.keys(WORKER_REGISTRY).length, 13);
+    assert.equal(WORKER_REGISTRY['pro-coder'], undefined);
+    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'], undefined);
+    assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'], undefined);
+
+    assert.equal(WORKER_REGISTRY['neon-high-implementer'].pinnedSlug, 'gemini-4-neon-high');
+    assert.equal(WORKER_REGISTRY['neon-high-implementer'].rolePool, 'neon');
+    assert.equal(WORKER_REGISTRY['neon-high-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-high-implementer'].stageId, 'STAGE_6_RELEASE');
+
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].rolePool, 'hydrogen');
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].strictPin, true);
+
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].rolePool, 'hydrogen');
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].strictPin, true);
+
+    assert.equal(parsePinnedSlug('gemini-4-neon-high').rolePool, 'neon');
+    assert.equal(parsePinnedSlug('gemini-4-hydrogen-high').rolePool, 'hydrogen');
+  });
+
+  it('maps unified Gemini Models quota buckets to gemini-4-neon and gemini-4-carbon alongside hydrogen/flash', () => {
+    const unified = mapQuotaBucketToModels('Gemini Models', 'gemini-5h');
+    assert.equal(unified.includes('gemini-4-neon'), true);
+    assert.equal(unified.includes('gemini-4-carbon'), true);
+    assert.equal(unified.includes('gemini-4-hydrogen'), true);
+    assert.equal(unified.includes('gemini-4-flash'), true);
+    assert.equal(unified.includes('gemini-3.8-flash'), true);
+
+    // Legacy explicit argon bucket preserved for backwards compatibility
+    assert.deepEqual(mapQuotaBucketToModels('Gemini 4 Argon', 'gemini-argon-wtu-weekly'), ['gemini-4-argon']);
   });
 });

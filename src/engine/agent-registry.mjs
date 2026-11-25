@@ -71,7 +71,14 @@ export function parsePinnedSlug(pinnedSlug) {
   const targetEffort = match[2];
   const isFlashBase = baseSlug.includes('hydrogen') || baseSlug.includes('flash');
   const modelTier = isFlashBase ? 'flash' : 'pro';
-  const rolePool = baseSlug === 'gemini-4-hydrogen' ? 'hydrogen' : isFlashBase ? 'flash' : 'depth';
+  const rolePool =
+    baseSlug === 'gemini-4-hydrogen'
+      ? 'hydrogen'
+      : baseSlug === 'gemini-4-neon'
+        ? 'neon'
+        : isFlashBase
+          ? 'flash'
+          : 'depth';
   return {
     pinnedSlug: trimmed,
     baseSlug,
@@ -512,7 +519,7 @@ export function resolveDispatchPlan({
   const sel = parseExplicitDispatchSelection({ workerId, workerDef, modelConfig, slug, model, effort });
   const targetEffort = sel.explicitEffort || sel.workerOverride.targetEffort || workerDef.targetEffort || 'medium';
   const effectivePool = sel.workerOverride.rolePool || workerDef.rolePool || 'flash';
-  const poolBases = modelConfig.rolePools?.[effectivePool] || DEFAULT_ROLE_POOLS[effectivePool] || ['gemini-4-argon'];
+  const poolBases = modelConfig.rolePools?.[effectivePool] || DEFAULT_ROLE_POOLS[effectivePool] || ['gemini-4-neon'];
 
   if (sel.explicitBase && MODEL_BASE_EFFORTS[sel.explicitBase]) {
     const supported = MODEL_BASE_EFFORTS[sel.explicitBase];
@@ -556,7 +563,10 @@ export function resolveDispatchPlan({
 
   if (!sel.isStrictPin) {
     for (const base of poolBases) {
-      pushCandidate(base, targetEffort, sel.strictEffortMatch);
+      const poolEffort =
+        (!sel.explicitEffort && workerDef?.modelEfforts && workerDef.modelEfforts[base]) ||
+        targetEffort;
+      pushCandidate(base, poolEffort, sel.strictEffortMatch);
     }
   }
 

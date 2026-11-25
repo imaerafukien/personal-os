@@ -13,7 +13,7 @@ sequenceDiagram
     actor Operator
     participant Sous as sous (Chief of Staff)
     participant Linear as Linear (Team AGE)
-    participant Worker as pro-coder
+    participant Worker as neon-high-implementer
     participant Git as GitHub Remote
 
     Operator->>Sous: Request work on task

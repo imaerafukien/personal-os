@@ -14,11 +14,11 @@ flowchart TD
     Mise --> AutoPromote["Proactive Auto-Promoter\nsrc/sync/promoter.mjs"]
     Mise --> State[("Station State\n.state/station.json\n.state/briefing.md")]
     State --> Sous["sous Chief of Staff & Maintainer\nagents/sous.md\nInteractive Session"]
-    Sous --> ProCoder["pro-coder Worker\nagents/pro-coder.md\nTier: pro"]
+    Sous --> NeonWorker["neon-high-implementer Worker\nagents/neon-high-implementer.md\nTier: pro"]
     Sous --> FlashScanner["flash-scanner Worker\nagents/flash-scanner.md\nTier: flash"]
     Sous --> SelfHealer["self-healer Worker\nagents/self-healer.md\nTier: flash"]
     Sous --> RetrospectWorker["retrospect Worker\nagents/retrospect.md\nTier: flash"]
-    ProCoder --> Reports[".state/reports/*"]
+    NeonWorker --> Reports[".state/reports/*"]
     FlashScanner --> Reports
     SelfHealer --> Reports
     RetrospectWorker --> Reports
@@ -33,10 +33,11 @@ The `sous` agent conducts interactive sessions. It reads the station briefing, r
 
 ### 3. Background Workers
 Workers execute long tasks in the background without blocking the operator:
-- `pro-coder`: Pinned to the `pro` model tier for deep implementation, architectural design, and strategic writing.
-- `flash-scanner`: Pinned to the `flash` model tier for fast repository triage, receipt scanning, and backlog hygiene.
-- `self-healer`: Pinned to the `flash` model tier for failure audits and tool repairs.
-- `retrospect`: Pinned to the `flash` model tier for mining session transcripts and drafting improvements from operator feedback.
+- `neon-high-implementer`: Strictly pinned to `gemini-4-neon-high` (`pro` tier) for deep implementation, OS upgrades, domain bootstrapping, and Stage 6 release.
+- `hydrogen-high-implementer` / `hydrogen-high-researcher`: Strictly pinned to `gemini-4-hydrogen-high` (`flash` tier) for narrow specs, exploratory prototyping, and broad context research.
+- `flash-scanner`: Pinned to the `flash` model tier (`gemini-4-hydrogen-high`) for fast repository triage, receipt scanning, and backlog hygiene.
+- `self-healer`: Pinned to the `flash` model tier (`gemini-4-hydrogen-high`) for failure audits and tool repairs.
+- `retrospect`: Pinned to the `flash` model tier (`gemini-4-hydrogen-high`) for mining session transcripts and drafting improvements from operator feedback.
 
 ### 4. Proactive Self-Healing Promotion Loop
 Workers submit proposals across four kinds: `rule`, `skill`, `agent`, and `code`. Proposals save to isolated envelopes under `.state/reports/`. The `mise` station engine and `sous` agent auto-promote safe proposals and test-verify code proposals, keeping the system continuously upgraded without human toil.

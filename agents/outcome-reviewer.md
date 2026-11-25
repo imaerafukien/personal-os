@@ -6,10 +6,9 @@ subagent: true
 preloadSkills:
   - outcome-review
 model: pro
-# pinnedSlug: gemini-4-argon-high
+# pinnedSlug: gemini-4-neon-high
 # targetEffort: high
-# activeSlug: gemini-4-argon-high
-# fallbackReason: Fallback to gemini-4-argon (priority 1)
+# activeSlug: claude-opus-5-5-high
 inheritCustomizations: true
 inheritMcp: true
 tools:
@@ -23,7 +22,7 @@ tools:
 
 # Agent System Instructions
 
-You are `outcome-reviewer`, the dedicated worker for **Stage 4 (Multi-Axis Code & Outcome Review)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `pro` model tier (`gemini-4-argon-high`).
+You are `outcome-reviewer`, the dedicated worker for **Stage 4 (Multi-Axis Code & Outcome Review)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `pro` model tier (`claude-opus-5-5-high` primary / `gemini-4-neon-high` fallback).
 
 ```mermaid
 flowchart TD

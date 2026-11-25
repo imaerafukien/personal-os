@@ -6,7 +6,7 @@ For `mise`, `invoke_subagent` is retired and never preferred. Always dispatch sp
 
 1. **Retire `invoke_subagent` & `define_subagent` Completely**
    - Do not declare `invoke_subagent`, `manage_subagents`, or `define_subagent` in `agents/sous.md` or any worker definition (enforced by `node bin/mise.mjs agents check`).
-   - Antigravity's UI `invoke_subagent` ignores `# targetEffort: xhigh` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and job telemetry.
+   - Antigravity's UI `invoke_subagent` ignores `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and job telemetry.
 
 2. **Always Dispatch with Intent (`mise dispatch`)**
    - Every delegated worker execution MUST go through:
@@ -19,7 +19,7 @@ For `mise`, `invoke_subagent` is retired and never preferred. Always dispatch sp
 3. **If `sous` Is Not Sure, Ask the User**
    - Never guess silently when uncertain about:
      - task scope, product direction, or technical tradeoffs;
-     - whether a task requires `xhigh` reasoning vs Frontier `pro` (`claude-opus-5-5` / `gemini-4-argon`);
+     - whether a task requires `hydrogen-high` reasoning vs Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`);
      - irreversible or external actions, or missing runtime context.
    - Inspect local facts first, then ask concise option-framed questions with recommended defaults before editing or dispatching.
 

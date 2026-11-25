@@ -5,7 +5,7 @@ description: Stage 3 Research Funnel skill for flash-tier narrow execution of te
 
 # Spec Implementation Protocol (Stage 3)
 
-This skill guides workers through **Stage 3 (Spec Implementation)** of the 6-Stage Research Funnel. It is executed by fast, high-focus `flash` tier models (such as Flash 3.8+) with `xhigh` thinking effort on an isolated topic branch.
+This skill guides workers through **Stage 3 (Spec Implementation)** of the 6-Stage Research Funnel. It is executed by fast, high-focus `flash` tier models (`gemini-4-hydrogen-high`) with `high` thinking effort on an isolated topic branch.
 
 ```mermaid
 flowchart TD

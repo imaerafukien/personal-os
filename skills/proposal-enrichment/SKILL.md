@@ -5,7 +5,7 @@ description: Stage 2 Research Funnel skill for translating executive decisions i
 
 # Proposal Enrichment Protocol (Stage 2)
 
-This skill guides workers through **Stage 2 (Proposal Enrichment)** of the 6-Stage Research Funnel. It is executed by `pro` tier models (Argon or Carbon series) with `high` thinking effort to convert high-level executive direction into a bulletproof, flash-ready technical blueprint.
+This skill guides workers through **Stage 2 (Proposal Enrichment)** of the 6-Stage Research Funnel. It is executed by `pro` tier depth models (`claude-opus-5-5-high` / `gemini-4-neon-high`) with `high` thinking effort to convert high-level executive direction into a bulletproof, flash-ready technical blueprint.
 
 ```mermaid
 flowchart TD

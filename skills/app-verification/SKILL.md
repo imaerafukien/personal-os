@@ -5,7 +5,7 @@ description: "Stage 5 Research Funnel skill for multi-source live verification (
 
 # Multi-Source App Verification Protocol (Stage 5)
 
-This skill guides workers through **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel. It is executed by a fresh `pro` tier agent (Fresh-Eyes Isolation: reviewer/verifier must differ from Stage 3 implementer) with `high` thinking effort to provide concrete empirical evidence that the implemented change functions correctly in a live runtime environment.
+This skill guides workers through **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel. It is executed by a fresh `flash` tier breadth agent (`gemini-4-hydrogen-high`; Fresh-Eyes Isolation: reviewer/verifier must differ from Stage 3 implementer) with `high` thinking effort to provide concrete empirical evidence that the implemented change functions correctly in a live runtime environment.
 
 ```mermaid
 flowchart TD
@@ -117,7 +117,7 @@ Depending on the domain and job type, the verifier must collect independent empi
 When live verification discovers a runtime failure, an unexpected edge-case, or a blind spot in the project's verifier script (e.g. `.cursor/skills/verify-expense-tracker/SKILL.md`), the worker has an obligation to heal the station:
 1. File a report using the `mise` CLI:
    ```bash
-   node bin/mise.mjs report --worker pro-coder --domain <DOMAIN> --kind lesson --title "Domain Invariant: <Title>" --target "lessons/<DOMAIN>.md" --content "<Details>" --why "<Root Cause>"
+   node bin/mise.mjs report --worker app-verifier --domain <DOMAIN> --kind lesson --title "Domain Invariant: <Title>" --target "lessons/<DOMAIN>.md" --content "<Details>" --why "<Root Cause>"
    ```
 2. Or update the domain verification skill to include this test in future automated sweeps.
 

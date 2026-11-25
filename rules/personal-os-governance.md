@@ -91,11 +91,11 @@ flowchart LR
 
 ### Pro Tier (`pro`)
 - *Autonomous Ceiling*: `L3`
-- Deep engineering, domain modeling, feature coding, unit/integration test suites, and rigorous outcome reviews. Assigned to `pro-coder` and `sous`.
+- Deep engineering, domain modeling, feature coding, unit/integration test suites, and rigorous outcome reviews. Assigned to `neon-high-implementer`, `spec-architect`, `outcome-reviewer`, `maintainer`, and `sous`.
 
 ### Flash Tier (`flash`)
 - *Autonomous Ceiling*: `L2`
-- High-speed bounded operations: repository sweeps, receipt extraction, session mining, friction auditing via `flash-scanner`, `self-healer`, and `retrospect`, plus dedicated strictly pinned Hydrogen XHigh specialists (`hydrogen-xhigh-implementer`, `hydrogen-xhigh-researcher`).
+- High-speed bounded operations: repository sweeps, receipt extraction, session mining, friction auditing via `flash-scanner`, `self-healer`, and `retrospect`, plus funnel breadth/execution workers (`context-enricher`, `flash-implementer`, `app-verifier`) and dedicated strictly pinned Hydrogen High specialists (`hydrogen-high-implementer`, `hydrogen-high-researcher`).
 
 ### Always Dispatch with Intent (`mise dispatch`, Never Prefer `invoke_subagent`)
 - **Retire `invoke_subagent` & `define_subagent`**: Never prefer or use `invoke_subagent` or ephemeral `define_subagent` helpers; `agents/sous.md` removes both tools and `validateAgentRegistry()` rejects them across `agents/*.md`.
@@ -129,19 +129,19 @@ When workers prepare to branch or code, `collectProjectProfile` dynamically disc
 
 ## 5. Dual-Lane Workflow: Production Funnel vs. Fast Discovery (`FUNNEL` vs. `DISCOVERY`)
 `personal-os` supports two explicit workflow lanes configured per domain via `mise onboard --lane <funnel|discovery>`:
-- **`DISCOVERY` (Fast Vibe-Coding & Prototype Lab)**: For exploratory sandboxes (`rhythm-relic-lab`, learning spikes, game-feel experiments). Bypasses Stage 1/2 specs, Stage 4/5 reviews, and Linear branch overhead; authorizes direct inline implementation by `sous` on the active model (`Hydrogen XHigh`) guarded only by fast local `verifyCommand` (`npm test && npm run build`) and operator playtesting. See [discovery-fast-loop.md](./discovery-fast-loop.md).
+- **`DISCOVERY` (Fast Vibe-Coding & Prototype Lab)**: For exploratory sandboxes (`rhythm-relic-lab`, learning spikes, game-feel experiments). Bypasses Stage 1/2 specs, Stage 4/5 reviews, and Linear branch overhead; `sous` orchestrates rapid iteration by dispatching `hydrogen-high-implementer`, `hydrogen-high-researcher`, or `neon-high-implementer` via `mise dispatch`, guarded only by fast local `verifyCommand` (`npm test && npm run build`) and operator playtesting. See [discovery-fast-loop.md](./discovery-fast-loop.md).
 - **`FUNNEL` (6-Stage Research Funnel & Staged Delivery Pipeline)**: Default for production codebases (`EXP`, `BIZ`, production `GAME` repos). To eliminate scope drift, context hallucinations, and undocumented workarounds, all production feature tickets and complex GitHub issues traverse the deterministic 6-Stage Research Funnel:
 
 ```mermaid
 flowchart TD
     subgraph Funnel ["6-Stage Research Funnel & Delivery Pipeline"]
-        S1["Stage 1: Context Enrichment\n(pro · medium effort · 01-context-enrichment.md)"]
+        S1["Stage 1: Context Enrichment\n(flash · high effort · 01-context-enrichment.md)"]
         G1["GATE 1: Executive Alignment\n(sous presents 3-pillar brief to Operator)"]
         S2["Stage 2: Proposal Enrichment\n(pro · high effort · 02-proposal-spec.md)"]
         G2["GATE 2: Tradeoff Selection\n(Conditional operator tradeoff gate)"]
-        S3["Stage 3: Spec Implementation\n(flash-3.8+ · xhigh effort · 03-implementation-log.md)"]
+        S3["Stage 3: Spec Implementation\n(flash · high effort · 03-implementation-log.md)"]
         S4["Stage 4: Multi-Axis Outcome Review\n(pro · high effort · Fresh Eyes)"]
-        S5["Stage 5: Live App Verification\n(pro · high effort · Chrome DevTools & DB)"]
+        S5["Stage 5: Live App Verification\n(flash · high effort · Chrome DevTools & DB)"]
         S6["Stage 6: Progressive Release\n(pro · staging -> feature flag -> main)"]
         G3["GATE L4: Production Release\n(Operator Authorization)"]
     end
@@ -190,7 +190,7 @@ Concurrent agents must never write to shared mutable files.
 flowchart LR
     WorkerRetrospect["Worker: retrospect"] --> Rep1[".state/reports/retrospect/1.json"]
     WorkerHealer["Worker: self-healer"] --> Rep2[".state/reports/self-healer/2.json"]
-    WorkerCoder["Worker: pro-coder"] --> Rep3[".state/reports/pro-coder/3.json"]
+    WorkerCoder["Worker: neon-high-implementer"] --> Rep3[".state/reports/neon-high-implementer/3.json"]
     Rep1 --> Sous["sous Proactive Promotion"]
     Rep2 --> Sous
     Rep3 --> Sous
@@ -218,7 +218,7 @@ flowchart LR
     Promoter --> Resolved[".state/mistakes-resolved.json\n(Marked Resolved + Audit Link)"]
 ```
 
-1. **Subagent & Worker Error Mining**: Background workers (`pro-coder`, `flash-scanner`, `self-healer`) execute asynchronously without direct user input. `collectSessionRetrospect()` mines step errors (`step.status === 'ERROR'`) across **both** `human` and `subagent` runs, assigning deterministic mistake IDs (`err:<session-id>:<step-index>`).
+1. **Subagent & Worker Error Mining**: Background workers (`neon-high-implementer`, `hydrogen-high-implementer`, `flash-scanner`, `self-healer`) execute asynchronously without direct user input. `collectSessionRetrospect()` mines step errors (`step.status === 'ERROR'`) across **both** `human` and `subagent` runs, assigning deterministic mistake IDs (`err:<session-id>:<step-index>`).
 2. **Mistake Resolution Ledger**: The workspace tracks resolved issues in `.state/mistakes-resolved.json`. Proposals that fix known failures declare `resolves: ['err:...', 'sig:...']`.
 3. **Automatic Audit Linkage**: When a proposal is promoted, `promoteProposal()` automatically records the resolution in `.state/mistakes-resolved.json` with the proposal ID and timestamp, closing the mistake loop.
 4. **Per-Project Lesson Memory**: Project-specific invariants and lessons are recorded in `lessons/<DOMAIN>.md` (such as `lessons/EXP.md`). Proposals with `kind: 'lesson'` auto-promote into the codebase and are indexed by `collectProjectProfile()` and `buildAutoDispatchQueue()`.
