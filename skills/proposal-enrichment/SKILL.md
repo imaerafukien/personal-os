@@ -41,6 +41,11 @@ The specification must define:
 6. **Verification Recipe**: Explicit command line to verify green status (e.g. `npm run check-all && npm run build`).
 7. **Deep Module & Seam Design (`codebase-design`)**: Design modules with small, simple **interfaces** that hide substantial internal **implementation** at clean **seams**, maximizing **leverage** and **locality**. Do **not** enforce numeric file line caps (`500L`) or split cohesive logic into shallow pass-through files; flag `hasTradeoffs: true` for `GATE_2_TRADEOFF_SELECTION` only when genuine architectural seam or data-model trade-offs exist (use `DESIGN-IT-TWICE.md` when comparing competing interface shapes).
 8. **Tiered Semantic Docstrings**: Require `@purpose` on every module header and function, with conditional `@primitive`, `@invariant`, `@sideEffects`, and `@whyNot` tags.
+9. **Schema Migration & Backward-Compatibility Checklist (`rules/schema-migration-hygiene.md`)**: For any schema-touching change, explicitly specify:
+   - **Migration Tier (`M1` / `M2` / `M3`) & Rationale**: Declare `M1` (Lazy Backward Compat), `M2` (M1 + Dry-Run-First Backfill), or `M3` (Read-Only Legacy).
+   - **Named Legacy States**: Enumerate every pre-migration vs. post-migration document shape and define additive-only optional fields + deterministic Read/Edit/Delete/Duplicate fallbacks (zero runtime guess-linking).
+   - **User-Error Risk Matrix**: Document double-adjustment, silent omission, and UI badge/confirmation mitigations per legacy state, plus mixed-era invariants and security rules/composite indexes.
+   - **Legacy Fixture TDD Cases**: Include at least one failing-first test per named legacy shape (omitting all new optional fields) across Read, Edit, Delete, and Duplicate paths.
 
 ---
 
@@ -61,7 +66,10 @@ The worker writes `.state/pipeline/<ticketId>/02-proposal-spec.md` structured as
 | `test/investments.test.mjs` | Create | TDD unit test suite |
 
 ## 3. Schema & Data Models
-- Exact data shape, Firestore rules/indexes, and validation invariants.
+- Exact data shape (additive optional fields only), Firestore rules/indexes, and validation invariants.
+- **Migration Tier (`M1` / `M2` / `M3`) & Rationale** (per `rules/schema-migration-hygiene.md`).
+- **Named Legacy States & Fallbacks**: Enumerate pre-migration vs. post-migration shapes + deterministic Read/Edit/Delete/Duplicate fallbacks (zero runtime guess-linking).
+- **User-Error Risk Matrix**: Double-adjustment, silent omission, and UI badge/confirmation safeguards per legacy state.
 
 ## 4. Function Signatures & API Contracts
 - Exported functions, inputs, outputs, exceptions.
@@ -69,7 +77,8 @@ The worker writes `.state/pipeline/<ticketId>/02-proposal-spec.md` structured as
 ## 5. TDD Test Plan (Red-Green-Refactor)
 1. Failing test asserting X.
 2. Failing test asserting boundary condition Y.
-3. Integration assertion Z.
+3. Legacy fixture tests per named legacy shape (omitting all new optional fields) across Read, Edit, Delete, and Duplicate paths.
+4. Integration assertion Z.
 
 ## 6. Feature Flag & Progressive Rollout
 - Flag name: `FEATURE_FLAG_<NAME>`.

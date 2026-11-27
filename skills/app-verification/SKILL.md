@@ -87,6 +87,9 @@ Depending on the domain and job type, the verifier must collect independent empi
    - Verify security rules allow intended user operations and strictly deny unauthorized cross-tenant reads or writes.
 2. **API & Server Health**:
    - Verify network request status codes (`list_network_requests`), response payloads, and latency headers.
+3. **Mixed Legacy + Modern Schema Verification (`rules/schema-migration-hygiene.md`)** *(when persisted schemas change)*:
+   - Seed **mixed legacy** (omitting all new optional fields) **+ modern** fixtures in the emulator/database and verify **Read**, **Edit**, **Delete**, and **Duplicate** flows end-to-end.
+   - Confirm unambiguous UI badges/confirmations for legacy records, mixed-era invariant conservation, and updated security rules / composite indexes.
 
 #### C. AI & Multimodal Invariants
 1. **Audio & Voice**: Verify WebAudio gestures (`primeMicrophoneStream()`) comply with browser auto-play policies.

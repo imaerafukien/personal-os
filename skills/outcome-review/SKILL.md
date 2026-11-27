@@ -57,6 +57,11 @@ Read `references/lenses.md` for the probes behind each lens. Not every lens appl
    - Audit module design using the `codebase-design` vocabulary (**module**, **interface**, **implementation**, **depth**, **seam**, **adapter**, **leverage**, **locality**). Flag shallow pass-through wrappers or leaky seams, and never penalize cohesive deep modules for file line count.
    - Verify every module header and function adheres to the Tiered Semantic Docstring Standard (`@purpose` mandatory; `@primitive`, `@invariant`, `@sideEffects`, `@whyNot` conditional).
    - **Missing Docstrings Bounce Routing**: Immediately bounce missing `@purpose` docstrings directly back to Stage 3 (`flash-implementer`) via `status: BOUNCED_TO_IMPLEMENTER` without Operator interruption.
+10. **Schema Migration & Backward-Compatibility Gate (`rules/schema-migration-hygiene.md`)** *(when persisted schemas change)*:
+    - **Legacy Fixture Exit Criterion**: Require at least one passing automated test per named legacy document shape (omitting all new optional fields) across **Read**, **Edit**, **Delete**, and **Duplicate** paths before merge.
+    - **Zero Runtime Guess-Linking**: Confirm write, edit, and delete paths never heuristically infer missing foreign keys (no fuzzy `date + amount + note` matching) and instead run deterministic, non-destructive fallbacks.
+    - **User-Error & Double-Adjustment Attack**: Attack every named legacy state for double-adjustment (e.g., double-refunding an account across two screens), silent omission, and unambiguous UI badges/confirmations where legacy records behave differently.
+    - **Mixed-Era Invariants & Rollout Safety**: Confirm coexisting legacy and modern records conserve domain invariants (`cleanFirestoreData`/`deleteField` hygiene, stale-tab safety, security rules, and composite indexes).
 
 **Blind dispatched passes (`mise dispatch`).** For large changes, split lenses across parallel blind worker dispatches via `node bin/mise.mjs dispatch --worker outcome-reviewer --intent "Blind fresh-eyes outcome lens pass (pro/high)"` (prefer dedicated pinned profiles over UI subagents): (1+6), (2+4), (3+7), (5). Each dispatched worker prompt contains **only**:
 - the verbatim anchor
