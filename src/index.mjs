@@ -90,6 +90,7 @@ import {
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
+  checkProofPublishingGate,
 } from './engine/pipeline.mjs';
 import {
   parseAgyModelsOutput,
@@ -116,6 +117,7 @@ import {
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
+  recordProofPublishedManifest,
   validateProofImages,
   postOrUpdateComment,
   toHumanTitle,
@@ -193,6 +195,7 @@ export {
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
+  checkProofPublishingGate,
   parseAgyModelsOutput,
   detectAvailableModels,
   resolveBestEffortSlug,
@@ -215,6 +218,7 @@ export {
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
+  recordProofPublishedManifest,
   validateProofImages,
   postOrUpdateComment,
   toHumanTitle,

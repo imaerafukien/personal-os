@@ -33,15 +33,16 @@ flowchart TD
 The specification produced must be **Flash-Ready**. A flash-tier implementation worker must not need to guess file paths, function signatures, or edge-case handling.
 
 The specification must define:
-1. **Exact File Targets**: Absolute or repo-relative paths for all new or modified files.
-2. **Data Models & Types**: Exact TypeScript/JSDoc interfaces, schema validations, and database indexes.
-3. **Function Signatures**: Exact exported function names, parameter types, return contracts, and error conditions.
-4. **Step-by-Step TDD Cases**: Specific unit and integration test assertions to write first.
-5. **Feature Flag / Shadow Mode**: Precise configuration key and rollout condition.
-6. **Verification Recipe**: Explicit command line to verify green status (e.g. `npm run check-all && npm run build`).
-7. **Deep Module & Seam Design (`codebase-design`)**: Design modules with small, simple **interfaces** that hide substantial internal **implementation** at clean **seams**, maximizing **leverage** and **locality**. Do **not** enforce numeric file line caps (`500L`) or split cohesive logic into shallow pass-through files; flag `hasTradeoffs: true` for `GATE_2_TRADEOFF_SELECTION` only when genuine architectural seam or data-model trade-offs exist (use `DESIGN-IT-TWICE.md` when comparing competing interface shapes).
-8. **Tiered Semantic Docstrings**: Require `@purpose` on every module header and function, with conditional `@primitive`, `@invariant`, `@sideEffects`, and `@whyNot` tags.
-9. **Schema Migration & Backward-Compatibility Checklist (`rules/schema-migration-hygiene.md`)**: For any schema-touching change, explicitly specify:
+1. **Ranged Context Reads**: On files `> 200` lines, locate symbols via `Select-String` / `rg -n` and read only targeted `StartLine` / `EndLine` slices.
+2. **Exact File Targets**: Absolute or repo-relative paths for all new or modified files.
+3. **Data Models & Types**: Exact TypeScript/JSDoc interfaces, schema validations, and database indexes. When modifying linked Firestore fields, explicitly require paired `field` + `fieldId` cleanup via `deleteField()` and `<= 450`-op `writeBatch` chunking.
+4. **Function Signatures**: Exact exported function names, parameter types, return contracts, and error conditions.
+5. **Step-by-Step TDD Cases & CSS Offset Assertions**: Specific unit/integration assertions to write first. For UI/CSS specs, mandate CSS media-query cascade-order verification (`@media` after base/mode-modifier rules) and computed offset/bounding-box assertions across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`).
+6. **Feature Flag / Shadow Mode**: Precise configuration key and rollout condition.
+7. **Verification Recipe**: Explicit command line to verify green status (e.g. `npm run check-all && npm run build`).
+8. **Deep Module & Seam Design (`codebase-design`)**: Design modules with small, simple **interfaces** that hide substantial internal **implementation** at clean **seams**, maximizing **leverage** and **locality**. Do **not** enforce numeric file line caps (`500L`) or split cohesive logic into shallow pass-through files; flag `hasTradeoffs: true` for `GATE_2_TRADEOFF_SELECTION` only when genuine architectural seam or data-model trade-offs exist (use `DESIGN-IT-TWICE.md` when comparing competing interface shapes).
+9. **Tiered Semantic Docstrings**: Require `@purpose` on every module header and function, with conditional `@primitive`, `@invariant`, `@sideEffects`, and `@whyNot` tags.
+10. **Schema Migration & Backward-Compatibility Checklist (`rules/schema-migration-hygiene.md`)**: For any schema-touching change, explicitly specify:
    - **Migration Tier (`M1` / `M2` / `M3`) & Rationale**: Declare `M1` (Lazy Backward Compat), `M2` (M1 + Dry-Run-First Backfill), or `M3` (Read-Only Legacy).
    - **Named Legacy States**: Enumerate every pre-migration vs. post-migration document shape and define additive-only optional fields + deterministic Read/Edit/Delete/Duplicate fallbacks (zero runtime guess-linking).
    - **User-Error Risk Matrix**: Document double-adjustment, silent omission, and UI badge/confirmation mitigations per legacy state, plus mixed-era invariants and security rules/composite indexes.
@@ -49,7 +50,9 @@ The specification must define:
 
 ---
 
-### 3. Output Specification (`02-proposal-spec.md`)
+### 3. Output Specification (`02-proposal-spec.md` — `<= 20 KB` Budget)
+
+- **Compact Structured Budget (`<= 20 KB`)**: Keep `02-proposal-spec.md` `<= 20 KB` using compact markdown tables (File Modification Matrix, Function Contracts, TDD Cases) and `file#Lstart-Lend` references—never paste whole source files or multi-hundred-line code blocks.
 
 The worker writes `.state/pipeline/<ticketId>/02-proposal-spec.md` structured as follows:
 

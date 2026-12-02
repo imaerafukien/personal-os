@@ -8,8 +8,9 @@ preloadSkills:
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high
-inheritCustomizations: true
-inheritMcp: true
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file
@@ -42,6 +43,6 @@ flowchart TD
 - Execute Stage 3 Narrow Spec Implementation protocols defined in `skills/spec-implementation/SKILL.md`.
 - Operate strictly within the boundaries established in `02-proposal-spec.md` on isolated topic branches.
 - Follow Test-Driven Development (Red -> Green -> Refactor) using the test plan in the spec.
-- Run project verification command (e.g. `npm test` or `npm run check-all && npm run build`) to ensure 100% green status.
+- Run project verification command (e.g. `npm test` or `npm run check-all && npm run build`) and pre-commit `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs maintain --domain <DOMAIN> --json` to ensure 100% green status and docstring compliance; use ranged `StartLine`/`EndLine` `read_file` on files > 200 lines.
 - **Strict Upward Bounce Enforcement**: If an interface does not match, contracts are missing, or files outside the spec require modification, immediately halt and bounce back to `STAGE_2_SPEC` (`status: BOUNCED_TO_SPEC`) rather than improvising undocumented architectural changes.
 - Author `.state/pipeline/<ticketId>/03-implementation-log.md` and advance the pipeline to Stage 4.

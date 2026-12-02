@@ -5,7 +5,7 @@ description: "Stage 5 Research Funnel skill for multi-source live verification (
 
 # Multi-Source App Verification Protocol (Stage 5)
 
-This skill guides workers through **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel. It is executed by a fresh `flash` tier breadth agent (`gemini-4-hydrogen-high`; Fresh-Eyes Isolation: reviewer/verifier must differ from Stage 3 implementer) with `high` thinking effort to provide concrete empirical evidence that the implemented change functions correctly in a live runtime environment.
+This skill guides workers through **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel. It is executed by a fresh `flash` tier breadth agent (`gemini-4-hydrogen-medium`; Fresh-Eyes Isolation: reviewer/verifier must differ from Stage 3 implementer) with `medium` thinking effort to provide concrete empirical evidence that the implemented change functions correctly in a live runtime environment.
 
 ```mermaid
 flowchart TD
@@ -42,7 +42,10 @@ flowchart TD
 Depending on the domain and job type, the verifier must collect independent empirical proof:
 
 #### A. Frontend, UI, and Mobile PWA Verification
-1. **Local Stack Launch**: Confirm the local preview or dev server is healthy (`http://localhost:5173` or equivalent).
+1. **Local Stack Launch & Daemon Cleanup**:
+   - Launch dev/preview/emulator servers via `run_command` with `IsDaemon: true` (`WaitMsBeforeAsync: 500`) and confirm health (`http://localhost:5173` or equivalent).
+   - **Mandatory `manage_task(kill)` Cleanup**: As soon as browser/API checks finish, explicitly stop every launched daemon with `manage_task({ Action: 'kill', TaskId })` and confirm via `manage_task({ Action: 'list' })` that no background tasks remain running before ending your turn (prevents `agy.exe` 900s idle hangs).
+   - On files `> 200` lines, always use `Select-String` / `rg -n` + ranged `StartLine` / `EndLine` `read_file`.
 2. **Real Browser Automation (`chrome-devtools-mcp`)**:
    - Navigate page and inspect console logs for runtime exceptions or hydration errors.
    - **Desktop-First Framing (`1440x900`)**: All primary feature verification screenshots (`01`..`N-1`) MUST be captured at a clean Desktop viewport (`1440x900` via `resize_page({ width: 1440, height: 900 })`) so tables, multi-column cards, and modals are wide, legible, and uncramped. Reserve mobile emulation (`390x844` portrait) specifically for the dedicated Mobile Viewport screenshot (e.g. `06-*-mobile-viewport.png` or filenames matching `*mobile*` / `*pwa*` / `*portrait*`). Pure mobile-only feature proofs must pass `--mobile-only`.
@@ -53,9 +56,9 @@ Depending on the domain and job type, the verifier must collect independent empi
    - **Chrome DevTools MCP Schema, Dialog & Path Hygiene**:
      - Always call `evaluate_script` with required numeric `pageId` and `function: "() => { ... }"` (never `script` or `expression`).
      - After triggering actions that open a native browser `alert()` / `confirm()` dialog (such as `"Seed Emulator Data"`), immediately call `handle_dialog({ pageId, action: "accept" })` before invoking `emulate`, `resize_page`, `evaluate_script`, or `take_screenshot`.
-     - Save screenshots inside an active workspace root or session brain folder (e.g. `.state/pipeline/<ticketId>/screenshots/` or `<appDataDir>/brain/<conversation-id>/`) rather than `<target-repo>/artifacts/` so `read_file` self-inspection never triggers workspace-root `Access denied` errors.
-   - **Create + Edit State-Matrix Coverage & Breakpoints**:
-     - Whenever a feature touches a modal, drawer, or shared form styling (e.g. `AddTransactionModal.tsx` / `.css`), verify **both Create (`Add`) and Edit (`Edit`) modes** across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`). Mode-specific modifier classes (like `.is-edit-mode`) often override mobile grid rules if desktop CSS specificity is higher.
+     - **Workspace-Local Temp Screenshot Staging**: Save screenshots inside workspace-local `.state/pipeline/<ticketId>/screenshots/` (never `/tmp` or outside workspace root) so `read_file` self-inspection and `mise publish-proof` never trigger `Access denied` errors.
+   - **Create + Edit State-Matrix Coverage & CSS Cascade-Order Offset Assertions**:
+     - Whenever a feature touches a modal, drawer, or shared form styling (e.g. `AddTransactionModal.tsx` / `.css`), verify **both Create (`Add`) and Edit (`Edit`) modes** across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`390x844`). Verify `@media` rules are not overridden by later desktop/mode-modifier CSS (e.g. `.is-edit-mode`) and assert computed offsets fit inside container bounds.
    - **Programmatic DOM Layout & Container Overflow Telemetry Gate (Mandatory for UI/CSS)**:
      - Eye-balling screenshots alone misses horizontal clipping near container borders. After opening each key UI/modal state at `1440x900`, `768x1024`, and `390x844`, execute an `evaluate_script` bounding-box audit verifying zero viewport overflow and zero container border escaping:
        ```js
@@ -155,8 +158,10 @@ The worker writes `.state/pipeline/<ticketId>/05-verification-evidence.md`:
 
 ### 5. Visual Proof Publication to GitHub PR & Issue (`mise publish-proof`)
 
-Whenever Stage 5 verification captures UI screenshots or visual artifacts, `app-verifier` must publish them directly to GitHub:
-1. Proof screenshots must be uploaded to the dedicated orphan git branch `verification-assets` via `mise publish-proof`. This ensures the assets are permanent, publicly viewable, and rendered inline without polluting the working tree or commit history of `main`/`staging`.
+Whenever Stage 5 verification captures UI screenshots or visual artifacts:
+1. **Conditional Ownership (`PR exists` vs `PR not yet created`)**:
+   - **If a GitHub PR already exists** (`prNumber` known/open): `app-verifier` publishes directly using `node bin/mise.mjs publish-proof` (which uploads to orphan branch `verification-assets`, posts/upserts PR + Issue comments, and stamps `proofPublished` into `.state/pipeline/<ticketId>/manifest.json`).
+   - **If no PR exists yet**: `app-verifier` stages all validated `.png` screenshots in workspace-local `.state/pipeline/<ticketId>/screenshots/`, documents them in `05-verification-evidence.md`, and hands off cleanly to `sous` so `sous` executes `gh pr create -> node bin/mise.mjs publish-proof -> L4_PRODUCTION_RELEASE_GATE` (advancing Stage 5 without `proofPublished` emits a `[PROOF GATE]` warning reminding `sous`).
 2. **Automated Quality & Duplicate Guardrails**:
    - `mise publish-proof` executes `validateProofImages` to enforce hard invariants:
      - **No Duplicate Screenshots**: Rejects identical SHA-256 digests across proof images. Every screenshot must prove a distinct UI state.
@@ -168,7 +173,7 @@ Whenever Stage 5 verification captures UI screenshots or visual artifacts, `app-
    ```bash
    node bin/mise.mjs publish-proof --domain <DOMAIN> --ticket <TICKET_ID> --images-dir <PATH_TO_SCREENSHOTS> --pr <PR_NUMBER> --issue-number <ISSUE_NUMBER> --summary "<Detailed description of what the screenshots prove>"
    ```
-5. Verify that the visual gallery table and full-resolution images render cleanly on both GitHub pages before advancing to Stage 6.
+5. Verify that the visual gallery table and full-resolution images render cleanly on both GitHub pages when published directly, or confirm `[PROOF GATE]` handoff to `sous` in `05-verification-evidence.md`.
 
 ---
 

@@ -5,7 +5,7 @@ description: Stage 1 Research Funnel skill for broad context scoping, external d
 
 # Context Enrichment Protocol (Stage 1)
 
-This skill guides workers through **Stage 1 (Context Enrichment)** of the 6-Stage Research Funnel. It is executed by `flash` tier breadth models (`gemini-4-hydrogen-high`) with `high` thinking effort to explore broad context before any technical design or code is written.
+This skill guides workers through **Stage 1 (Context Enrichment)** of the 6-Stage Research Funnel. It is executed by `flash` tier breadth models (`gemini-4-hydrogen-medium`) with `medium` thinking effort to explore broad context before any technical design or code is written.
 
 ```mermaid
 flowchart TD
@@ -38,8 +38,9 @@ Before diving into technical code or schemas, an autonomous worker must understa
 ### 2. Module & Data Sources
 
 Workers must systematically review five primary sources:
-1. **Repository & Architecture**:
+1. **Repository & Architecture (Ranged Reads)**:
    - Inspect existing domain code and standards (`CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`).
+   - On files `> 200` lines, run `Select-String` / `rg -n` first and use ranged `StartLine` / `EndLine` `read_file` calls (`<= 150` lines per read) instead of reading entire files.
 2. **Domain Lesson Memory**:
    - Read `lessons/<DOMAIN>.md` (e.g. `lessons/EXP.md` for Leaf-Account Default Invariants, WebAudio prime gestures, and Spec hygiene).
 3. **External Documentation**:
@@ -53,7 +54,9 @@ Workers must systematically review five primary sources:
 
 ---
 
-### 3. Output Specification (`01-context-enrichment.md`)
+### 3. Output Specification (`01-context-enrichment.md` — `<= 8 KB` Budget)
+
+- **Compact Handoff Budget (`<= 8 KB`)**: Keep `01-context-enrichment.md` concise (`<= 8 KB`) using bullet points, structured markdown tables, and `path#Lstart-Lend` pointers instead of pasting raw code dumps or multi-paragraph prose.
 
 The worker writes `.state/pipeline/<ticketId>/01-context-enrichment.md` with the following mandatory sections:
 

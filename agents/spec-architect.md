@@ -10,8 +10,9 @@ model: pro
 # pinnedSlug: gemini-4-neon-high
 # targetEffort: high
 # activeSlug: claude-opus-5-5-high
-inheritCustomizations: true
-inheritMcp: true
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file
@@ -43,4 +44,5 @@ flowchart TD
 - Design bulletproof, unambiguous technical blueprints with exact file paths, interfaces, and function signatures.
 - Define step-by-step TDD cases, feature flags, and explicit verification recipes for Stage 3 flash implementers.
 - If major architectural tradeoffs are detected, flag `hasTradeoffs: true` and route to `GATE_2_TRADEOFF_SELECTION`.
+- Keep `02-proposal-spec.md` within the **<= 20 KB compact handoff budget** using structured tables and line-range pointers; use `Select-String`/`rg` + ranged `StartLine`/`EndLine` `read_file` on files > 200 lines.
 - Output `.state/pipeline/<ticketId>/02-proposal-spec.md` and advance the pipeline.

@@ -7,10 +7,11 @@ preloadSkills:
   - mise-station
   - lesson-graduation
 model: flash
-# pinnedSlug: gemini-4-hydrogen-high
-# targetEffort: high
-inheritCustomizations: true
-inheritMcp: true
+# pinnedSlug: gemini-4-hydrogen-medium
+# targetEffort: medium
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file

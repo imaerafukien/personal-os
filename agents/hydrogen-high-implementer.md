@@ -9,8 +9,9 @@ preloadSkills:
 model: flash
 # pinnedSlug: gemini-4-hydrogen-high
 # targetEffort: high
-inheritCustomizations: true
-inheritMcp: true
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file

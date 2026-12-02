@@ -9,8 +9,9 @@ model: pro
 # pinnedSlug: gemini-4-neon-high
 # targetEffort: high
 # activeSlug: claude-opus-5-5-high
-inheritCustomizations: true
-inheritMcp: true
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file
@@ -41,4 +42,5 @@ flowchart TD
 - Walk the complete setup path and user journey including off-script turns (cancels, retries, failures, returning states).
 - Audit promises vs obligations, blast radius exposure shifts, and domain invariant adherence.
 - **Numeric, Duration & Table Consistency Gate**: Cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) match rendered outputs (e.g., `~200m`, never `~20m`) and that invalid CLI inputs exit non-zero with a helpful tooltip rather than silently falling back.
+- Use `Select-String`/`rg` + ranged `StartLine`/`EndLine` `read_file` on files > 200 lines and prefer `gh` CLI for PR/issue inspection.
 - Produce comprehensive `.state/pipeline/<ticketId>/04-review-report.md` and advance the pipeline to Stage 5.

@@ -38,8 +38,11 @@ Stage 3 workers are high-speed, precision executors. They are **not** system arc
    - Step 1: Write a failing unit or integration test matching the spec's test plan.
    - Step 2: Implement the minimal code required to turn the test green.
    - Step 3: Refactor cleanly without changing public behavior.
-3. **Spec Hygiene & Verification**:
-   - Run the project's exact verification command (e.g. `npm run check-all && npm run build` or `npm test`).
+3. **Spec Hygiene, Maintainability & Persistence Verification**:
+   - On files `> 200` lines, run `Select-String` / `rg -n` first and call `read_file` with `StartLine` / `EndLine`.
+   - Run the project's exact verification command (e.g. `npm run check-all && npm run build` or `npm test`) with `WaitMsBeforeAsync: 10000` so fast commands finish synchronously.
+   - **Pre-Commit Maintainability Audit**: Before committing, run `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs maintain --domain <DOMAIN> --json` to verify `@purpose` docstrings and zero maintainability regressions.
+   - **CSS & Firestore Invariants**: For UI CSS edits, ensure `@media` overrides sit after desktop/mode-modifier rules and assert bounding-box offsets. For Firestore edits, clear paired `field` + `fieldId` with `deleteField()` and chunk `writeBatch` to `<= 450` ops per batch.
    - If tests fail or type checks fail, iterate until 100% green.
 4. **Tiered Semantic Docstrings**:
    - Every created or modified module header and function (internal or exported) must include `@purpose` (mandatory).

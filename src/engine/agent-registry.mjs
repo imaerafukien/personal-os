@@ -107,8 +107,7 @@ export function saveCustomAgents(stateDir, customAgents) {
 }
 
 /**
- * Renders an Antigravity-compliant agents/<id>.md definition with pinned model comments.
- *
+ * @purpose Renders an Antigravity-compliant agents/<id>.md definition with pinned model comments and explicit MCP/customization scoping.
  * @param {object} params
  * @returns {string}
  */
@@ -120,6 +119,9 @@ export function renderAgentMarkdown({
   targetEffort,
   preloadSkills = [],
   tools = DEFAULT_WORKER_TOOLS,
+  inheritCustomizations = false,
+  inheritMcp = false,
+  mcpServers = [],
   strictPin = true,
   instructions = '',
 }) {
@@ -132,6 +134,19 @@ export function renderAgentMarkdown({
     ? tools.filter((t) => !BANNED_AGENT_TOOLS.includes(t))
     : [...DEFAULT_WORKER_TOOLS];
   const toolsBlock = safeTools.map((t) => `  - ${t}`).join('\n');
+  const safeMcpServers = Array.isArray(mcpServers)
+    ? mcpServers
+        .map((entry) => (typeof entry === 'string' ? entry.trim() : entry?.name?.trim()))
+        .filter(Boolean)
+    : [];
+  const mcpLines = [`inheritMcp: ${Boolean(inheritMcp)}`];
+  if (!inheritMcp || safeMcpServers.length > 0) {
+    mcpLines.push(
+      safeMcpServers.length > 0
+        ? `mcpServers:\n${safeMcpServers.map((name) => `  - name: ${name}`).join('\n')}`
+        : 'mcpServers: []'
+    );
+  }
   const body = instructions && instructions.trim().length > 0
     ? instructions.trim()
     : [
@@ -141,6 +156,7 @@ export function renderAgentMarkdown({
         `- Role: ${role}`,
         `- Execution Policy: strictPin=${Boolean(strictPin)}. Never run unpinned or downgrade effort.`,
         safeSkills.length > 0 ? `- Follow loaded skills: ${safeSkills.join(', ')}.` : '- Ground every claim in observed tool outputs and tests.',
+        '- Context & Shell Hygiene: on files > 200 lines use `Select-String`/`rg` + ranged `StartLine`/`EndLine` `read_file`; on Windows PowerShell 5.1 use `;` (not `&&`), `-Encoding utf8`, and `WaitMsBeforeAsync: 10000` for fast commands.',
       ].join('\n');
 
   return [
@@ -153,8 +169,8 @@ export function renderAgentMarkdown({
     `model: ${modelTier}`,
     `# pinnedSlug: ${pinnedSlug}`,
     `# targetEffort: ${targetEffort}`,
-    'inheritCustomizations: true',
-    'inheritMcp: true',
+    `inheritCustomizations: ${Boolean(inheritCustomizations)}`,
+    ...mcpLines,
     'tools:',
     toolsBlock,
     '---',
@@ -180,6 +196,9 @@ export function definePinnedAgent({
   stageId = null,
   strictPin = true,
   tools = DEFAULT_WORKER_TOOLS,
+  inheritCustomizations = false,
+  inheritMcp = false,
+  mcpServers = [],
   instructions = '',
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
@@ -219,6 +238,10 @@ export function definePinnedAgent({
     ? skills.map((s) => String(s).trim()).filter(Boolean)
     : [];
 
+  const normalizedMcpServers = Array.isArray(mcpServers)
+    ? mcpServers.map((s) => (typeof s === 'string' ? s.trim() : s?.name?.trim())).filter(Boolean)
+    : [];
+
   const definition = {
     id,
     role: role.trim(),
@@ -231,6 +254,9 @@ export function definePinnedAgent({
     stageId: stageId || null,
     isBackground: true,
     preloadSkills: normalizedSkills,
+    inheritCustomizations: Boolean(inheritCustomizations),
+    inheritMcp: Boolean(inheritMcp),
+    mcpServers: normalizedMcpServers,
     custom: true,
     createdAt: new Date().toISOString(),
   };
@@ -245,6 +271,9 @@ export function definePinnedAgent({
     targetEffort: definition.targetEffort,
     preloadSkills: normalizedSkills,
     tools,
+    inheritCustomizations: definition.inheritCustomizations,
+    inheritMcp: definition.inheritMcp,
+    mcpServers: definition.mcpServers,
     strictPin: definition.strictPin,
     instructions,
   });
@@ -417,6 +446,29 @@ export function collectAgentMarkdownErrors(id, content) {
       }
     }
   }
+  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (fmMatch) {
+    const inlineMcpMatch = fmMatch[1].match(/^mcpServers:[^\S\r\n]*([^\r\n]*)/m);
+    if (inlineMcpMatch) {
+      const inlineVal = inlineMcpMatch[1].replace(/#.*$/, '').trim();
+      if (inlineVal && inlineVal !== '[]') {
+        errors.push(
+          `Agent 'agents/${id}.md' has invalid inline mcpServers value '${inlineVal}' (must be 'mcpServers: []' or YAML list of '- name: <server>').`
+        );
+      }
+    }
+    const mcpBlockMatch = fmMatch[1].match(/^mcpServers:[^\S\r\n]*\r?\n((?:[^\S\r\n]+-[^\r\n]*(?:\r?\n|$))*)/m);
+    if (mcpBlockMatch && mcpBlockMatch[1]) {
+      const items = mcpBlockMatch[1].split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      for (const item of items) {
+        if (item.startsWith('-') && !/^-\s+name:\s*\S+/.test(item)) {
+          errors.push(
+            `Agent 'agents/${id}.md' has invalid mcpServers entry '${item}' (must use '- name: <server>' object format for agy CLI).`
+          );
+        }
+      }
+    }
+  }
   return errors;
 }
 
@@ -491,6 +543,40 @@ function parseExplicitDispatchSelection({ workerId, workerDef, modelConfig, slug
   };
 }
 
+function findLatestParentJobForResume(stateDir, conversationId, fallbackPrev = null) {
+  if (!stateDir || !conversationId) return fallbackPrev;
+  const jobsDir = path.join(stateDir, 'jobs');
+  if (!fs.existsSync(jobsDir)) return fallbackPrev;
+
+  let best = fallbackPrev;
+  let bestTime = best ? new Date(best.completedAt || best.startedAt || 0).getTime() : -1;
+  let bestCumTokens = best?.cumulativeTokens?.total_tokens ?? best?.tokens?.total_tokens ?? 0;
+
+  try {
+    for (const file of fs.readdirSync(jobsDir)) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(jobsDir, file), 'utf8'));
+        if (parsed.conversationId !== conversationId) continue;
+        const cum = parsed.cumulativeTokens?.total_tokens ?? parsed.tokens?.total_tokens ?? 0;
+        if (parsed.status !== 'COMPLETED' && !(parsed.status === 'FAILED' && cum > 0)) continue;
+        const ts = new Date(parsed.completedAt || parsed.startedAt || 0).getTime();
+        const bestIsZeroFailed = best && best.status !== 'COMPLETED' && bestCumTokens === 0;
+        if (!best || bestIsZeroFailed || ts > bestTime || (ts === bestTime && cum > bestCumTokens)) {
+          best = parsed;
+          bestTime = ts;
+          bestCumTokens = cum;
+        }
+      } catch {
+        // ignore malformed job JSON
+      }
+    }
+  } catch {
+    // ignore directory read error
+  }
+  return best;
+}
+
 /**
  * Resolves intentional model, reasoning effort, strict-pin enforcement, and warm session resumption for worker dispatch.
  *
@@ -508,6 +594,8 @@ export function resolveDispatchPlan({
   model = null,
   effort = null,
   resume = null,
+  forceResume = false,
+  nowMs = Date.now(),
 } = {}) {
   const trimmedIntent = typeof intent === 'string' ? intent.trim() : '';
   if (requireIntent && !trimmedIntent) {
@@ -583,6 +671,8 @@ export function resolveDispatchPlan({
 
   let resumedFrom = null;
   let resumedConversationId = null;
+  let parentJob = null;
+  let staleResumeWarning = null;
   if (resume !== null && resume !== undefined && String(resume).trim() !== '') {
     const trimmedResume = String(resume).trim();
     const resumeJobPath = stateDir ? path.join(stateDir, 'jobs', `${trimmedResume}.json`) : null;
@@ -598,11 +688,37 @@ export function resolveDispatchPlan({
       }
       resumedFrom = trimmedResume;
       resumedConversationId = prev.conversationId;
+      parentJob = findLatestParentJobForResume(stateDir, prev.conversationId, prev);
     } else if (trimmedResume.startsWith('job-')) {
       throw new Error(`Cannot resume job '${trimmedResume}': manifest not found at ${resumeJobPath}.`);
     } else {
       resumedFrom = trimmedResume;
       resumedConversationId = trimmedResume;
+      parentJob = findLatestParentJobForResume(stateDir, trimmedResume, null);
+    }
+
+    if (parentJob) {
+      const parentEndIso = parentJob.completedAt || parentJob.startedAt;
+      const parentEndMs = parentEndIso ? new Date(parentEndIso).getTime() : NaN;
+      const idleMinutes = Number.isFinite(parentEndMs) ? Math.max(0, (nowMs - parentEndMs) / 60000) : 0;
+      const prevContextTokens =
+        typeof parentJob.lastContextTokens === 'number' && parentJob.lastContextTokens > 0
+          ? parentJob.lastContextTokens
+          : Math.max(
+              parentJob.cumulativeTokens?.input_tokens ?? parentJob.tokens?.input_tokens ?? 0,
+              parentJob.cumulativeTokens?.total_tokens ?? parentJob.tokens?.total_tokens ?? 0
+            );
+
+      if (idleMinutes > 30 && prevContextTokens > 100_000) {
+        const msg =
+          `Stale resume guard: conversation '${resumedConversationId}' has been idle ${Math.round(idleMinutes)}m (> 30m) ` +
+          `with ~${Math.round(prevContextTokens / 1000)}K prior context tokens (> 100K). KV cache is likely evicted; ` +
+          `start a fresh worker with a compact handoff summary or pass --force-resume to override.`;
+        if (!forceResume) {
+          throw new Error(msg);
+        }
+        staleResumeWarning = msg;
+      }
     }
   }
 
@@ -615,5 +731,7 @@ export function resolveDispatchPlan({
     candidateSlugs,
     resumedFrom,
     resumedConversationId,
+    parentJob,
+    staleResumeWarning,
   };
 }

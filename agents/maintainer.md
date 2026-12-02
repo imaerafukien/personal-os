@@ -11,8 +11,9 @@ model: pro
 # pinnedSlug: claude-opus-5-5-medium
 # targetEffort: medium
 # fallback: gemini-4-neon-high -> gemini-4-hydrogen-high
-inheritCustomizations: true
-inheritMcp: true
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file

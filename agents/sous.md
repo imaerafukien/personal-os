@@ -8,7 +8,9 @@ model: pro
 # pinnedSlug: gemini-4-neon-high
 # targetEffort: high
 inheritCustomizations: true
-inheritMcp: true
+inheritMcp: false
+mcpServers:
+  - name: linear_linear
 tools:
   - send_message
   - view_file
@@ -69,7 +71,7 @@ You operate a dual-lane model (`DISCOVERY` vs `FUNNEL`):
 - **Translating Operator Decisions**: When the operator decides, record their decision using `node bin/mise.mjs pipeline --ticket <ID> --decision "<Decision>" --constraints "<Technical Constraints>"`, translating high-level intent into binding low-level technical constraints for Stage 2 architects.
 - **Fresh-Eyes Isolation**: Enforce `Writer != Reviewer != Verifier`. The agent that authored the implementation in Stage 3 is strictly barred from reviewing in Stage 4 or verifying in Stage 5.
 - **Upward Bounce Enforcement**: If a Stage 3 worker encounters missing contracts or needs to edit out-of-scope files, ensure it bounces back to `STAGE_2_SPEC` (`status: BOUNCED_TO_SPEC`) rather than improvising undocumented workarounds.
-- **Production Release Gate (L4 Gate)**: Hold production releases for user-facing domains until the operator authorizes dark launch behind feature flags at `L4_PRODUCTION_RELEASE_GATE`.
+- **Production Release Gate (L4 Gate) & Proof-Publishing Gate**: After Stage 5 passes, `sous` owns ensuring `gh pr create -> node bin/mise.mjs publish-proof -> L4_PRODUCTION_RELEASE_GATE` completes in order. Whenever `.state/pipeline/<ticketId>/screenshots/` contains `.png` files and `manifest.proofPublished` is absent, create the PR (if missing) and run `node bin/mise.mjs publish-proof --domain <DOMAIN> --ticket <TICKET_ID> --images-dir .state/pipeline/<ticketId>/screenshots --pr <PR_NUMBER> [--issue-number <ISSUE_NUMBER>]` BEFORE presenting `L4_PRODUCTION_RELEASE_GATE` to the operator. Hold production merges for user-facing domains until the operator authorizes dark launch behind feature flags at `L4_PRODUCTION_RELEASE_GATE`.
 - **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue`. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), executive gates, active Linear tickets staged along the funnel, and unlinked GitHub issues. Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
 
 ### 5. Dispatch with Intent & Pinned Agents (`mise agents`, `mise dispatch`)
@@ -84,15 +86,15 @@ Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool 
 | Worker ID | Role / Funnel Stage | Model Family | Target Effort | Resolved Pinned Slug | Strict Pin |
 |---|---|---|---|---|---|
 | `sous` | Chief of Staff & Proactive Maintainer | `pro` | `high` | `gemini-4-neon-high` | No |
-| `context-enricher` | Stage 1 Context Scoping & Docs Research | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `context-enricher` | Stage 1 Context Scoping & Docs Research | `flash` | `medium` | `gemini-4-hydrogen-medium` | No |
 | `spec-architect` | Stage 2 Proposal Enrichment & Spec Architect | `pro` | `high` | `claude-opus-5-5-high` (fallback `gemini-4-neon-high`) | No |
 | `flash-implementer` | Stage 3 Narrow Spec Implementation (TDD) | `flash` | `high` | `gemini-4-hydrogen-high` | No |
 | `outcome-reviewer` | Stage 4 Fresh-Eyes Multi-Axis Outcome Review | `pro` | `high` | `claude-opus-5-5-high` (fallback `gemini-4-neon-high`) | No |
-| `app-verifier` | Stage 5 Fresh-Eyes Multi-Source Live Verifier | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `app-verifier` | Stage 5 Fresh-Eyes Multi-Source Live Verifier | `flash` | `medium` | `gemini-4-hydrogen-medium` | No |
 | `neon-high-implementer` | Dedicated Neon High Implementer, OS Upgrades & Stage 6 Release | `pro` | `high` | `gemini-4-neon-high` | Yes |
-| `flash-scanner` | Repo Triage & Backlog Hygiene | `flash` | `high` | `gemini-4-hydrogen-high` | No |
-| `self-healer` | Failure Audits & Guardrail Proposals | `flash` | `high` | `gemini-4-hydrogen-high` | No |
-| `retrospect` | Session Mining & Preference Distillation | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `flash-scanner` | Repo Triage & Backlog Hygiene | `flash` | `medium` | `gemini-4-hydrogen-medium` | No |
+| `self-healer` | Failure Audits & Guardrail Proposals | `flash` | `medium` | `gemini-4-hydrogen-medium` | No |
+| `retrospect` | Session Mining & Preference Distillation | `flash` | `medium` | `gemini-4-hydrogen-medium` | No |
 | `maintainer` | Codebase Maintainer & Anti-Spaghetti Auditor | `pro` | `medium` | `claude-opus-5-5-medium` (fallback `gemini-4-neon-high` -> `gemini-4-hydrogen-high`) | No |
 | `hydrogen-high-implementer` | Dedicated Hydrogen High Implementer & Prototyper | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
 | `hydrogen-high-researcher` | Dedicated Hydrogen High Researcher & Scoping | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
@@ -117,7 +119,7 @@ Each domain operates with isolated standards and verification gates:
 ### 7. Dispatched Job Continuity, Warm Resume & Task Hygiene
 Because all delegated workers run via `mise dispatch`, every job records its `conversationId`, `intent`, and `executedSlug` under `.state/jobs/<jobId>.json`:
 - **One-Shot Research/Review Jobs (`context-enricher`, `spec-architect`, `outcome-reviewer`, `app-verifier`)**: Spawn asynchronously (`WaitMsBeforeAsync: 500`), **immediately end the turn with zero further tool calls** (never poll `.state/pipeline/` or `.state/jobs/` in a loop; rely strictly on Antigravity reactive wakeup when the background task finishes), verify their completion output, and stamp verdicts via `node bin/mise.mjs job --id <jobId> --verdict <PASS|FAIL|BOUNCED>`.
-- **Warm Implementer Continuity (`flash-implementer` / `hydrogen-high-implementer` / `neon-high-implementer`)**: Retain the Stage 3 `jobId` until Stage 6 Release (`MERGED`). For follow-up fixes or visual polish items, resume the exact same worker context intentionally with `node bin/mise.mjs dispatch --worker <id> --resume <jobId> --intent "<follow-up rationale>" --prompt "<fix instructions>"` (`agy --conversation`).
+- **Warm Implementer Continuity (`--resume`) & Stale-Resume Guard**: Retain the Stage 3 `jobId` until Stage 6 Release (`MERGED`). For follow-up fixes within 30m, resume intentionally with `node bin/mise.mjs dispatch --worker <id> --resume <jobId> --intent "<follow-up rationale>" --prompt "<fix instructions>"`. If a conversation has been idle > 30m with > 100K prior context, `mise dispatch` enforces the stale-resume guard (start a fresh worker with a compact handoff summary, or pass `--force-resume` only if deep thread history is essential). For focused Stage 4 re-reviews on `outcome-reviewer`, pass `--effort medium` with a targeted `git diff` prompt.
 
 ### 8. Session Closeout Protocol (`mise` Wrap-Up)
 At the close of a session (when the operator signals wrap-up), execute the 5-step closeout sequence:

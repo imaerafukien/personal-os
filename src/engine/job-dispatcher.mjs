@@ -79,7 +79,9 @@ function updateJobsLedger(stateDir, job) {
     startedAt: job.startedAt,
     completedAt: job.completedAt,
     wallTimeMs: job.wallTimeMs,
-    totalTokens: job.tokens?.total_tokens ?? job.totalTokens ?? 0,
+    totalTokens: job.deltaTokens?.total_tokens ?? job.tokens?.total_tokens ?? job.totalTokens ?? 0,
+    deltaTokens: job.deltaTokens || null,
+    cacheHitRatio: typeof job.cacheHitRatio === 'number' ? job.cacheHitRatio : null,
     toolCallCount: job.toolCallCount || 0,
     errorCount: job.errorCount || 0,
     verdict: job.verdict || null,
@@ -116,37 +118,65 @@ function updateJobsLedger(stateDir, job) {
  *   stepErrors: Array<{ stepIndex: number, toolName: string, snippet: string }>
  * }}
  */
+function resolveTranscriptPath(conversationId, { appDataDir, brainDir } = {}) {
+  if (!conversationId || typeof conversationId !== 'string') return null;
+  if (brainDir) {
+    if (fs.existsSync(path.join(brainDir, 'transcript.jsonl'))) {
+      return path.join(brainDir, 'transcript.jsonl');
+    }
+    if (fs.existsSync(path.join(brainDir, '.system_generated', 'logs', 'transcript.jsonl'))) {
+      return path.join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
+    }
+    return path.join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  }
+  const candidateDirs = [
+    appDataDir && path.join(appDataDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+    path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+    path.join(os.homedir(), '.gemini', 'antigravity', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
+  ].filter(Boolean);
+
+  for (const cand of candidateDirs) {
+    if (fs.existsSync(cand)) return cand;
+  }
+  const rootDir = appDataDir || path.join(os.homedir(), '.gemini', 'antigravity');
+  return path.join(rootDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+}
+
+function extractTranscriptContextMetrics(conversationId, { appDataDir, brainDir } = {}) {
+  const metrics = { step1UncachedTokens: null, lastContextTokens: null };
+  const transcriptPath = resolveTranscriptPath(conversationId, { appDataDir, brainDir });
+  if (!transcriptPath || !fs.existsSync(transcriptPath)) return metrics;
+  try {
+    const lines = fs.readFileSync(transcriptPath, 'utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
+    for (const line of lines) {
+      let step;
+      try {
+        step = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!step || typeof step !== 'object') continue;
+      const usageObj = step.usage && typeof step.usage === 'object' ? step.usage : step;
+      if (typeof usageObj.input_tokens === 'number' || typeof usageObj.cache_read_tokens === 'number') {
+        const inp = usageObj.input_tokens || 0;
+        const cached = usageObj.cache_read_tokens || 0;
+        if (metrics.step1UncachedTokens === null && inp > 0) {
+          metrics.step1UncachedTokens = inp;
+        }
+        metrics.lastContextTokens = inp + cached;
+      }
+    }
+  } catch {
+    // Non-throwing safe fallthrough
+  }
+  return metrics;
+}
+
 export function mineConversationTranscript(conversationId, { appDataDir, brainDir } = {}) {
   const result = { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
   if (!conversationId || typeof conversationId !== 'string') return result;
 
-  let transcriptPath = null;
-  if (brainDir) {
-    if (fs.existsSync(path.join(brainDir, 'transcript.jsonl'))) {
-      transcriptPath = path.join(brainDir, 'transcript.jsonl');
-    } else if (fs.existsSync(path.join(brainDir, '.system_generated', 'logs', 'transcript.jsonl'))) {
-      transcriptPath = path.join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
-    } else {
-      transcriptPath = path.join(brainDir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
-    }
-  } else {
-    const candidateDirs = [
-      appDataDir && path.join(appDataDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
-      path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
-      path.join(os.homedir(), '.gemini', 'antigravity', 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl'),
-    ].filter(Boolean);
-
-    for (const cand of candidateDirs) {
-      if (fs.existsSync(cand)) {
-        transcriptPath = cand;
-        break;
-      }
-    }
-    if (!transcriptPath) {
-      const rootDir = appDataDir || path.join(os.homedir(), '.gemini', 'antigravity');
-      transcriptPath = path.join(rootDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
-    }
-  }
+  const transcriptPath = resolveTranscriptPath(conversationId, { appDataDir, brainDir });
 
   if (!transcriptPath || !fs.existsSync(transcriptPath)) return result;
 
@@ -232,6 +262,8 @@ export function dispatchWorkerJob({
   model = null,
   effort = null,
   resume = null,
+  forceResume = false,
+  nowFn = Date.now,
   ticketId = null,
   domainId = 'OS',
   stageId = null,
@@ -269,6 +301,7 @@ export function dispatchWorkerJob({
     }
   }
 
+  const nowMs = Number(nowFn());
   const modelConfig = stateDir ? loadExtendedModelConfig(stateDir) : {};
   const plan = resolveDispatchPlan({
     workerId,
@@ -281,10 +314,12 @@ export function dispatchWorkerJob({
     model,
     effort,
     resume,
+    forceResume,
+    nowMs,
   });
   const candidateSlugs = plan.candidateSlugs;
   const requestedSlug = plan.requestedSlug;
-  const jobId = `job-${Date.now()}-${workerId}-${crypto.randomBytes(3).toString('hex')}`;
+  const jobId = `job-${nowMs}-${workerId}-${crypto.randomBytes(3).toString('hex')}`;
   const effectiveStageId = stageId || workerDef.stageId || null;
 
   const baseJob = {
@@ -295,6 +330,7 @@ export function dispatchWorkerJob({
     selectionMode: plan.selectionMode,
     resumedFrom: plan.resumedFrom,
     resumedConversationId: plan.resumedConversationId,
+    staleResumeWarning: plan.staleResumeWarning || null,
     ticketId,
     domainId,
     stageId: effectiveStageId,
@@ -304,11 +340,14 @@ export function dispatchWorkerJob({
     executedSlug: requestedSlug,
     fallbackTriggered: false,
     fallbackChainTried: [requestedSlug],
-    startedAt: new Date().toISOString(),
+    startedAt: new Date(nowMs).toISOString(),
     completedAt: null,
     wallTimeMs: 0,
     numTurns: 0,
     tokens: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    deltaTokens: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    cumulativeTokens: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+    cacheHitRatio: null,
     conversationId: null,
     response: '',
     toolCallCount: 0,
@@ -320,11 +359,15 @@ export function dispatchWorkerJob({
     notes: '',
   };
 
+  if (plan.staleResumeWarning && !dryRun) {
+    console.warn(`[STALE RESUME] ${plan.staleResumeWarning}`);
+  }
+
   if (dryRun) {
     return {
       ...baseJob,
       status: 'DRY_RUN',
-      completedAt: new Date().toISOString(),
+      completedAt: new Date(nowFn()).toISOString(),
       response: '[DRY RUN] Worker execution simulated',
       notes: 'Dry run execution',
     };
@@ -384,7 +427,7 @@ export function dispatchWorkerJob({
         continue;
       }
 
-      if (exitCode !== 0 && exitCode !== 'SUCCESS' && !result?.conversation_id && !result?.status) {
+      if (exitCode !== 0 && !result?.conversation_id && result?.status !== 'SUCCESS') {
         lastError = new Error(stderrText || stdoutText || `Process exited with code ${exitCode}`);
         break;
       }
@@ -408,8 +451,10 @@ export function dispatchWorkerJob({
     }
   }
 
-  const completedAt = new Date().toISOString();
-  let wallTime = new Date(completedAt).getTime() - new Date(baseJob.startedAt).getTime();
+  const completedAtMs = Number(nowFn());
+  const completedAt = new Date(completedAtMs).toISOString();
+  const isResumed = Boolean(plan.resumedConversationId);
+  let wallTime = Math.max(0, completedAtMs - new Date(baseJob.startedAt).getTime());
   let finalJob;
 
   if (executedCandidate && agyRawOutput) {
@@ -423,11 +468,68 @@ export function dispatchWorkerJob({
       try { parsed = JSON.parse(agyRawOutput); } catch { /* ignore */ }
     }
 
-    const conversationId = parsed.conversation_id || parsed.conversationId || null;
-    if (typeof parsed.duration_seconds === 'number') wallTime = Math.round(parsed.duration_seconds * 1000);
+    const conversationId = parsed.conversation_id || parsed.conversationId || plan.resumedConversationId || null;
+    if (!isResumed && typeof parsed.duration_seconds === 'number') {
+      wallTime = Math.round(parsed.duration_seconds * 1000);
+    }
     const usage = parsed.usage || {};
-    const totalTokens = usage.total_tokens ?? (usage.input_tokens || 0) + (usage.output_tokens || 0);
-    const transcript = conversationId ? mineConversationTranscript(conversationId, { appDataDir }) : { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
+    const rawTotalTokens = usage.total_tokens ?? (usage.input_tokens || 0) + (usage.output_tokens || 0);
+    const rawUsage = {
+      input_tokens: usage.input_tokens || 0,
+      output_tokens: usage.output_tokens || 0,
+      thinking_tokens: usage.thinking_tokens || 0,
+      cache_read_tokens: usage.cache_read_tokens || 0,
+      total_tokens: rawTotalTokens,
+    };
+
+    const parentCum = isResumed && plan.parentJob
+      ? (plan.parentJob.cumulativeTokens || plan.parentJob.tokens || null)
+      : null;
+
+    let deltaTokens;
+    let cumulativeTokens;
+    if (isResumed && parentCum) {
+      const parentTotal = parentCum.total_tokens || 0;
+      if (rawUsage.total_tokens >= parentTotal) {
+        deltaTokens = {
+          input_tokens: Math.max(0, rawUsage.input_tokens - (parentCum.input_tokens || 0)),
+          output_tokens: Math.max(0, rawUsage.output_tokens - (parentCum.output_tokens || 0)),
+          thinking_tokens: Math.max(0, rawUsage.thinking_tokens - (parentCum.thinking_tokens || 0)),
+          cache_read_tokens: Math.max(0, rawUsage.cache_read_tokens - (parentCum.cache_read_tokens || 0)),
+          total_tokens: Math.max(0, rawUsage.total_tokens - parentTotal),
+        };
+        cumulativeTokens = { ...rawUsage };
+      } else {
+        deltaTokens = { ...rawUsage };
+        cumulativeTokens = {
+          input_tokens: (parentCum.input_tokens || 0) + rawUsage.input_tokens,
+          output_tokens: (parentCum.output_tokens || 0) + rawUsage.output_tokens,
+          thinking_tokens: (parentCum.thinking_tokens || 0) + rawUsage.thinking_tokens,
+          cache_read_tokens: (parentCum.cache_read_tokens || 0) + rawUsage.cache_read_tokens,
+          total_tokens: parentTotal + rawUsage.total_tokens,
+        };
+      }
+    } else {
+      deltaTokens = { ...rawUsage };
+      cumulativeTokens = { ...rawUsage };
+    }
+
+    const cacheDenom = deltaTokens.input_tokens + deltaTokens.cache_read_tokens;
+    const cacheHitRatio = cacheDenom > 0 ? Number((deltaTokens.cache_read_tokens / cacheDenom).toFixed(4)) : 0;
+
+    const transcript = conversationId
+      ? mineConversationTranscript(conversationId, { appDataDir })
+      : { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
+    const ctxMetrics = conversationId
+      ? extractTranscriptContextMetrics(conversationId, { appDataDir })
+      : { step1UncachedTokens: null, lastContextTokens: null };
+
+    const parentToolCalls = isResumed && plan.parentJob
+      ? (plan.parentJob.cumulativeToolCallCount ?? plan.parentJob.toolCallCount ?? 0)
+      : 0;
+    const deltaToolCalls = isResumed && transcript.toolCallCount >= parentToolCalls
+      ? transcript.toolCallCount - parentToolCalls
+      : transcript.toolCallCount;
 
     finalJob = {
       ...baseJob,
@@ -438,16 +540,16 @@ export function dispatchWorkerJob({
       completedAt,
       wallTimeMs: wallTime,
       numTurns: parsed.num_turns || 1,
-      tokens: {
-        input_tokens: usage.input_tokens || 0,
-        output_tokens: usage.output_tokens || 0,
-        thinking_tokens: usage.thinking_tokens || 0,
-        cache_read_tokens: usage.cache_read_tokens || 0,
-        total_tokens: totalTokens,
-      },
+      tokens: deltaTokens,
+      deltaTokens,
+      cumulativeTokens,
+      cacheHitRatio,
+      step1UncachedTokens: ctxMetrics.step1UncachedTokens ?? (isResumed ? null : deltaTokens.input_tokens),
+      lastContextTokens: ctxMetrics.lastContextTokens ?? (deltaTokens.input_tokens + deltaTokens.cache_read_tokens),
       conversationId,
       response: parsed.response || parsed.output || (typeof agyRawOutput.stdout === 'string' ? agyRawOutput.stdout : ''),
-      toolCallCount: transcript.toolCallCount,
+      toolCallCount: deltaToolCalls,
+      cumulativeToolCallCount: transcript.toolCallCount,
       toolBreakdown: transcript.toolBreakdown,
       errorCount: transcript.errorCount,
       stepErrors: transcript.stepErrors,
@@ -606,6 +708,9 @@ export function computeJobStats({ stateDir } = {}) {
     statusBreakdown: {},
     verdictBreakdown: {},
     totalTokens: 0,
+    totalUncachedInputTokens: 0,
+    totalCacheReadTokens: 0,
+    avgCacheHitRatio: 0,
     totalToolCalls: 0,
     totalErrors: 0,
     avgWallTimeMs: 0,
@@ -616,6 +721,8 @@ export function computeJobStats({ stateDir } = {}) {
   if (jobs.length === 0) return stats;
 
   let totalWallTime = 0;
+  let cacheRatioSum = 0;
+  let cacheRatioCount = 0;
   stats.totalJobs = jobs.length;
 
   for (const job of jobs) {
@@ -623,7 +730,14 @@ export function computeJobStats({ stateDir } = {}) {
     stats.statusBreakdown[status] = (stats.statusBreakdown[status] || 0) + 1;
     if (job.verdict) stats.verdictBreakdown[job.verdict] = (stats.verdictBreakdown[job.verdict] || 0) + 1;
 
-    stats.totalTokens += job.totalTokens ?? job.tokens?.total_tokens ?? 0;
+    const jobTokens = job.deltaTokens ?? job.tokens;
+    stats.totalTokens += job.deltaTokens?.total_tokens ?? job.totalTokens ?? job.tokens?.total_tokens ?? 0;
+    stats.totalUncachedInputTokens += jobTokens?.input_tokens || 0;
+    stats.totalCacheReadTokens += jobTokens?.cache_read_tokens || 0;
+    if (typeof job.cacheHitRatio === 'number') {
+      cacheRatioSum += job.cacheHitRatio;
+      cacheRatioCount++;
+    }
     stats.totalToolCalls += job.toolCallCount || 0;
     stats.totalErrors += job.errorCount || 0;
     totalWallTime += job.wallTimeMs || 0;
@@ -631,5 +745,6 @@ export function computeJobStats({ stateDir } = {}) {
   }
 
   stats.avgWallTimeMs = Math.round(totalWallTime / stats.totalJobs);
+  stats.avgCacheHitRatio = cacheRatioCount > 0 ? Number((cacheRatioSum / cacheRatioCount).toFixed(4)) : 0;
   return stats;
 }

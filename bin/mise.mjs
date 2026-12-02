@@ -67,6 +67,7 @@ const BOOLEAN_FLAGS = new Set([
   'list',
   'stats',
   'strict',
+  'force-resume',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -1152,6 +1153,7 @@ export async function runCli(args = process.argv.slice(2)) {
         summary,
         branch,
         dryRun: isDryRun,
+        stateDir,
         allowMobileOnly,
       });
 
@@ -1169,6 +1171,9 @@ export async function runCli(args = process.argv.slice(2)) {
       if (result.issueCommented) {
         const verb = result.issueCommentUpdated ? 'Updated' : 'Posted';
         console.log(`${verb} verification proof comment on Issue #${issueNumber}.`);
+      }
+      if (result.proofPublished) {
+        console.log(`Stamped proofPublished into .state/pipeline/${ticketId}/manifest.json.`);
       }
       return 0;
     } catch (err) {
@@ -1319,6 +1324,7 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-hydrogen-high)');
       console.log('  --model <base> --effort <lvl>  Explicit model + effort override (rejected on strictPin=true workers)');
       console.log('  --resume <jobId|convId>        Resume a previous warm worker session via agy --conversation');
+      console.log('  --force-resume                 Override stale-resume guard (> 30m idle with > 100K prior context)');
       console.log('  --cwd <dir>                    Workspace directory passed to --add-dir');
       console.log('  --ticket <AGE-X>               Optional Linear ticket ID');
       console.log('  --domain <OS|EXP|GAME|...>     Target domain (default: OS)');
@@ -1333,6 +1339,7 @@ export async function runCli(args = process.argv.slice(2)) {
     const model = parsed.values.model || null;
     const effort = parsed.values.effort || null;
     const resume = parsed.values.resume || parsed.values.conversation || null;
+    const forceResume = Boolean(parsed.flags['force-resume']);
     if (!workerId) {
       console.error('Error: --worker is required for dispatch.');
       return 1;
@@ -1367,6 +1374,7 @@ export async function runCli(args = process.argv.slice(2)) {
         model,
         effort,
         resume,
+        forceResume,
         ticketId,
         domainId,
         stageId,

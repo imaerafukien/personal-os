@@ -33,6 +33,39 @@ export function getPipelineManifest(stateDir, ticketId) {
   };
 }
 
+/**
+ * @purpose Checks whether `.state/pipeline/<ticketId>/screenshots/` holds `.png` files while `manifest.proofPublished` is absent when Stage 5 completes or entering Stage 6.
+ * @primitive ProofGate
+ * @invariant Never throws if screenshots directory is absent; returns `{ required: boolean, pendingScreenshots: string[], warning: string | null }`.
+ */
+export function checkProofPublishingGate(stateDir, ticketId, manifest = null) {
+  const effectiveManifest = manifest || getPipelineManifest(stateDir, ticketId);
+  const screenshotsDir = path.join(stateDir, 'pipeline', ticketId, 'screenshots');
+  if (!fs.existsSync(screenshotsDir)) {
+    return { required: false, pendingScreenshots: [], warning: null };
+  }
+  let pngFiles = [];
+  try {
+    pngFiles = fs
+      .readdirSync(screenshotsDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.png'))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    pngFiles = [];
+  }
+  if (pngFiles.length === 0 || effectiveManifest.proofPublished) {
+    return { required: false, pendingScreenshots: pngFiles, warning: null };
+  }
+  const domainHint = effectiveManifest.domainId || '<DOMAIN>';
+  const warning =
+    `[PROOF GATE] Warning: .state/pipeline/${ticketId}/screenshots/ contains ${pngFiles.length} unpublished .png screenshot(s) ` +
+    `(${pngFiles.slice(0, 3).join(', ')}${pngFiles.length > 3 ? ', ...' : ''}) and manifest.proofPublished is absent. ` +
+    `Sous must create the PR (if missing) and run 'node bin/mise.mjs publish-proof --domain ${domainHint} --ticket ${ticketId} ` +
+    `--images-dir .state/pipeline/${ticketId}/screenshots --pr <PR_NUMBER>' BEFORE presenting L4_PRODUCTION_RELEASE_GATE.`;
+  return { required: true, pendingScreenshots: pngFiles, warning };
+}
+
 export function advancePipelineStage({
   stateDir,
   ticketId,
@@ -162,6 +195,20 @@ export function advancePipelineStage({
     bouncedReason: bouncedReason || null,
     timestamp: new Date().toISOString(),
   });
+
+  // 6. Proof-Publishing Gate check on Stage 5 completion or Stage 6 entry
+  if (
+    (stageId === 'STAGE_5_VERIFICATION' && status === 'COMPLETED') ||
+    manifest.currentStage === 'STAGE_6_RELEASE'
+  ) {
+    const gateCheck = checkProofPublishingGate(stateDir, ticketId, manifest);
+    if (gateCheck.required && gateCheck.warning) {
+      manifest.proofGateWarning = gateCheck.warning;
+      console.warn(gateCheck.warning);
+    } else if (Object.hasOwn(manifest, 'proofGateWarning')) {
+      delete manifest.proofGateWarning;
+    }
+  }
 
   writeFileAtomically(
     path.join(ticketDir, 'manifest.json'),

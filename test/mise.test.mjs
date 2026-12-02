@@ -50,6 +50,7 @@ import {
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
+  checkProofPublishingGate,
   graduateLesson,
   EFFORT_LADDER,
   DEFAULT_MODEL_FAMILIES,
@@ -86,6 +87,7 @@ import {
   collectProofImages,
   formatProofMarkdown,
   publishVerificationProof,
+  recordProofPublishedManifest,
   validateProofImages,
   postOrUpdateComment,
   toHumanTitle,
@@ -95,6 +97,7 @@ import {
   listJobs,
   computeJobStats,
   definePinnedAgent,
+  renderAgentMarkdown,
   listPinnedAgents,
   validateAgentRegistry,
   collectAgentMarkdownErrors,
@@ -135,7 +138,12 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].strictPin, true);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
-    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY.retrospect.targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-medium');
+    assert.equal(WORKER_REGISTRY['context-enricher'].targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY['app-verifier'].targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY['flash-scanner'].targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY['self-healer'].targetEffort, 'medium');
     assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
     assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
     assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
@@ -172,8 +180,20 @@ describe('Domain and Worker Registry Invariants', () => {
       assert.equal(content.includes(`model: ${WORKER_REGISTRY[agentId].modelTier}`), true);
       assert.equal(content.includes(`# pinnedSlug: ${WORKER_REGISTRY[agentId].pinnedSlug}`), true);
       assert.equal(content.includes('subagent: true'), true);
-      assert.equal(content.includes('inheritCustomizations: true'), true);
-      assert.equal(content.includes('inheritMcp: true'), true);
+      if (agentId === 'sous') {
+        assert.equal(content.includes('inheritCustomizations: true'), true);
+        assert.equal(content.includes('inheritMcp: false'), true);
+        assert.equal(content.includes('- name: linear_linear'), true);
+      } else if (agentId === 'app-verifier') {
+        assert.equal(content.includes('inheritCustomizations: false'), true);
+        assert.equal(content.includes('inheritMcp: false'), true);
+        assert.equal(content.includes('- name: chrome-devtools-mcp'), true);
+        assert.equal(content.includes('- name: firebase-mcp-server'), true);
+      } else {
+        assert.equal(content.includes('inheritCustomizations: false'), true);
+        assert.equal(content.includes('inheritMcp: false'), true);
+        assert.equal(content.includes('mcpServers: []'), true);
+      }
       assert.equal(content.includes('tools:'), true);
       assert.equal(content.includes('- call_mcp_tool'), false);
       assert.equal(content.includes('- list_resources'), false);
@@ -1377,8 +1397,8 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[1].domainId, 'EXP');
     assert.equal(queue[1].ticketId, 'AGE-7');
     assert.equal(queue[1].worker, 'context-enricher');
-    assert.equal(queue[1].pinnedSlug, 'gemini-4-hydrogen-high');
-    assert.equal(queue[1].thinkingEffort, 'high');
+    assert.equal(queue[1].pinnedSlug, 'gemini-4-hydrogen-medium');
+    assert.equal(queue[1].thinkingEffort, 'medium');
     assert.equal(queue[1].preferredModelSeries, 'hydrogen');
 
     // 3. Unlinked open GitHub issue (#13) enters STAGE_1_CONTEXT
@@ -1387,7 +1407,7 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[2].domainId, 'EXP');
     assert.equal(queue[2].githubIssueNumber, 13);
     assert.equal(queue[2].worker, 'context-enricher');
-    assert.equal(queue[2].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(queue[2].pinnedSlug, 'gemini-4-hydrogen-medium');
 
     // 4. Non-onboarded domain ticket triggers bootstrap
     assert.equal(queue[3].action, 'BOOTSTRAP_DOMAIN_WORKSPACE');
@@ -2098,8 +2118,8 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.order, 1);
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.modelTier, 'flash');
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.preferredModelSeries, 'hydrogen');
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'high');
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'medium');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.pinnedSlug, 'gemini-4-hydrogen-medium');
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.gateName, 'GATE_1_EXECUTIVE_ALIGNMENT');
 
     assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.order, 2);
@@ -2125,7 +2145,8 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.order, 5);
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.modelTier, 'flash');
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.preferredModelSeries, 'hydrogen');
-    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.thinkingEffort, 'medium');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.pinnedSlug, 'gemini-4-hydrogen-medium');
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.mustDifferFromStage, 'STAGE_3_IMPLEMENTATION');
 
     assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.order, 6);
@@ -3104,11 +3125,11 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
     const ceContent = fs.readFileSync(path.join(repoRoot, 'agents', 'context-enricher.md'), 'utf8');
     assert.equal(ceContent.includes('model: flash'), true);
-    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-high'), true);
+    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-medium'), true);
 
     const avContent = fs.readFileSync(path.join(repoRoot, 'agents', 'app-verifier.md'), 'utf8');
     assert.equal(avContent.includes('model: flash'), true);
-    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-high'), true);
+    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-medium'), true);
 
     const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-frontmatter-test-'));
     try {
@@ -5443,5 +5464,472 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
 
     // Legacy explicit argon bucket preserved for backwards compatibility
     assert.deepEqual(mapQuotaBucketToModels('Gemini 4 Argon', 'gemini-argon-wtu-weekly'), ['gemini-4-argon']);
+  });
+});
+
+describe('Quota Conservation, Resume Telemetry & Proof-Publishing Gate', () => {
+  function createMockPngBuffer(width = 1440, height = 900, tag = 'mock') {
+    const buf = Buffer.alloc(32);
+    buf.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    buf.writeUInt32BE(13, 8);
+    buf.write('IHDR', 12, 4, 'ascii');
+    buf.writeUInt32BE(width, 16);
+    buf.writeUInt32BE(height, 20);
+    buf.write(tag, 24, 'utf8');
+    return buf;
+  }
+
+  it('computes resume deltaTokens, accurate wallTimeMs, and avoids cumulative double-counting in ledger/stats', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-resume-delta-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      const appDataDir = path.join(tempDir, 'appdata');
+      const convId = 'conv-delta-100';
+      const transcriptDir = path.join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+      fs.mkdirSync(transcriptDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(transcriptDir, 'transcript.jsonl'),
+        [
+          JSON.stringify({ input_tokens: 8000, cache_read_tokens: 0, tool_calls: [{ name: 'view_file' }, { name: 'run_command' }] }),
+        ].join('\n'),
+        'utf8'
+      );
+
+      let clockMs = 1_700_000_000_000;
+      const nowFn = () => clockMs;
+
+      const job1 = dispatchWorkerJob({
+        workerId: 'flash-implementer',
+        prompt: 'Initial implementation',
+        intent: 'Initial Stage 3 dispatch',
+        repoRoot: tempDir,
+        stateDir,
+        appDataDir,
+        nowFn,
+        spawnFn: () => ({
+          status: 0,
+          stdout: JSON.stringify({
+            conversation_id: convId,
+            duration_seconds: 12.5,
+            num_turns: 2,
+            usage: {
+              input_tokens: 8000,
+              output_tokens: 1000,
+              thinking_tokens: 500,
+              cache_read_tokens: 0,
+              total_tokens: 9500,
+            },
+            response: 'Initial pass done',
+          }),
+          stderr: '',
+        }),
+      });
+
+      assert.equal(job1.wallTimeMs, 12500);
+      assert.deepEqual(job1.deltaTokens, {
+        input_tokens: 8000,
+        output_tokens: 1000,
+        thinking_tokens: 500,
+        cache_read_tokens: 0,
+        total_tokens: 9500,
+      });
+      assert.equal(job1.cumulativeTokens.total_tokens, 9500);
+      assert.equal(job1.cacheHitRatio, 0);
+      assert.equal(job1.toolCallCount, 2);
+      assert.equal(job1.step1UncachedTokens, 8000);
+      assert.equal(job1.lastContextTokens, 8000);
+
+      // Simulate a failed retry with 0 tokens between job1 and job2; must NOT mask job1's cumulativeTokens
+      clockMs += 100_000;
+      const failedRetry = dispatchWorkerJob({
+        workerId: 'flash-implementer',
+        prompt: 'Transient failure',
+        intent: 'Retry before resume',
+        resume: job1.jobId,
+        repoRoot: tempDir,
+        stateDir,
+        appDataDir,
+        nowFn,
+        spawnFn: () => ({
+          status: 1,
+          stdout: '',
+          stderr: 'Transient network error',
+        }),
+      });
+      assert.equal(failedRetry.status, 'FAILED');
+      assert.equal(failedRetry.cacheHitRatio, null);
+
+      // Append resumed turn transcript lines & advance wall clock by 3000ms
+      fs.appendFileSync(
+        path.join(transcriptDir, 'transcript.jsonl'),
+        `\n${JSON.stringify({ input_tokens: 400, cache_read_tokens: 7600, tool_calls: [{ name: 'edit_file' }] })}`,
+        'utf8'
+      );
+
+      clockMs += 60_000;
+      const job2 = dispatchWorkerJob({
+        workerId: 'flash-implementer',
+        prompt: 'Follow-up fix',
+        intent: 'Warm resume follow-up',
+        resume: job1.jobId,
+        repoRoot: tempDir,
+        stateDir,
+        appDataDir,
+        nowFn: () => clockMs,
+        spawnFn: () => {
+          clockMs += 3000;
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              conversation_id: convId,
+              duration_seconds: 999, // cumulative duration from CLI must be ignored on resume
+              num_turns: 3,
+              usage: {
+                input_tokens: 8400,
+                output_tokens: 1500,
+                thinking_tokens: 700,
+                cache_read_tokens: 7600,
+                total_tokens: 18200,
+              },
+              response: 'Follow-up complete',
+            }),
+            stderr: '',
+          };
+        },
+      });
+
+      assert.equal(job2.wallTimeMs, 3000);
+      assert.deepEqual(job2.deltaTokens, {
+        input_tokens: 400,
+        output_tokens: 500,
+        thinking_tokens: 200,
+        cache_read_tokens: 7600,
+        total_tokens: 8700,
+      });
+      assert.deepEqual(job2.tokens, job2.deltaTokens);
+      assert.equal(job2.cumulativeTokens.total_tokens, 18200);
+      assert.equal(job2.cacheHitRatio, 0.95);
+      assert.equal(job2.toolCallCount, 1);
+      assert.equal(job2.cumulativeToolCallCount, 3);
+      assert.equal(job2.lastContextTokens, 8000);
+
+      // Verify ledger & computeJobStats sum deltas only (no cumulative double-counting)
+      const ledgerJobs = listJobs({ stateDir });
+      assert.equal(ledgerJobs.length, 3);
+      const ledgerJob2 = ledgerJobs.find((j) => j.jobId === job2.jobId);
+      assert.equal(ledgerJob2.totalTokens, 8700);
+      assert.equal(ledgerJob2.deltaTokens.total_tokens, 8700);
+      assert.equal(ledgerJob2.wallTimeMs, 3000);
+
+      const stats = computeJobStats({ stateDir });
+      assert.equal(stats.totalTokens, 9500 + 8700);
+      assert.equal(stats.totalUncachedInputTokens, 8000 + 400);
+      assert.equal(stats.totalCacheReadTokens, 7600);
+      assert.equal(stats.avgCacheHitRatio, 0.475);
+      assert.equal(stats.totalToolCalls, 3);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces stale --resume (>30m idle + >100K context) guard and honors --force-resume override', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-stale-resume-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      const jobsDir = path.join(stateDir, 'jobs');
+      fs.mkdirSync(jobsDir, { recursive: true });
+
+      const baseTimeMs = 1_700_000_000_000;
+      const heavyParent = {
+        jobId: 'job-heavy-parent',
+        workerId: 'flash-implementer',
+        status: 'COMPLETED',
+        conversationId: 'conv-heavy-1',
+        startedAt: new Date(baseTimeMs - 60_000).toISOString(),
+        completedAt: new Date(baseTimeMs).toISOString(),
+        lastContextTokens: 125_000,
+        cumulativeTokens: { input_tokens: 25_000, cache_read_tokens: 100_000, total_tokens: 125_000 },
+        tokens: { input_tokens: 25_000, cache_read_tokens: 100_000, total_tokens: 125_000 },
+      };
+      fs.writeFileSync(path.join(jobsDir, `${heavyParent.jobId}.json`), JSON.stringify(heavyParent, null, 2));
+
+      // Also write a newer 0-token FAILED retry to ensure it cannot bypass the stale guard
+      const failedRetry = {
+        jobId: 'job-heavy-failed',
+        workerId: 'flash-implementer',
+        status: 'FAILED',
+        conversationId: 'conv-heavy-1',
+        startedAt: new Date(baseTimeMs + 29 * 60_000).toISOString(),
+        completedAt: new Date(baseTimeMs + 29 * 60_000 + 1000).toISOString(),
+        tokens: { input_tokens: 0, output_tokens: 0, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 0 },
+      };
+      fs.writeFileSync(path.join(jobsDir, `${failedRetry.jobId}.json`), JSON.stringify(failedRetry, null, 2));
+
+      // Light parent (>30m idle, <=100K context) must NOT trigger guard
+      const lightParent = {
+        jobId: 'job-light-parent',
+        workerId: 'flash-implementer',
+        status: 'COMPLETED',
+        conversationId: 'conv-light-1',
+        startedAt: new Date(baseTimeMs - 60_000).toISOString(),
+        completedAt: new Date(baseTimeMs).toISOString(),
+        lastContextTokens: 80_000,
+        cumulativeTokens: { input_tokens: 20_000, cache_read_tokens: 60_000, total_tokens: 80_000 },
+      };
+      fs.writeFileSync(path.join(jobsDir, `${lightParent.jobId}.json`), JSON.stringify(lightParent, null, 2));
+
+      // 1. Within 30m idle -> allowed
+      const warmPlan = resolveDispatchPlan({
+        workerId: 'flash-implementer',
+        workerDef: WORKER_REGISTRY['flash-implementer'],
+        stateDir,
+        intent: 'Warm resume within 30m',
+        requireIntent: true,
+        resume: heavyParent.jobId,
+        nowMs: baseTimeMs + 25 * 60_000,
+      });
+      assert.equal(warmPlan.staleResumeWarning, null);
+
+      // 2. >30m idle with <=100K context -> allowed
+      const lightPlan = resolveDispatchPlan({
+        workerId: 'flash-implementer',
+        workerDef: WORKER_REGISTRY['flash-implementer'],
+        stateDir,
+        intent: 'Resume light session after 45m',
+        requireIntent: true,
+        resume: lightParent.jobId,
+        nowMs: baseTimeMs + 45 * 60_000,
+      });
+      assert.equal(lightPlan.staleResumeWarning, null);
+
+      // 3. >30m idle + >100K context without forceResume -> throws
+      assert.throws(
+        () =>
+          resolveDispatchPlan({
+            workerId: 'flash-implementer',
+            workerDef: WORKER_REGISTRY['flash-implementer'],
+            stateDir,
+            intent: 'Attempt stale resume',
+            requireIntent: true,
+            resume: heavyParent.jobId,
+            nowMs: baseTimeMs + 31 * 60_000,
+          }),
+        /Stale resume guard: conversation 'conv-heavy-1' has been idle 31m \(> 30m\) with ~125K prior context tokens \(> 100K\)/
+      );
+
+      // 4. forceResume: true -> succeeds with staleResumeWarning on plan & job
+      const forcedPlan = resolveDispatchPlan({
+        workerId: 'flash-implementer',
+        workerDef: WORKER_REGISTRY['flash-implementer'],
+        stateDir,
+        intent: 'Forced stale resume',
+        requireIntent: true,
+        resume: heavyParent.jobId,
+        forceResume: true,
+        nowMs: baseTimeMs + 40 * 60_000,
+      });
+      assert.equal(typeof forcedPlan.staleResumeWarning, 'string');
+      assert.equal(forcedPlan.staleResumeWarning.includes('40m (> 30m)'), true);
+
+      const parsedFlags = parseArgs([
+        'dispatch',
+        '--worker', 'flash-implementer',
+        '--intent', 'Override stale guard',
+        '--prompt', 'Continue',
+        '--resume', heavyParent.jobId,
+        '--force-resume',
+        '--dry-run',
+      ]);
+      assert.equal(parsedFlags.flags['force-resume'], true);
+
+      const cliJob = dispatchWorkerJob({
+        workerId: 'flash-implementer',
+        prompt: 'Continue',
+        intent: 'Override stale guard',
+        requireIntent: true,
+        resume: heavyParent.jobId,
+        forceResume: true,
+        nowFn: () => baseTimeMs + 40 * 60_000,
+        repoRoot: tempDir,
+        stateDir,
+        dryRun: true,
+      });
+      assert.equal(cliJob.status, 'DRY_RUN');
+      assert.equal(cliJob.staleResumeWarning.includes('--force-resume'), true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('renders and validates agent-registry inheritCustomizations, inheritMcp, and mcpServers whitelists', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-agent-mcp-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      const globalConfigDir = path.join(tempDir, '.gemini-config');
+
+      // Default isolated worker rendering
+      const isolatedMd = renderAgentMarkdown({
+        id: 'isolated-worker',
+        role: 'Isolated worker',
+        modelTier: 'flash',
+        pinnedSlug: 'gemini-4-hydrogen-medium',
+        targetEffort: 'medium',
+      });
+      assert.equal(isolatedMd.includes('inheritCustomizations: false'), true);
+      assert.equal(isolatedMd.includes('inheritMcp: false'), true);
+      assert.equal(isolatedMd.includes('mcpServers: []'), true);
+      assert.deepEqual(collectAgentMarkdownErrors('isolated-worker', isolatedMd), []);
+
+      // Explicit MCP whitelist rendering
+      const scopedMd = renderAgentMarkdown({
+        id: 'scoped-verifier',
+        role: 'Scoped MCP verifier',
+        modelTier: 'flash',
+        pinnedSlug: 'gemini-4-hydrogen-medium',
+        targetEffort: 'medium',
+        inheritCustomizations: true,
+        inheritMcp: false,
+        mcpServers: ['linear_linear', { name: 'chrome-devtools-mcp' }],
+      });
+      assert.equal(scopedMd.includes('inheritCustomizations: true'), true);
+      assert.equal(scopedMd.includes('inheritMcp: false'), true);
+      assert.equal(scopedMd.includes('mcpServers:\n  - name: linear_linear\n  - name: chrome-devtools-mcp'), true);
+      assert.deepEqual(collectAgentMarkdownErrors('scoped-verifier', scopedMd), []);
+
+      // Rejects flat string list entries and inline non-empty arrays in mcpServers
+      const flatErrs = collectAgentMarkdownErrors(
+        'bad-agent',
+        scopedMd.replace('  - name: linear_linear', '  - linear_linear')
+      );
+      assert.equal(flatErrs.some((e) => e.includes('invalid mcpServers entry')), true);
+
+      const inlineErrs = collectAgentMarkdownErrors(
+        'bad-inline-agent',
+        isolatedMd.replace('mcpServers: []', 'mcpServers: [linear_linear]')
+      );
+      assert.equal(inlineErrs.some((e) => e.includes('invalid inline mcpServers value')), true);
+
+      // definePinnedAgent persists and writes scoped MCP/customization flags
+      const defined = definePinnedAgent({
+        id: 'custom-scoped-worker',
+        slug: 'gemini-4-hydrogen-medium',
+        role: 'Custom scoped MCP worker',
+        skills: ['app-verification'],
+        inheritCustomizations: false,
+        inheritMcp: false,
+        mcpServers: ['firebase-mcp-server'],
+        repoRoot: tempDir,
+        stateDir,
+        globalConfigDir,
+        allowUnlisted: true,
+      });
+      assert.equal(defined.defined, true);
+      assert.equal(defined.agent.inheritCustomizations, false);
+      assert.equal(defined.agent.inheritMcp, false);
+      assert.deepEqual(defined.agent.mcpServers, ['firebase-mcp-server']);
+
+      const writtenMd = fs.readFileSync(path.join(tempDir, 'agents', 'custom-scoped-worker.md'), 'utf8');
+      assert.equal(writtenMd.includes('inheritCustomizations: false'), true);
+      assert.equal(writtenMd.includes('inheritMcp: false'), true);
+      assert.equal(writtenMd.includes('  - name: firebase-mcp-server'), true);
+      assert.deepEqual(collectAgentMarkdownErrors('custom-scoped-worker', writtenMd), []);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('stamps proofPublished in manifest and emits/clears [PROOF GATE] warning on Stage 5 -> Stage 6', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-proof-gate-'));
+    const origWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+      const ticketId = 'AGE-999';
+      const screenshotsDir = path.join(stateDir, 'pipeline', ticketId, 'screenshots');
+      fs.mkdirSync(screenshotsDir, { recursive: true });
+      fs.writeFileSync(path.join(screenshotsDir, '01-desktop-view.png'), createMockPngBuffer(1440, 900, 'desktop'));
+
+      // Dry run must NOT stamp proofPublished
+      const dryRes = publishVerificationProof({
+        repoSlug: 'marvenpmanzano/personal-os',
+        ticketId,
+        imagesDir: screenshotsDir,
+        prNumber: 42,
+        dryRun: true,
+        stateDir,
+      });
+      assert.equal(dryRes.dryRun, true);
+      assert.equal(getPipelineManifest(stateDir, ticketId).proofPublished, undefined);
+
+      // Advance Stage 5 -> Stage 6 while screenshots exist and proofPublished is absent -> [PROOF GATE] warning
+      const preManifest = advancePipelineStage({
+        stateDir,
+        ticketId,
+        domainId: 'EXP',
+        stageId: 'STAGE_5_VERIFICATION',
+        status: 'COMPLETED',
+        agentId: 'app-verifier',
+        summary: 'Verified locally, awaiting PR creation',
+      });
+      assert.equal(preManifest.currentStage, 'STAGE_6_RELEASE');
+      assert.equal(typeof preManifest.proofGateWarning, 'string');
+      assert.equal(preManifest.proofGateWarning.includes('[PROOF GATE] Warning:'), true);
+      assert.equal(preManifest.proofGateWarning.includes('01-desktop-view.png'), true);
+      assert.equal(warnings.some((w) => w.includes('[PROOF GATE] Warning:')), true);
+
+      const gateBefore = checkProofPublishingGate(stateDir, ticketId);
+      assert.equal(gateBefore.required, true);
+      assert.deepEqual(gateBefore.pendingScreenshots, ['01-desktop-view.png']);
+
+      // Live publishVerificationProof with mocked gh execFn stamps proofPublished and clears proofGateWarning
+      const mockExec = (cmd) => {
+        if (cmd.includes('/git/blobs')) return JSON.stringify({ sha: 'blob-sha-1' });
+        if (cmd.includes('/git/ref/heads/')) throw new Error('404 Not Found');
+        if (cmd.includes('/git/trees')) return JSON.stringify({ sha: 'tree-sha-1' });
+        if (cmd.includes('/git/commits')) return JSON.stringify({ sha: 'commit-sha-1' });
+        if (cmd.includes('/git/refs')) return JSON.stringify({ ref: 'refs/heads/verification-assets' });
+        if (cmd.includes('gh api repos/') && cmd.includes('/comments')) return JSON.stringify([]);
+        if (cmd.includes('gh pr comment')) return '';
+        return '{}';
+      };
+
+      const pubRes = publishVerificationProof({
+        repoSlug: 'marvenpmanzano/personal-os',
+        ticketId,
+        imagesDir: screenshotsDir,
+        prNumber: 42,
+        issueNumber: 7,
+        summary: 'Verified after PR creation',
+        execFn: mockExec,
+        stateDir,
+      });
+      assert.equal(pubRes.uploadedCount, 1);
+      assert.equal(pubRes.proofPublished.prNumber, 42);
+      assert.equal(pubRes.proofPublished.issueNumber, 7);
+      assert.equal(pubRes.proofPublished.uploadedCount, 1);
+
+      const postManifest = getPipelineManifest(stateDir, ticketId);
+      assert.equal(postManifest.proofPublished.prNumber, 42);
+      assert.equal(postManifest.proofPublished.uploadedCount, 1);
+      assert.equal(Object.hasOwn(postManifest, 'proofGateWarning'), false);
+
+      const gateAfter = checkProofPublishingGate(stateDir, ticketId);
+      assert.equal(gateAfter.required, false);
+      assert.equal(gateAfter.warning, null);
+
+      // Direct recordProofPublishedManifest updates existing manifest cleanly too
+      const restamped = recordProofPublishedManifest({
+        stateDir,
+        ticketId,
+        prNumber: 43,
+        uploadedCount: 2,
+      });
+      assert.equal(restamped.proofPublished.prNumber, 43);
+      assert.equal(restamped.currentStage, 'STAGE_6_RELEASE');
+    } finally {
+      console.warn = origWarn;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

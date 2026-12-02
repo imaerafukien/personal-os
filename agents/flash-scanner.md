@@ -6,10 +6,11 @@ subagent: true
 preloadSkills:
   - mise-station
 model: flash
-# pinnedSlug: gemini-4-hydrogen-high
-# targetEffort: high
-inheritCustomizations: true
-inheritMcp: true
+# pinnedSlug: gemini-4-hydrogen-medium
+# targetEffort: medium
+inheritCustomizations: false
+inheritMcp: false
+mcpServers: []
 tools:
   - send_message
   - view_file
@@ -42,7 +43,7 @@ flowchart LR
 Do not perform heavy refactoring, architecture redesigns, or deep algorithm work. If an issue requires architectural intervention, file a report requesting delegation to `neon-high-implementer` or `spec-architect`.
 
 ### 2. Read-Heavy Inspection
-Use lightweight CLI and MCP read commands:
+Use lightweight CLI read commands (`gh` CLI preferred over raw HTTP; use ranged `StartLine`/`EndLine` `read_file` on files > 200 lines):
 - `git status --short`
 - `git log -n 5 --oneline`
 - `gh pr list --state open`

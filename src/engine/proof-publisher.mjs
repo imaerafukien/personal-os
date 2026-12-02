@@ -280,6 +280,61 @@ export function postOrUpdateComment({ repoSlug, number, ticketId, markdown, isPr
 }
 
 /**
+ * @purpose Atomically stamps `proofPublished` metadata into `.state/pipeline/<ticketId>/manifest.json` after `mise publish-proof` succeeds.
+ * @primitive ProofGate
+ * @invariant Preserves existing manifest fields while writing `{ prNumber, issueNumber, uploadedCount, branch, publishedAt }` and clearing any stale `proofGateWarning`.
+ * @sideEffects Reads/writes `<stateDir>/pipeline/<ticketId>/manifest.json`.
+ */
+export function recordProofPublishedManifest({
+  stateDir,
+  ticketId,
+  prNumber = null,
+  issueNumber = null,
+  uploadedCount = 0,
+  branch = 'verification-assets',
+  publishedAt = new Date().toISOString(),
+} = {}) {
+  if (!stateDir || !ticketId) {
+    throw new Error('recordProofPublishedManifest requires stateDir and ticketId');
+  }
+  const ticketDir = path.join(stateDir, 'pipeline', ticketId);
+  const manifestPath = path.join(ticketDir, 'manifest.json');
+  let manifest = {
+    ticketId,
+    domainId: null,
+    currentStage: 'STAGE_1_CONTEXT',
+    awaitingExecutiveDecision: false,
+    executiveGate: null,
+    nextStage: null,
+    stages: {},
+    history: [],
+  };
+  if (fs.existsSync(manifestPath)) {
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch {
+      // fall back to initialized manifest
+    }
+  }
+  manifest.proofPublished = {
+    prNumber: prNumber || null,
+    issueNumber: issueNumber || null,
+    uploadedCount: Number(uploadedCount) || 0,
+    branch,
+    publishedAt,
+  };
+  if (Object.hasOwn(manifest, 'proofGateWarning')) {
+    delete manifest.proofGateWarning;
+  }
+  fs.mkdirSync(ticketDir, { recursive: true });
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const tmpPath = `${manifestPath}.${Date.now()}.${suffix}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(manifest, null, 2), 'utf8');
+  fs.renameSync(tmpPath, manifestPath);
+  return manifest;
+}
+
+/**
  * Uploads local verification screenshots to dedicated orphan Git branch
  * on GitHub using the GitHub Git Data REST API and posts comments on PR and Issue.
  */
@@ -293,6 +348,7 @@ export function publishVerificationProof({
   branch = 'verification-assets',
   dryRun = false,
   execFn = null,
+  stateDir = null,
   requireDesktopPrimary,
   allowMobileOnly = false,
 } = {}) {
@@ -487,6 +543,27 @@ export function publishVerificationProof({
     issueCommentId = issueRes.commentId;
   }
 
+  let proofPublished = null;
+  if (stateDir) {
+    const publishedAt = new Date().toISOString();
+    recordProofPublishedManifest({
+      stateDir,
+      ticketId,
+      prNumber,
+      issueNumber,
+      uploadedCount: images.length,
+      branch,
+      publishedAt,
+    });
+    proofPublished = {
+      prNumber: prNumber || null,
+      issueNumber: issueNumber || null,
+      uploadedCount: images.length,
+      branch,
+      publishedAt,
+    };
+  }
+
   return {
     uploadedCount: images.length,
     branch,
@@ -498,6 +575,7 @@ export function publishVerificationProof({
     issueCommentUpdated,
     prCommentId,
     issueCommentId,
+    proofPublished,
     dryRun: false,
   };
 }
