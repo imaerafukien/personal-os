@@ -129,3 +129,9 @@ When another local workspace already binds Vite default port 5173, verify-stack.
 ## FormulaBar URL-Synced Input Typing Invariant (press_key vs Rapid fill/type_text)
 
 In src/pages/Dashboard.tsx, FormulaBar filterQuery is controlled directly from React Router useSearchParams (searchParams.get('q')) and updated synchronously via setSearchParams(..., { replace: true }) on every onChange. Rapid 0ms Chrome DevTools MCP fill() or type_text() drops intermediate characters down to the final character ('g'/'s'). When automating FormulaBar live tests, use sequential press_key events (or navigate_page to /?q=...) and consider adding local input state / debounced URL sync in a future polish pass.
+
+---
+
+## Portal Popover Timing During CSS Modal slideUp Animation on autoFocus
+
+When a portal popover (MathNumericInput) positions via getBoundingClientRect() on mount inside an autoFocus modal with a CSS transform animation (e.g. AddTransactionModal.css @keyframes slideUp translateY(16px) over 300ms), t=0ms coordinates reflect the mid-animation transform (~12px lower) until the next value change, scroll, or resize. Listen for animationend on closest('.modal-content, .modal-card') or schedule a post-animation reposition check.
