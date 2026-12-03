@@ -6,8 +6,8 @@ subagent: true
 preloadSkills:
   - self-healing-loop
 model: flash
-# pinnedSlug: gemini-4-hydrogen-medium
-# targetEffort: medium
+# pinnedSlug: gemini-4-hydrogen-high
+# targetEffort: high
 inheritCustomizations: false
 inheritMcp: false
 mcpServers: []

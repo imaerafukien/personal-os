@@ -21,6 +21,7 @@
 ## 5. Custom Agent Frontmatter Tool & MCP Registry
 - Headless workers default to `inheritCustomizations: false`, `inheritMcp: false`, and an explicit minimal `mcpServers` whitelist (`mcpServers: []` for code/spec/review/research workers; `- name: chrome-devtools-mcp` and `- name: firebase-mcp-server` for `app-verifier`; `- name: linear_linear` for `sous` with `inheritCustomizations: true`).
 - `mcpServers` entries in `agents/*.md` MUST use `- name: <server>` object syntax (never bare string list `- <server>`) and never list `call_mcp_tool`, `list_resources`, or `read_resource` under `tools:`, as `agy` rejects them. Always verify changes to `agents/*.md` via `node bin/mise.mjs agents check` and `agy --agent <id> --output-format json -p Reply`.
+- **Permanent Hydrogen High Effort Invariant**: Never downgrade `gemini-4-hydrogen` workers to `medium`; all Hydrogen workers run at `high` effort (conserve quota via MCP/preamble slimming, ranged reads, compact handoffs, and hot-cache resumes instead).
 
 ## 6. Dispatched Job Continuity (`--resume`), Reactive Wakeup & Zero Polling Invariant
 - Prefer `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<rationale>"` (with `WaitMsBeforeAsync: 500` in `run_command` when running concurrently) over UI subagents so exact model and reasoning effort are enforced and logged.

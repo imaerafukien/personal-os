@@ -138,12 +138,12 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].strictPin, true);
     assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'flash');
-    assert.equal(WORKER_REGISTRY.retrospect.targetEffort, 'medium');
-    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-medium');
-    assert.equal(WORKER_REGISTRY['context-enricher'].targetEffort, 'medium');
-    assert.equal(WORKER_REGISTRY['app-verifier'].targetEffort, 'medium');
-    assert.equal(WORKER_REGISTRY['flash-scanner'].targetEffort, 'medium');
-    assert.equal(WORKER_REGISTRY['self-healer'].targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY.retrospect.targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(WORKER_REGISTRY['context-enricher'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['app-verifier'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['flash-scanner'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['self-healer'].targetEffort, 'high');
     assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
     assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
     assert.deepEqual(SIGNAL_KINDS, ['CORRECTION', 'PREFERENCE', 'FRICTION', 'RECOMMENDATION']);
@@ -1397,8 +1397,8 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[1].domainId, 'EXP');
     assert.equal(queue[1].ticketId, 'AGE-7');
     assert.equal(queue[1].worker, 'context-enricher');
-    assert.equal(queue[1].pinnedSlug, 'gemini-4-hydrogen-medium');
-    assert.equal(queue[1].thinkingEffort, 'medium');
+    assert.equal(queue[1].pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(queue[1].thinkingEffort, 'high');
     assert.equal(queue[1].preferredModelSeries, 'hydrogen');
 
     // 3. Unlinked open GitHub issue (#13) enters STAGE_1_CONTEXT
@@ -1407,7 +1407,7 @@ describe('Unified GitHub + Linear Auto-Dispatch Queue', () => {
     assert.equal(queue[2].domainId, 'EXP');
     assert.equal(queue[2].githubIssueNumber, 13);
     assert.equal(queue[2].worker, 'context-enricher');
-    assert.equal(queue[2].pinnedSlug, 'gemini-4-hydrogen-medium');
+    assert.equal(queue[2].pinnedSlug, 'gemini-4-hydrogen-high');
 
     // 4. Non-onboarded domain ticket triggers bootstrap
     assert.equal(queue[3].action, 'BOOTSTRAP_DOMAIN_WORKSPACE');
@@ -2118,8 +2118,8 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.order, 1);
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.modelTier, 'flash');
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.preferredModelSeries, 'hydrogen');
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'medium');
-    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.pinnedSlug, 'gemini-4-hydrogen-medium');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.gateName, 'GATE_1_EXECUTIVE_ALIGNMENT');
 
     assert.equal(PIPELINE_STAGES.STAGE_2_SPEC.order, 2);
@@ -2145,8 +2145,8 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.order, 5);
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.modelTier, 'flash');
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.preferredModelSeries, 'hydrogen');
-    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.thinkingEffort, 'medium');
-    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.pinnedSlug, 'gemini-4-hydrogen-medium');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.pinnedSlug, 'gemini-4-hydrogen-high');
     assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.mustDifferFromStage, 'STAGE_3_IMPLEMENTATION');
 
     assert.equal(PIPELINE_STAGES.STAGE_6_RELEASE.order, 6);
@@ -3125,11 +3125,11 @@ gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
     const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
     const ceContent = fs.readFileSync(path.join(repoRoot, 'agents', 'context-enricher.md'), 'utf8');
     assert.equal(ceContent.includes('model: flash'), true);
-    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-medium'), true);
+    assert.equal(ceContent.includes('# pinnedSlug: gemini-4-hydrogen-high'), true);
 
     const avContent = fs.readFileSync(path.join(repoRoot, 'agents', 'app-verifier.md'), 'utf8');
     assert.equal(avContent.includes('model: flash'), true);
-    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-medium'), true);
+    assert.equal(avContent.includes('# pinnedSlug: gemini-4-hydrogen-high'), true);
 
     const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-frontmatter-test-'));
     try {
@@ -5464,6 +5464,50 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
 
     // Legacy explicit argon bucket preserved for backwards compatibility
     assert.deepEqual(mapQuotaBucketToModels('Gemini 4 Argon', 'gemini-argon-wtu-weekly'), ['gemini-4-argon']);
+  });
+
+  it('enforces permanent Hydrogen High invariant across all built-in workers, Stage 1/5, and agent frontmatter', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+
+    const hydrogenWorkers = Object.values(WORKER_REGISTRY).filter(
+      (w) => typeof w.pinnedSlug === 'string' && w.pinnedSlug.startsWith('gemini-4-hydrogen')
+    );
+    assert.equal(hydrogenWorkers.length >= 7, true);
+    for (const worker of hydrogenWorkers) {
+      assert.equal(
+        worker.targetEffort,
+        'high',
+        `Worker '${worker.id}' using gemini-4-hydrogen must have targetEffort === 'high' (never 'medium')`
+      );
+      assert.equal(
+        worker.pinnedSlug,
+        'gemini-4-hydrogen-high',
+        `Worker '${worker.id}' must pin 'gemini-4-hydrogen-high'`
+      );
+      const agentMd = fs.readFileSync(path.join(repoRoot, 'agents', `${worker.id}.md`), 'utf8');
+      assert.equal(
+        agentMd.includes('# pinnedSlug: gemini-4-hydrogen-high'),
+        true,
+        `agents/${worker.id}.md must declare # pinnedSlug: gemini-4-hydrogen-high`
+      );
+      assert.equal(
+        agentMd.includes('# targetEffort: high'),
+        true,
+        `agents/${worker.id}.md must declare # targetEffort: high`
+      );
+    }
+
+    // Maintainer fallback chain to gemini-4-hydrogen must also use high, never medium
+    assert.equal(WORKER_REGISTRY.maintainer.modelEfforts['gemini-4-hydrogen'], 'high');
+
+    // Stage 1 and Stage 5 must pin gemini-4-hydrogen-high at high effort
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_1_CONTEXT.pinnedSlug, 'gemini-4-hydrogen-high');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.thinkingEffort, 'high');
+    assert.equal(PIPELINE_STAGES.STAGE_5_VERIFICATION.pinnedSlug, 'gemini-4-hydrogen-high');
   });
 });
 

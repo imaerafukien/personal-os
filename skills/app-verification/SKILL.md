@@ -5,7 +5,7 @@ description: "Stage 5 Research Funnel skill for multi-source live verification (
 
 # Multi-Source App Verification Protocol (Stage 5)
 
-This skill guides workers through **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel. It is executed by a fresh `flash` tier breadth agent (`gemini-4-hydrogen-medium`; Fresh-Eyes Isolation: reviewer/verifier must differ from Stage 3 implementer) with `medium` thinking effort to provide concrete empirical evidence that the implemented change functions correctly in a live runtime environment.
+This skill guides workers through **Stage 5 (Multi-Source Live Verification)** of the 6-Stage Research Funnel. It is executed by a fresh `flash` tier breadth agent (`gemini-4-hydrogen-high`; Fresh-Eyes Isolation: reviewer/verifier must differ from Stage 3 implementer) with `high` thinking effort to provide concrete empirical evidence that the implemented change functions correctly in a live runtime environment.
 
 ```mermaid
 flowchart TD

@@ -7,8 +7,8 @@ preloadSkills:
   - mise-station
   - lesson-graduation
 model: flash
-# pinnedSlug: gemini-4-hydrogen-medium
-# targetEffort: medium
+# pinnedSlug: gemini-4-hydrogen-high
+# targetEffort: high
 inheritCustomizations: false
 inheritMcp: false
 mcpServers: []
