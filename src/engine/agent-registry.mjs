@@ -18,7 +18,7 @@ import {
   loadCustomAgents,
   getMergedWorkerRegistry,
 } from '../domain/registry.mjs';
-import { detectAvailableModels, saveModelConfig } from './model-resolver.mjs';
+import { detectAvailableModels, loadModelConfig, saveModelConfig } from './model-resolver.mjs';
 import { syncAssetsToGlobal } from '../sync/asset-syncer.mjs';
 import { readPolicyLock, validatePolicyLock } from './policy-lock.mjs';
 
@@ -380,6 +380,7 @@ export function validateAgentRegistry({
 
   let builtInCount = 0;
   let customCount = 0;
+  const modelsCfg = stateDir ? loadModelConfig(stateDir) : { workers: {} };
 
   for (const [id, def] of Object.entries(registry)) {
     if (WORKER_REGISTRY[id]) builtInCount += 1;
@@ -393,6 +394,29 @@ export function validateAgentRegistry({
 
     const content = fs.readFileSync(agentPath, 'utf8');
     errors.push(...collectAgentMarkdownErrors(id, content));
+
+    const ov = modelsCfg.workers?.[id] || {};
+    if (!ov.pinnedSlug && !ov.targetEffort && !ov.modelTier && !ov.family) {
+      const mdTier = content.match(/^model:\s*(\S+)/m)?.[1] || null;
+      const mdSlug = content.match(/^#\s*pinnedSlug:\s*(\S+)/m)?.[1] || null;
+      const mdEffort = content.match(/^#\s*targetEffort:\s*(\S+)/m)?.[1] || null;
+
+      if (def.modelTier && mdTier && def.modelTier !== mdTier) {
+        errors.push(
+          `Registry/agent mismatch for '${id}': registry modelTier='${def.modelTier}' != agents/${id}.md model='${mdTier}'.`
+        );
+      }
+      if (def.pinnedSlug && mdSlug && def.pinnedSlug !== mdSlug) {
+        errors.push(
+          `Registry/agent mismatch for '${id}': registry pinnedSlug='${def.pinnedSlug}' != agents/${id}.md pinnedSlug='${mdSlug}'.`
+        );
+      }
+      if (def.targetEffort && mdEffort && def.targetEffort !== mdEffort) {
+        errors.push(
+          `Registry/agent mismatch for '${id}': registry targetEffort='${def.targetEffort}' != agents/${id}.md targetEffort='${mdEffort}'.`
+        );
+      }
+    }
 
     if (globalConfigDir && fs.existsSync(globalConfigDir)) {
       const globalPath = path.join(globalConfigDir, 'agents', `${id}.md`);

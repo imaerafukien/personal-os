@@ -17,6 +17,8 @@ import {
   DOMAIN_REGISTRY,
   PIPELINE_STAGES,
   PINNED_AGENT_POLICY,
+  DEFAULT_ROLE_POOLS,
+  OS_AUTONOMY_POLICY,
   getMergedWorkerRegistry,
 } from '../domain/registry.mjs';
 import { loadModelConfig } from './model-resolver.mjs';
@@ -114,6 +116,8 @@ export function buildPolicySnapshot({
   pipelineStages = PIPELINE_STAGES,
   domainRegistry = DOMAIN_REGISTRY,
   pinnedAgentPolicy = PINNED_AGENT_POLICY,
+  defaultRolePools = DEFAULT_ROLE_POOLS,
+  osAutonomyPolicy = OS_AUTONOMY_POLICY,
 } = {}) {
   const mergedWorkers = workerRegistry || getMergedWorkerRegistry(stateDir);
   const modelsCfg = stateDir ? loadModelConfig(stateDir) : { workers: {} };
@@ -146,9 +150,9 @@ export function buildPolicySnapshot({
       : null;
 
     workers[id] = {
-      modelTier: modelOverride.modelTier || agentMd?.modelTier || def.modelTier || null,
-      pinnedSlug: modelOverride.pinnedSlug || agentMd?.pinnedSlug || def.pinnedSlug || null,
-      targetEffort: modelOverride.targetEffort || agentMd?.targetEffort || def.targetEffort || null,
+      modelTier: modelOverride.modelTier || modelOverride.family || def.modelTier || agentMd?.modelTier || null,
+      pinnedSlug: modelOverride.pinnedSlug || def.pinnedSlug || agentMd?.pinnedSlug || null,
+      targetEffort: modelOverride.targetEffort || def.targetEffort || agentMd?.targetEffort || null,
       strictPin: Boolean(modelOverride.strictPin ?? def.strictPin ?? false),
       rolePool: modelOverride.rolePool || def.rolePool || null,
       modelEfforts,
@@ -160,7 +164,28 @@ export function buildPolicySnapshot({
       inheritCustomizations: agentMd
         ? Boolean(agentMd.inheritCustomizations)
         : Boolean(def.inheritCustomizations),
+      registry: {
+        modelTier: def.modelTier || null,
+        pinnedSlug: def.pinnedSlug || null,
+        targetEffort: def.targetEffort || null,
+      },
+      agent: agentMd
+        ? {
+            modelTier: agentMd.modelTier || null,
+            pinnedSlug: agentMd.pinnedSlug || null,
+            targetEffort: agentMd.targetEffort || null,
+          }
+        : null,
     };
+  }
+
+  const rawRolePools = {
+    ...(defaultRolePools || {}),
+    ...(modelsCfg.rolePools || {}),
+  };
+  const rolePools = {};
+  for (const role of Object.keys(rawRolePools).sort()) {
+    rolePools[role] = Array.isArray(rawRolePools[role]) ? [...rawRolePools[role]] : [];
   }
 
   const stages = {};
@@ -174,10 +199,27 @@ export function buildPolicySnapshot({
     };
   }
 
+  const effectiveDomainRegistry = {
+    ...(osAutonomyPolicy
+      ? {
+          [osAutonomyPolicy.domainId || 'OS']: {
+            id: osAutonomyPolicy.domainId || 'OS',
+            maxAutoLevel: osAutonomyPolicy.maxAutoLevel || 'L4',
+            workflowLane: 'FUNNEL',
+            userFacing: Boolean(osAutonomyPolicy.userFacing),
+            requiresHumanGateFor: [],
+          },
+        }
+      : {}),
+    ...domainRegistry,
+  };
+
   const domains = {};
-  const domainIds = [...new Set([...Object.keys(domainRegistry), ...Object.keys(projectOverrides)])].sort();
+  const domainIds = [
+    ...new Set([...Object.keys(effectiveDomainRegistry), ...Object.keys(projectOverrides)]),
+  ].sort();
   for (const id of domainIds) {
-    const base = domainRegistry[id] || {};
+    const base = effectiveDomainRegistry[id] || {};
     const ov = projectOverrides[id] || {};
     const merged = { ...base, ...ov };
     domains[id] = {
@@ -195,6 +237,7 @@ export function buildPolicySnapshot({
 
   return {
     workers,
+    rolePools,
     stages,
     domains,
     pinnedAgentPolicy: sortObjectKeys({ ...pinnedAgentPolicy }),
@@ -323,6 +366,7 @@ export function validatePolicyLock({
 
   const lockedSnapshot = {
     workers: lock.workers || {},
+    rolePools: lock.rolePools || {},
     stages: lock.stages || {},
     domains: lock.domains || {},
     pinnedAgentPolicy: lock.pinnedAgentPolicy || {},
@@ -330,6 +374,26 @@ export function validatePolicyLock({
 
   const diffs = [];
   collectSnapshotDiffs(lockedSnapshot, current, '', diffs);
+
+  // Flag registry-vs-agent mismatches even if one side shadows or matches a stale lock
+  const modelsCfg = stateDir ? loadModelConfig(stateDir) : { workers: {} };
+  for (const [id, w] of Object.entries(current.workers)) {
+    const ov = modelsCfg.workers?.[id] || {};
+    if (ov.pinnedSlug || ov.targetEffort || ov.modelTier || ov.family) continue;
+    if (w.registry && w.agent) {
+      if (
+        (w.registry.modelTier && w.agent.modelTier && w.registry.modelTier !== w.agent.modelTier) ||
+        (w.registry.pinnedSlug && w.agent.pinnedSlug && w.registry.pinnedSlug !== w.agent.pinnedSlug) ||
+        (w.registry.targetEffort && w.agent.targetEffort && w.registry.targetEffort !== w.agent.targetEffort)
+      ) {
+        diffs.push({
+          path: `workers.${id}.registryVsAgent`,
+          lockedValue: w.registry,
+          currentValue: w.agent,
+        });
+      }
+    }
+  }
 
   return {
     valid: diffs.length === 0,
@@ -342,7 +406,7 @@ export function validatePolicyLock({
 
 /**
  * @purpose Approves current policy surfaces and writes an updated config/policy-lock.json atomically.
- * @invariant If `decisionId` is supplied, it must pass strict SHA-256 verification before updating the lock.
+ * @invariant When config/policy-lock.json already exists, requires a verified `decisionId` unless `bootstrapLock: true` is explicitly passed.
  * @sideEffects Writes <repoRoot>/config/policy-lock.json.
  */
 export function approvePolicyLock({
@@ -350,6 +414,7 @@ export function approvePolicyLock({
   stateDir = path.join(repoRoot, '.state'),
   lockPath = null,
   decisionId = null,
+  bootstrapLock = false,
   reason = '',
   nowFn = Date.now,
   workerRegistry = null,
@@ -357,6 +422,15 @@ export function approvePolicyLock({
   domainRegistry = DOMAIN_REGISTRY,
   pinnedAgentPolicy = PINNED_AGENT_POLICY,
 } = {}) {
+  const targetPath = lockPath || path.join(repoRoot, POLICY_LOCK_REL_PATH);
+  const previous = readPolicyLock({ repoRoot, lockPath: targetPath });
+
+  if (previous !== null && !decisionId && !bootstrapLock) {
+    throw new Error(
+      `Cannot update existing ${POLICY_LOCK_REL_PATH} without a verified --decision <id> (or explicit --bootstrap-lock in interactive operator approval).`
+    );
+  }
+
   if (decisionId) {
     const check = verifyDecisionRecord({ stateDir, decisionId });
     if (!check.valid) {
@@ -364,8 +438,6 @@ export function approvePolicyLock({
     }
   }
 
-  const targetPath = lockPath || path.join(repoRoot, POLICY_LOCK_REL_PATH);
-  const previous = readPolicyLock({ repoRoot, lockPath: targetPath });
   const current = buildPolicySnapshot({
     repoRoot,
     stateDir,
@@ -379,6 +451,7 @@ export function approvePolicyLock({
   if (previous) {
     const prevSnapshot = {
       workers: previous.workers || {},
+      rolePools: previous.rolePools || {},
       stages: previous.stages || {},
       domains: previous.domains || {},
       pinnedAgentPolicy: previous.pinnedAgentPolicy || {},

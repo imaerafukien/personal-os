@@ -116,6 +116,7 @@ import {
   verifyDecisionRecord,
   formatOperatorDecisionContract,
   listDecisionRecords,
+  matchQuestionAnswer,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
 
@@ -6050,21 +6051,58 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
     assert.deepEqual(Object.keys(snapshot).sort(), [
       'domains',
       'pinnedAgentPolicy',
+      'rolePools',
       'stages',
       'workers',
     ]);
 
     assert.equal(snapshot.workers.sous.tools.includes('ask_question'), true);
     assert.equal(snapshot.workers['context-enricher'].targetEffort, 'high');
+    assert.equal(snapshot.workers['context-enricher'].registry.targetEffort, 'high');
+    assert.equal(snapshot.workers['context-enricher'].agent.targetEffort, 'high');
     assert.equal(snapshot.workers['hydrogen-high-implementer'].strictPin, true);
     assert.deepEqual(snapshot.workers['app-verifier'].mcpServers, [
       'chrome-devtools-mcp',
       'firebase-mcp-server',
     ]);
+    assert.equal(snapshot.domains.OS.maxAutoLevel, 'L4');
+    assert.equal(snapshot.domains.OS.userFacing, false);
+    assert.deepEqual(snapshot.rolePools.hydrogen, ['gemini-4-hydrogen']);
 
     const validation = validatePolicyLock({ repoRoot: realRepoRoot });
     assert.equal(validation.valid, true, `Unexpected policy-lock drift: ${JSON.stringify(validation.diffs)}`);
     assert.deepEqual(validation.diffs, []);
+  });
+
+  it('detects WORKER_REGISTRY-only drift without agents/*.md shadowing (P0-2)', () => {
+    const tempRepo = setupTempPolicyRepo();
+    const stateDir = path.join(tempRepo, '.state');
+
+    try {
+      const mutatedRegistry = structuredClone(WORKER_REGISTRY);
+      mutatedRegistry['context-enricher'] = {
+        ...mutatedRegistry['context-enricher'],
+        targetEffort: 'medium',
+        pinnedSlug: 'gemini-4-hydrogen-medium',
+      };
+
+      const check = validatePolicyLock({
+        repoRoot: tempRepo,
+        stateDir,
+        workerRegistry: mutatedRegistry,
+      });
+      assert.equal(check.valid, false);
+      assert.equal(
+        check.diffs.some((d) => d.path === 'workers.context-enricher.targetEffort' && d.currentValue === 'medium'),
+        true
+      );
+      assert.equal(
+        check.diffs.some((d) => d.path === 'workers.context-enricher.registryVsAgent'),
+        true
+      );
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
   });
 
   it('detects drift across worker effort/MCP/domain and blocks syncAssetsToGlobal & validateAgentRegistry', async () => {
@@ -6076,11 +6114,12 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
       assert.equal(validatePolicyLock({ repoRoot: tempRepo, stateDir }).valid, true);
       assert.equal(await runCli(['policy', 'check', '--repo-root', tempRepo]), 0);
 
-      // Mutate worker targetEffort and MCP servers in agents/*.md
+      // Mutate worker targetEffort in agents/*.md (registry-vs-agent drift)
       const enricherPath = path.join(tempRepo, 'agents', 'context-enricher.md');
+      const originalEnricher = fs.readFileSync(enricherPath, 'utf8');
       fs.writeFileSync(
         enricherPath,
-        fs.readFileSync(enricherPath, 'utf8').replace('# targetEffort: high', '# targetEffort: medium'),
+        originalEnricher.replace('# targetEffort: high', '# targetEffort: medium'),
         'utf8'
       );
 
@@ -6090,7 +6129,11 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
       const driftCheck = validatePolicyLock({ repoRoot: tempRepo, stateDir });
       assert.equal(driftCheck.valid, false);
       assert.equal(
-        driftCheck.diffs.some((d) => d.path === 'workers.context-enricher.targetEffort' && d.currentValue === 'medium'),
+        driftCheck.diffs.some((d) => d.path === 'workers.context-enricher.agent.targetEffort' && d.currentValue === 'medium'),
+        true
+      );
+      assert.equal(
+        driftCheck.diffs.some((d) => d.path === 'workers.context-enricher.registryVsAgent'),
         true
       );
       assert.equal(
@@ -6112,8 +6155,50 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
       // CLI policy check must return non-zero on drift
       assert.equal(await runCli(['policy', 'check', '--repo-root', tempRepo]), 1);
 
-      // CLI policy approve updates config/policy-lock.json and restores valid state
-      assert.equal(await runCli(['policy', 'approve', '--reason', 'Test approval', '--repo-root', tempRepo]), 0);
+      // Reconcile agents/context-enricher.md and apply a .state/models.json override instead
+      fs.writeFileSync(enricherPath, originalEnricher, 'utf8');
+      saveModelConfig(stateDir, { workers: { 'context-enricher': { targetEffort: 'medium' } } });
+
+      // P1-3: policy approve on existing lock MUST fail without --decision
+      assert.throws(
+        () => approvePolicyLock({ repoRoot: tempRepo, stateDir, reason: 'Unverified update' }),
+        /without a verified --decision/
+      );
+      assert.equal(await runCli(['policy', 'approve', '--reason', 'Unverified update', '--repo-root', tempRepo]), 1);
+
+      // With a verified --decision, policy approve succeeds and restores valid state
+      const approveDecision = captureAskQuestionDecision({
+        stateDir,
+        payload: {
+          conversationId: 'conv-approve-drift',
+          stepIdx: 1,
+          result: 'A1: Approve drift update',
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: false,
+                  options: ['Approve drift update', 'Reject'],
+                  question: 'Approve policy update?',
+                },
+              ],
+            },
+          },
+        },
+      });
+      assert.equal(
+        await runCli([
+          'policy',
+          'approve',
+          '--decision',
+          approveDecision.decisionId,
+          '--reason',
+          'Test approval',
+          '--repo-root',
+          tempRepo,
+        ]),
+        0
+      );
       assert.equal(await runCli(['policy', 'check', '--repo-root', tempRepo]), 0);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
@@ -6148,6 +6233,43 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
         await runCli(['models', 'remove', '--role', 'flash', '--model', 'gemini-4-hydrogen', '--repo-root', tempRepo]),
         1
       );
+      // P1-1: models add --role and secondary fallback chain changes blocked without --decision
+      assert.equal(
+        await runCli([
+          'models',
+          'add',
+          '--model',
+          'gemini-3.5-flash',
+          '--allow-unlisted',
+          '--role',
+          'flash',
+          '--position',
+          'start',
+          '--repo-root',
+          tempRepo,
+        ]),
+        1
+      );
+      const origLog = console.log;
+      const chainLogs = [];
+      console.log = (...args) => chainLogs.push(args.join(' '));
+      let secondaryChainExit = 0;
+      try {
+        secondaryChainExit = await runCli([
+          'models',
+          'chain',
+          '--role',
+          'breadth',
+          '--models',
+          'gemini-4-hydrogen,gemini-3.8-flash',
+          '--repo-root',
+          tempRepo,
+        ]);
+      } finally {
+        console.log = origLog;
+      }
+      assert.equal(secondaryChainExit, 1);
+      assert.equal(chainLogs.some((l) => l.includes('Set role pool')), false);
       // Blocked with nonexistent --decision
       assert.equal(
         await runCli([
@@ -6220,6 +6342,25 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
       const updatedLock = readPolicyLock({ repoRoot: tempRepo });
       assert.equal(updatedLock.approvedByDecisionId, captured.decisionId);
       assert.equal(updatedLock.workers['context-enricher'].targetEffort, 'medium');
+
+      // P1-1: models unpin blocked without --decision, succeeds with --decision
+      assert.equal(
+        await runCli(['models', 'unpin', '--worker', 'context-enricher', '--repo-root', tempRepo]),
+        1
+      );
+      assert.equal(
+        await runCli([
+          'models',
+          'unpin',
+          '--worker',
+          'context-enricher',
+          '--decision',
+          captured.decisionId,
+          '--repo-root',
+          tempRepo,
+        ]),
+        0
+      );
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
     }
@@ -6402,6 +6543,48 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       });
       child.kill();
       assert.deepEqual(delayedCaptured.record.items[0].selected, ['Delayed choice']);
+
+      // P2-1: Skipped answers never land under APPROVED; partial comma prose stays writeIn; stringified questions parse cleanly
+      const skippedMatch = matchQuestionAnswer('(skipped)', ['Opt 1', 'Opt 2'], false);
+      assert.deepEqual(skippedMatch, {
+        selected: [],
+        excluded: ['Opt 1', 'Opt 2'],
+        writeIn: null,
+        skipped: true,
+      });
+
+      const partialProseMatch = matchQuestionAnswer('No, actually do X', ['Yes', 'No'], true);
+      assert.deepEqual(partialProseMatch, {
+        selected: [],
+        excluded: ['Yes', 'No'],
+        writeIn: 'No, actually do X',
+        skipped: false,
+      });
+
+      const skippedCap = captureAskQuestionDecision({
+        stateDir,
+        payload: {
+          conversationId: 'conv-skipped-str',
+          stepIdx: 9,
+          result: 'A1: (skipped)',
+          toolCall: {
+            args: {
+              questions: JSON.stringify([
+                {
+                  is_multi_select: false,
+                  options: ['Opt 1', 'Opt 2'],
+                  question: 'Proceed?',
+                },
+              ]),
+            },
+          },
+        },
+      });
+      assert.equal(skippedCap.record.items[0].skipped, true);
+      assert.equal(skippedCap.record.items[0].writeIn, null);
+      const skippedContract = formatOperatorDecisionContract(skippedCap.record);
+      assert.match(skippedContract, /APPROVED:\n- \(none\)/);
+      assert.equal(skippedContract.includes('Write-in: (skipped)'), false);
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
@@ -6604,15 +6787,31 @@ describe('AGE-12 Production Hooks: mise-policy-guard.js & mise-decision-capture.
   it('mise-policy-guard.js enforces force_ask on protected commands & policy-lock.json writes and allows normal calls', () => {
     const forceAskPayloads = [
       { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs policy approve --decision dec-1' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs --repo-root . policy approve' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'agy plugin disable linear' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'agy.exe plugin enable foo' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models pin --worker sous --effort medium' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs --repo-root . models pin --worker context-enricher --effort medium' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models unpin --worker context-enricher' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models add --model gemini-3.8-flash --role flash' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models chain --role depth --models a,b' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models remove --role flash --model gemini-4-hydrogen' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node -e "import(\'./src/engine/policy-lock.mjs\').then(m => m.approvePolicyLock())"' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node -e "require(\'fs\').rmSync(\'config/policy-lock.json\')"' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: '[IO.File]::WriteAllText(\'config/policy-lock.json\', \'{}\')' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'Set-Content config/policy-lock.json "{}"' } } },
       { toolCall: { name: 'run_command', args: { CommandLine: 'echo {} > config/policy-lock.json' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'Remove-Item C:/Users/marve/.gemini/config/hooks.json' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'Set-Content C:/Users/marve/.gemini/config/scripts/mise-policy-guard.js ""' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'git checkout -- .state/decisions/dec-1.json' } } },
       { toolCall: { name: 'write_file', args: { Path: 'C:\\Users\\marve\\.antigravity\\projects\\personal-os\\config\\policy-lock.json' } } },
+      { toolCall: { name: 'write_file', args: { AbsolutePath: 'C:/Users/marve/.antigravity/projects/personal-os/config/policy-lock.json' } } },
       { toolCall: { name: 'edit_file', args: { Path: 'config/policy-lock.json' } } },
+      { toolCall: { name: 'write_to_file', args: { TargetFile: 'C:/Users/marve/.antigravity/projects/personal-os/config/policy-lock.json' } } },
+      { toolCall: { name: 'replace_file_content', args: { TargetFile: 'C:/Users/marve/.gemini/config/hooks.json' } } },
+      { toolCall: { name: 'multi_replace_file_content', args: { TargetFile: 'C:/Users/marve/.gemini/config/scripts/mise-policy-guard.js' } } },
+      { toolCall: { name: 'edit_file', args: { Path: 'C:/Users/marve/.gemini/config/scripts/mise-decision-capture.js' } } },
+      { toolCall: { name: 'write_file', args: { Path: 'C:/Users/marve/.antigravity/projects/personal-os/.state/decisions/dec-123-abcdef.json' } } },
     ];
 
     for (const payload of forceAskPayloads) {
@@ -6684,6 +6883,29 @@ describe('AGE-12 Production Hooks: mise-policy-guard.js & mise-decision-capture.
       assert.equal(verified.valid, true);
       assert.deepEqual(verified.record.items[0].selected, ['(Recommended) Option 1 lossless']);
       assert.deepEqual(verified.record.items[0].excluded, ['Option 2 lossy']);
+
+      // Stringified toolCall.args.questions payload (observed in Desktop transcripts)
+      const strHookPayload = {
+        conversationId: 'conv-str-questions',
+        hookEventName: 'PostToolUse',
+        stepIdx: 2,
+        toolCall: {
+          name: 'ask_question',
+          args: {
+            questions: JSON.stringify([
+              {
+                is_multi_select: true,
+                options: ['(Recommended) Option 1 lossless', 'Option 2 lossy'],
+                question: 'Stringified questions test',
+              },
+            ]),
+          },
+        },
+        transcriptPath,
+      };
+      const strRes = runHook(decisionCaptureScript, strHookPayload, { MISE_STATE_DIR: tempStateDir });
+      assert.equal(strRes.status, 0);
+      assert.equal(listDecisionRecords({ stateDir: tempStateDir }).length, 2);
 
       // Fail-open exit 0 on malformed JSON
       const badRes = runHook(decisionCaptureScript, '{not-json', { MISE_STATE_DIR: tempStateDir });

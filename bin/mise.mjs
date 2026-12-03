@@ -79,6 +79,7 @@ const BOOLEAN_FLAGS = new Set([
   'strict',
   'force-resume',
   'latest',
+  'bootstrap-lock',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -220,7 +221,19 @@ export function parseArgs(args) {
   return parsed;
 }
 
-function guardModelsPolicyMutation({ repoRoot, stateDir, decisionId, workerId = null, workerUpdate = null, role = null, proposedPool = null }) {
+/**
+ * @purpose Guards models subcommand mutations (pin, unpin, chain, add, remove) against config/policy-lock.json drift unless a verified --decision is passed.
+ */
+function guardModelsPolicyMutation({
+  repoRoot,
+  stateDir,
+  decisionId,
+  workerId = null,
+  workerUpdate = null,
+  isUnpin = false,
+  role = null,
+  proposedPool = null,
+}) {
   const lock = readPolicyLock({ repoRoot });
   if (!lock) return { allowed: true };
 
@@ -263,20 +276,42 @@ function guardModelsPolicyMutation({ repoRoot, stateDir, decisionId, workerId = 
     }
   }
 
+  if (workerId && isUnpin) {
+    const currentCfg = loadModelConfig(stateDir);
+    const hasOverride =
+      currentCfg.workers?.[workerId] && Object.keys(currentCfg.workers[workerId]).length > 0;
+    const lockedWorker = lock.workers?.[workerId];
+    const registryWorker = getMergedWorkerRegistry(stateDir)[workerId];
+    const unpinChangesLocked =
+      hasOverride ||
+      (lockedWorker &&
+        registryWorker &&
+        (lockedWorker.targetEffort !== registryWorker.targetEffort ||
+          lockedWorker.pinnedSlug !== registryWorker.pinnedSlug ||
+          lockedWorker.rolePool !== registryWorker.rolePool));
+    if (unpinChangesLocked) {
+      reasons.push(`workers.${workerId}: unpinning worker override requires --decision`);
+    }
+  }
+
   if (role && Array.isArray(proposedPool)) {
-    const currentPool = loadExtendedModelConfig(stateDir).rolePools?.[role] || DEFAULT_ROLE_POOLS[role] || [];
-    for (const [wId, lockedW] of Object.entries(lock.workers || {})) {
-      if (lockedW.rolePool !== role) continue;
-      const baseMatch = typeof lockedW.pinnedSlug === 'string'
-        ? lockedW.pinnedSlug.match(/^(.*?)-(?:max|xhigh|high|medium|low)$/)
-        : null;
-      const lockedBase = baseMatch ? baseMatch[1] : lockedW.pinnedSlug;
-      const removesLockedBase = lockedBase && !proposedPool.includes(lockedBase);
-      const changesPoolHead = proposedPool[0] !== currentPool[0];
-      if (removesLockedBase || changesPoolHead) {
-        reasons.push(
-          `rolePools.${role} affects locked worker '${wId}' (${lockedW.pinnedSlug}): [${currentPool.join(', ')}] -> [${proposedPool.join(', ')}]`
-        );
+    const lockedPool = lock.rolePools?.[role] || DEFAULT_ROLE_POOLS[role] || [];
+    if (JSON.stringify(proposedPool) !== JSON.stringify(lockedPool)) {
+      reasons.push(
+        `rolePools.${role}: [${lockedPool.join(', ')}] -> [${proposedPool.join(', ')}]`
+      );
+    } else {
+      for (const [wId, lockedW] of Object.entries(lock.workers || {})) {
+        if (lockedW.rolePool !== role) continue;
+        const baseMatch = typeof lockedW.pinnedSlug === 'string'
+          ? lockedW.pinnedSlug.match(/^(.*?)-(?:max|xhigh|high|medium|low)$/)
+          : null;
+        const lockedBase = baseMatch ? baseMatch[1] : lockedW.pinnedSlug;
+        if (lockedBase && !proposedPool.includes(lockedBase)) {
+          reasons.push(
+            `rolePools.${role} removes base model for locked worker '${wId}' (${lockedW.pinnedSlug})`
+          );
+        }
       }
     }
   }
@@ -748,6 +783,7 @@ export async function runCli(args = process.argv.slice(2)) {
       const currentCfg = loadExtendedModelConfig(stateDir);
       let pool = [...(currentCfg.rolePools[role] || DEFAULT_ROLE_POOLS[role] || [])];
 
+      let logLine = '';
       if (replaceStr) {
         if (!replaceStr.includes('=')) {
           console.error(
@@ -762,27 +798,28 @@ export async function runCli(args = process.argv.slice(2)) {
         } else {
           pool.push(newM);
         }
-        console.log(`Replaced '${oldM}' with '${newM}' in role pool '${role}'. New chain: [${pool.join(', ')}]`);
+        logLine = `Replaced '${oldM}' with '${newM}' in role pool '${role}'. New chain: [${pool.join(', ')}]`;
       } else if (modelsStr) {
         pool = modelsStr.split(',').map((s) => s.trim()).filter(Boolean);
-        console.log(`Set role pool '${role}' chain: [${pool.join(', ')}]`);
-      }
-
-      const guard = guardModelsPolicyMutation({
-        repoRoot,
-        stateDir,
-        decisionId: parsed.values.decision || null,
-        role,
-        proposedPool: pool,
-      });
-      if (!guard.allowed) {
-        console.error(guard.error);
-        return 1;
+        logLine = `Set role pool '${role}' chain: [${pool.join(', ')}]`;
       }
 
       if (!isDryRun) {
+        const guard = guardModelsPolicyMutation({
+          repoRoot,
+          stateDir,
+          decisionId: parsed.values.decision || null,
+          role,
+          proposedPool: pool,
+        });
+        if (!guard.allowed) {
+          console.error(guard.error);
+          return 1;
+        }
+        if (logLine) console.log(logLine);
         saveModelConfig(stateDir, { rolePools: { ...currentCfg.rolePools, [role]: pool } });
       } else {
+        if (logLine) console.log(logLine);
         console.log('[DRY RUN] Skipped saving models configuration.');
       }
       return 0;
@@ -856,6 +893,19 @@ export async function runCli(args = process.argv.slice(2)) {
       }
 
       if (!isDryRun) {
+        if (role) {
+          const guard = guardModelsPolicyMutation({
+            repoRoot,
+            stateDir,
+            decisionId: parsed.values.decision || null,
+            role,
+            proposedPool: rolePoolsUpdate[role],
+          });
+          if (!guard.allowed) {
+            console.error(guard.error);
+            return 1;
+          }
+        }
         saveModelConfig(stateDir, { catalog: catalogUpdate, rolePools: rolePoolsUpdate });
         console.log(`Added model '${modelSlug}' to configuration.`);
       } else {
@@ -888,19 +938,18 @@ export async function runCli(args = process.argv.slice(2)) {
         (m) => m !== modelSlug
       );
 
-      const guard = guardModelsPolicyMutation({
-        repoRoot,
-        stateDir,
-        decisionId: parsed.values.decision || null,
-        role,
-        proposedPool: pool,
-      });
-      if (!guard.allowed) {
-        console.error(guard.error);
-        return 1;
-      }
-
       if (!isDryRun) {
+        const guard = guardModelsPolicyMutation({
+          repoRoot,
+          stateDir,
+          decisionId: parsed.values.decision || null,
+          role,
+          proposedPool: pool,
+        });
+        if (!guard.allowed) {
+          console.error(guard.error);
+          return 1;
+        }
         saveModelConfig(stateDir, { rolePools: { ...currentCfg.rolePools, [role]: pool } });
         console.log(`Removed model '${modelSlug}' from role pool '${role}'. New chain: [${pool.join(', ')}]`);
       } else {
@@ -943,19 +992,18 @@ export async function runCli(args = process.argv.slice(2)) {
       if (parsed.values.slug) workerUpdate.pinnedSlug = parsed.values.slug;
       if (role) workerUpdate.rolePool = role;
 
-      const guard = guardModelsPolicyMutation({
-        repoRoot,
-        stateDir,
-        decisionId: parsed.values.decision || null,
-        workerId,
-        workerUpdate,
-      });
-      if (!guard.allowed) {
-        console.error(guard.error);
-        return 1;
-      }
-
       if (!isDryRun) {
+        const guard = guardModelsPolicyMutation({
+          repoRoot,
+          stateDir,
+          decisionId: parsed.values.decision || null,
+          workerId,
+          workerUpdate,
+        });
+        if (!guard.allowed) {
+          console.error(guard.error);
+          return 1;
+        }
         saveModelConfig(stateDir, { workers: { [workerId]: workerUpdate } });
         console.log(`Pinned override for worker '${workerId}': ${JSON.stringify(workerUpdate)}`);
       } else {
@@ -978,6 +1026,17 @@ export async function runCli(args = process.argv.slice(2)) {
       const updatedWorkers = { ...(currentCfg.workers || {}) };
       delete updatedWorkers[workerId];
       if (!isDryRun) {
+        const guard = guardModelsPolicyMutation({
+          repoRoot,
+          stateDir,
+          decisionId: parsed.values.decision || null,
+          workerId,
+          isUnpin: true,
+        });
+        if (!guard.allowed) {
+          console.error(guard.error);
+          return 1;
+        }
         saveModelConfig(stateDir, { workers: updatedWorkers });
         console.log(`Unpinned overrides for worker '${workerId}'.`);
       } else {
@@ -1633,11 +1692,12 @@ export async function runCli(args = process.argv.slice(2)) {
 
     if (sub === 'approve') {
       const decisionId = parsed.values.decision || null;
+      const bootstrapLock = Boolean(parsed.flags['bootstrap-lock']);
       const reason = parsed.values.reason || '';
       if (isDryRun) {
         const check = validatePolicyLock({ repoRoot, stateDir });
         if (isJson) {
-          console.log(JSON.stringify({ dryRun: true, diffs: check.diffs, decisionId, reason }, null, 2));
+          console.log(JSON.stringify({ dryRun: true, diffs: check.diffs, decisionId, bootstrapLock, reason }, null, 2));
         } else {
           console.log(`[DRY RUN] Would approve policy lock (${check.diffs.length} diffs).`);
           for (const d of check.diffs) {
@@ -1648,7 +1708,7 @@ export async function runCli(args = process.argv.slice(2)) {
       }
 
       try {
-        const result = approvePolicyLock({ repoRoot, stateDir, decisionId, reason });
+        const result = approvePolicyLock({ repoRoot, stateDir, decisionId, bootstrapLock, reason });
         if (isJson) {
           console.log(JSON.stringify(result, null, 2));
         } else {

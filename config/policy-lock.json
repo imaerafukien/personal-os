@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-03T10:26:16.469Z",
+  "approvedAt": "2026-12-03T10:47:06.907Z",
   "approvedByDecisionId": null,
-  "reason": "AGE-12 initial policy lock baseline (all Hydrogen workers high, ask_question on sous)",
+  "reason": "AGE-12 Stage 4 schema update (registry+agent, rolePools, domains.OS)",
   "workers": {
     "app-verifier": {
       "modelTier": "flash",
@@ -26,7 +26,17 @@
         "chrome-devtools-mcp",
         "firebase-mcp-server"
       ],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "context-enricher": {
       "modelTier": "flash",
@@ -45,7 +55,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "flash-implementer": {
       "modelTier": "flash",
@@ -67,7 +87,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "flash-scanner": {
       "modelTier": "flash",
@@ -86,7 +116,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "hydrogen-high-implementer": {
       "modelTier": "flash",
@@ -108,7 +148,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "hydrogen-high-researcher": {
       "modelTier": "flash",
@@ -128,7 +178,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "maintainer": {
       "modelTier": "pro",
@@ -152,7 +212,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "claude-opus-5-5-medium",
+        "targetEffort": "medium"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "claude-opus-5-5-medium",
+        "targetEffort": "medium"
+      }
     },
     "neon-high-implementer": {
       "modelTier": "pro",
@@ -174,7 +244,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      }
     },
     "outcome-reviewer": {
       "modelTier": "pro",
@@ -193,7 +273,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      }
     },
     "retrospect": {
       "modelTier": "flash",
@@ -212,7 +302,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "self-healer": {
       "modelTier": "flash",
@@ -233,7 +333,17 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      }
     },
     "sous": {
       "modelTier": "pro",
@@ -257,7 +367,17 @@
       "mcpServers": [
         "linear_linear"
       ],
-      "inheritCustomizations": true
+      "inheritCustomizations": true,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      }
     },
     "spec-architect": {
       "modelTier": "pro",
@@ -278,8 +398,50 @@
       ],
       "inheritMcp": false,
       "mcpServers": [],
-      "inheritCustomizations": false
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      }
     }
+  },
+  "rolePools": {
+    "breadth": [
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+      "claude-opus-5-5"
+    ],
+    "depth": [
+      "claude-opus-5-5",
+      "gemini-4-neon",
+      "gemini-4-hydrogen"
+    ],
+    "flash": [
+      "gemini-4-hydrogen",
+      "gemini-4-flash",
+      "gemini-3.8-flash"
+    ],
+    "hydrogen": [
+      "gemini-4-hydrogen"
+    ],
+    "maintainer": [
+      "claude-opus-5-5",
+      "gemini-4-neon",
+      "gemini-4-hydrogen"
+    ],
+    "neon": [
+      "gemini-4-neon"
+    ],
+    "orchestrator": [
+      "gemini-4-neon",
+      "gemini-4-hydrogen"
+    ]
   },
   "stages": {
     "STAGE_1_CONTEXT": {
@@ -349,6 +511,12 @@
     },
     "JOB": {
       "maxAutoLevel": "L3",
+      "workflowLane": "FUNNEL",
+      "userFacing": false,
+      "requiresHumanGateFor": []
+    },
+    "OS": {
+      "maxAutoLevel": "L4",
       "workflowLane": "FUNNEL",
       "userFacing": false,
       "requiresHumanGateFor": []

@@ -152,6 +152,28 @@ function readTranscriptStepContent(transcriptPath, stepIdx, { retryCount = 5, re
  * @purpose Matches an operator answer string against declared options, handling commas inside options and write-ins.
  * @invariant Every declared option lands in either `selected` or `excluded` (never dropped); unmatched text goes to `writeIn`.
  */
+const SKIPPED_ANSWER_RE = /^\s*(?:\(?\s*skipped\s*\)?|\[skipped\]|no answer)\s*$/i;
+
+/**
+ * @purpose Normalizes array or JSON-stringified ask_question `questions` payload arguments.
+ */
+function normalizeQuestionsArg(rawQuestions) {
+  if (Array.isArray(rawQuestions)) return rawQuestions;
+  if (typeof rawQuestions === 'string' && rawQuestions.trim()) {
+    try {
+      const parsed = JSON.parse(rawQuestions);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
+ * @purpose Matches an operator answer string against declared options, handling skipped answers, commas inside options, and write-ins.
+ * @invariant Skipped answers yield `skipped: true` and `writeIn: null` (never APPROVED); multi-select answers only split when all delimited segments match declared options.
+ */
 export function matchQuestionAnswer(answerText, options = [], isMultiSelect = false) {
   const normalizedOptions = Array.isArray(options)
     ? options.map((o) => String(o)).filter((o) => o.length > 0)
@@ -162,10 +184,20 @@ export function matchQuestionAnswer(answerText, options = [], isMultiSelect = fa
       selected: [],
       excluded: [...normalizedOptions],
       writeIn: null,
+      skipped: false,
     };
   }
 
   const trimmed = answerText.trim();
+
+  if (SKIPPED_ANSWER_RE.test(trimmed)) {
+    return {
+      selected: [],
+      excluded: [...normalizedOptions],
+      writeIn: null,
+      skipped: true,
+    };
+  }
 
   // Fast exact match (handles single-select and single-choice multi-select cleanly, even with commas)
   if (normalizedOptions.includes(trimmed)) {
@@ -173,24 +205,26 @@ export function matchQuestionAnswer(answerText, options = [], isMultiSelect = fa
       selected: [trimmed],
       excluded: normalizedOptions.filter((o) => o !== trimmed),
       writeIn: null,
+      skipped: false,
     };
   }
 
-  if (!isMultiSelect && normalizedOptions.length > 0) {
-    // Single-select non-matching text is a write-in response
+  if (!isMultiSelect || normalizedOptions.length === 0) {
     const cleanedWriteIn = trimmed.replace(/^(?:Other|Write-in):\s*/i, '').trim() || trimmed;
     return {
       selected: [],
       excluded: [...normalizedOptions],
       writeIn: cleanedWriteIn,
+      skipped: false,
     };
   }
 
-  // Greedy longest-first left-to-right option matching so commas inside option labels never split an option
+  // Greedy longest-first left-to-right option matching so commas inside option labels never split an option,
+  // while rejecting partial matches like "No, actually do X" so free-text stays a write-in.
   const sortedByLengthDesc = [...normalizedOptions].sort((a, b) => b.length - a.length);
   const selected = [];
-  const writeInParts = [];
   let remaining = trimmed;
+  let allMatched = true;
 
   while (remaining.length > 0) {
     let matchedOpt = null;
@@ -206,49 +240,36 @@ export function matchQuestionAnswer(answerText, options = [], isMultiSelect = fa
       }
     }
 
-    if (matchedOpt) {
-      if (!selected.includes(matchedOpt)) {
-        selected.push(matchedOpt);
-      }
-      remaining = remaining.slice(matchedOpt.length);
-      if (remaining.startsWith(',') || remaining.startsWith(';') || remaining.startsWith('\n')) {
-        remaining = remaining.slice(1);
-      }
-      remaining = remaining.trim();
-      continue;
+    if (!matchedOpt) {
+      allMatched = false;
+      break;
     }
 
-    // No option starts at position 0: find the earliest subsequent delimiter + option match
-    let nextMatchIdx = -1;
-    for (const opt of sortedByLengthDesc) {
-      const patterns = [`, ${opt}`, `,${opt}`, `; ${opt}`, `;${opt}`, `\n${opt}`];
-      for (const pat of patterns) {
-        const idx = remaining.indexOf(pat);
-        if (idx >= 0 && (nextMatchIdx === -1 || idx < nextMatchIdx)) {
-          nextMatchIdx = idx;
-        }
-      }
+    if (!selected.includes(matchedOpt)) {
+      selected.push(matchedOpt);
     }
-
-    if (nextMatchIdx >= 0) {
-      const segment = remaining.slice(0, nextMatchIdx).trim();
-      if (segment) writeInParts.push(segment);
-      remaining = remaining.slice(nextMatchIdx + 1).trim();
-    } else {
-      if (remaining) writeInParts.push(remaining);
-      remaining = '';
+    remaining = remaining.slice(matchedOpt.length);
+    if (remaining.startsWith(',') || remaining.startsWith(';') || remaining.startsWith('\n')) {
+      remaining = remaining.slice(1);
     }
+    remaining = remaining.trim();
   }
 
-  const rawWriteIn = writeInParts.join(', ').trim();
-  const cleanedWriteIn = rawWriteIn
-    ? rawWriteIn.replace(/^(?:Other|Write-in):\s*/i, '').trim() || rawWriteIn
-    : null;
+  if (allMatched && selected.length > 0) {
+    return {
+      selected,
+      excluded: normalizedOptions.filter((o) => !selected.includes(o)),
+      writeIn: null,
+      skipped: false,
+    };
+  }
 
+  const cleanedWriteIn = trimmed.replace(/^(?:Other|Write-in):\s*/i, '').trim() || trimmed;
   return {
-    selected,
-    excluded: normalizedOptions.filter((o) => !selected.includes(o)),
+    selected: [],
+    excluded: [...normalizedOptions],
     writeIn: cleanedWriteIn,
+    skipped: false,
   };
 }
 
@@ -285,6 +306,7 @@ function updateDecisionsLedger(stateDir, record) {
   if (firstItem) {
     if (firstItem.selected.length > 0) summaryParts.push(firstItem.selected.join('; '));
     if (firstItem.writeIn) summaryParts.push(`Write-in: ${firstItem.writeIn}`);
+    if (firstItem.skipped) summaryParts.push('(skipped)');
   }
 
   const tuple = {
@@ -331,8 +353,8 @@ export function captureAskQuestionDecision({
     throw new Error('captureAskQuestionDecision requires stateDir.');
   }
 
-  const rawQuestions = payload?.toolCall?.args?.questions;
-  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
+  const rawQuestions = normalizeQuestionsArg(payload?.toolCall?.args?.questions);
+  if (rawQuestions.length === 0) {
     throw new Error('ask_question payload is missing toolCall.args.questions array.');
   }
 
@@ -371,6 +393,7 @@ export function captureAskQuestionDecision({
       selected: matched.selected,
       excluded: matched.excluded,
       writeIn: matched.writeIn,
+      skipped: Boolean(matched.skipped),
     };
   });
 
