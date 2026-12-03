@@ -1,16 +1,17 @@
 /**
  * @purpose Immutable SHA-256-sealed operator decision producer-consumer ledger (AGE-12 Layer B).
- *          Captures structured PostToolUse ask_question responses from transcript_full.jsonl,
+ *          Captures structured PostToolUse ask_question responses from transcript_full.jsonl / steps/<stepIdx>/output.txt,
  *          verifies decision integrity before worker dispatch or policy approval, and formats
  *          [OPERATOR_DECISION_CONTRACT] prompt injections.
  * @primitive DecisionRecord, OperatorDecisionContract
  * @invariant Every decision record is sealed with a canonical SHA-256 digest over its immutable payload;
- *            tampered or missing decision IDs must fail verification loudly.
- * @sideEffects Writes .state/decisions/dec-<ts>-<6hex>.json and .state/decisions-ledger.json; reads transcript_full.jsonl.
+ *            tampered or missing decision IDs must fail verification loudly. Empty ask_question_hook captures never seal.
+ * @sideEffects Writes .state/decisions/dec-<ts>-<6hex>.json and .state/decisions-ledger.json; reads transcript_full.jsonl, steps/<stepIdx>/output.txt, and pipeline manifests.
  * @whyNot Storing operator decisions as freeform prose allowed orchestrators to drop excluded constraints or silently bundle unapproved scope.
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { inferDomainFromPath } from '../domain/registry.mjs';
@@ -111,17 +112,67 @@ export function parseAskQuestionAnswers(content) {
 }
 
 /**
- * @purpose Reads a transcript_full.jsonl step entry for `stepIdx` with brief synchronous flush retries.
- * @sideEffects Reads transcriptPath from disk.
+ * @purpose Reads ask_question `A1:`..`An:` content from step `output.txt` and transcript JSONL files with flush retries.
+ * @sideEffects Reads `<brainDir>/steps/<stepIdx>/output.txt`, `transcriptPath`, and sibling `transcript.jsonl` from disk.
  */
-function readTranscriptStepContent(transcriptPath, stepIdx, { retryCount = 5, retryDelayMs = 80 } = {}) {
-  if (!transcriptPath || typeof transcriptPath !== 'string') return null;
+function readTranscriptStepContent(
+  transcriptPath,
+  stepIdx,
+  { retryCount = 20, retryDelayMs = 100, conversationId = null } = {}
+) {
+  const hasTranscriptPath = typeof transcriptPath === 'string' && transcriptPath.trim().length > 0;
+  const transcriptPaths = [];
+  if (hasTranscriptPath) {
+    const normalizedTranscriptPath = transcriptPath.trim();
+    transcriptPaths.push(normalizedTranscriptPath);
+    const siblingTranscriptPath = path.join(path.dirname(normalizedTranscriptPath), 'transcript.jsonl');
+    if (path.resolve(siblingTranscriptPath) !== path.resolve(normalizedTranscriptPath)) {
+      transcriptPaths.push(siblingTranscriptPath);
+    }
+  }
+
+  const stepOutputPaths = [];
+  if (stepIdx !== null && stepIdx !== undefined && String(stepIdx).trim() !== '') {
+    if (hasTranscriptPath) {
+      const brainDir = path.dirname(path.dirname(transcriptPath.trim()));
+      stepOutputPaths.push(path.join(brainDir, 'steps', String(stepIdx), 'output.txt'));
+    } else if (typeof conversationId === 'string' && conversationId.trim().length > 0) {
+      stepOutputPaths.push(
+        path.join(
+          os.homedir(),
+          '.gemini',
+          'antigravity',
+          'brain',
+          conversationId.trim(),
+          '.system_generated',
+          'steps',
+          String(stepIdx),
+          'output.txt'
+        )
+      );
+    }
+  }
+
+  if (transcriptPaths.length === 0 && stepOutputPaths.length === 0) return null;
   const attempts = Math.max(1, Number(retryCount) || 1);
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (fs.existsSync(transcriptPath)) {
+    for (const stepOutputPath of stepOutputPaths) {
+      if (!fs.existsSync(stepOutputPath)) continue;
       try {
-        const raw = fs.readFileSync(transcriptPath, 'utf8');
+        const raw = fs.readFileSync(stepOutputPath, 'utf8');
+        if (/^A\d+:/m.test(raw)) {
+          return raw;
+        }
+      } catch {
+        // Retry if file is mid-flush
+      }
+    }
+
+    for (const candidateTranscriptPath of transcriptPaths) {
+      if (!fs.existsSync(candidateTranscriptPath)) continue;
+      try {
+        const raw = fs.readFileSync(candidateTranscriptPath, 'utf8');
         const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
         for (const line of lines) {
           let entry;
@@ -141,6 +192,7 @@ function readTranscriptStepContent(transcriptPath, stepIdx, { retryCount = 5, re
         // Retry if file is mid-flush
       }
     }
+
     if (attempt + 1 < attempts) {
       sleepSync(retryDelayMs);
     }
@@ -284,14 +336,22 @@ export function matchQuestionAnswer(answerText, options = [], isMultiSelect = fa
 }
 
 /**
- * @purpose Extracts ticketId (AGE-N) from payload fields or user prompt text when not explicitly provided.
+ * @purpose Extracts ticketId (AGE-N) from payload fields, user prompt text, or ask_question prompts when not explicitly provided.
  */
-function inferTicketIdFromPayload(payload, explicitTicketId = null) {
+function inferTicketIdFromPayload(payload, explicitTicketId = null, rawQuestions = []) {
   if (explicitTicketId) return explicitTicketId;
   if (payload?.ticketId) return payload.ticketId;
-  const text = `${payload?.lastUserInput || ''}`;
-  const match = text.match(/\b(AGE-\d+)\b/i);
-  return match ? match[1].toUpperCase() : null;
+  const userText = `${payload?.lastUserInput || ''}`;
+  const userMatch = userText.match(/\b(AGE-\d+)\b/i);
+  if (userMatch) return userMatch[1].toUpperCase();
+
+  const questionsList =
+    Array.isArray(rawQuestions) && rawQuestions.length > 0
+      ? rawQuestions
+      : normalizeQuestionsArg(payload?.toolCall?.args?.questions);
+  const questionsText = questionsList.map((q) => q?.question || '').join('\n');
+  const questionMatch = questionsText.match(/\b(AGE-\d+)\b/i);
+  return questionMatch ? questionMatch[1].toUpperCase() : null;
 }
 
 /**
@@ -341,10 +401,10 @@ function updateDecisionsLedger(stateDir, record) {
 }
 
 /**
- * @purpose Parses a PostToolUse ask_question payload + transcript_full.jsonl step, seals an immutable SHA-256 decision record, and persists it to .state/decisions/ and .state/decisions-ledger.json.
+ * @purpose Parses a PostToolUse ask_question payload + transcript/step output, seals an immutable SHA-256 decision record, and persists it to .state/decisions/ and .state/decisions-ledger.json.
  * @primitive DecisionRecord
- * @invariant Never mutates an existing decision file; seals payload with canonical SHA-256 before writing.
- * @sideEffects Reads transcriptPath and writes .state/decisions/<id>.json and .state/decisions-ledger.json.
+ * @invariant Never mutates an existing decision file; seals payload with canonical SHA-256 before writing; throws without sealing if ask_question_hook yields 0 answers and no payload.answers array.
+ * @sideEffects Reads transcriptPath, sibling transcript.jsonl, steps/<stepIdx>/output.txt, and pipeline manifest; writes .state/decisions/<id>.json and .state/decisions-ledger.json.
  */
 export function captureAskQuestionDecision({
   payload,
@@ -353,8 +413,8 @@ export function captureAskQuestionDecision({
   domainId = null,
   source = 'ask_question_hook',
   nowFn = Date.now,
-  retryCount = 5,
-  retryDelayMs = 80,
+  retryCount = 20,
+  retryDelayMs = 100,
 } = {}) {
   if (!payload || typeof payload !== 'object') {
     throw new Error('captureAskQuestionDecision requires a PostToolUse payload object.');
@@ -371,18 +431,30 @@ export function captureAskQuestionDecision({
   const stepIdx = typeof payload.stepIdx === 'number' ? payload.stepIdx : null;
   const conversationId = payload.conversationId || null;
 
+  const inlineResultText =
+    typeof payload.result === 'string'
+      ? payload.result
+      : (typeof payload.result?.content === 'string' ? payload.result.content : null);
+  const inlineAnswersMap = inlineResultText ? parseAskQuestionAnswers(inlineResultText) : new Map();
+  const hasInlineAnswers = inlineAnswersMap.size > 0 || Array.isArray(payload.answers);
+
   let answersMap = new Map();
   const transcriptContent = readTranscriptStepContent(payload.transcriptPath, stepIdx, {
-    retryCount,
+    retryCount: hasInlineAnswers ? 1 : retryCount,
     retryDelayMs,
+    conversationId,
   });
 
   if (transcriptContent) {
     answersMap = parseAskQuestionAnswers(transcriptContent);
-  } else if (typeof payload.result === 'string') {
-    answersMap = parseAskQuestionAnswers(payload.result);
-  } else if (typeof payload.result?.content === 'string') {
-    answersMap = parseAskQuestionAnswers(payload.result.content);
+  } else if (inlineAnswersMap.size > 0) {
+    answersMap = inlineAnswersMap;
+  }
+
+  if (source === 'ask_question_hook' && answersMap.size === 0 && !Array.isArray(payload.answers)) {
+    throw new Error(
+      `ask_question_hook captured 0 answers for conversation '${conversationId || 'unknown'}' step ${stepIdx ?? 'null'}; aborting without sealing an empty decision record.`
+    );
   }
 
   const items = rawQuestions.map((q, index) => {
@@ -419,12 +491,24 @@ export function captureAskQuestionDecision({
     recordPath = path.join(decisionsDir, `${decisionId}.json`);
   }
 
+  const resolvedTicketId = inferTicketIdFromPayload(payload, ticketId, rawQuestions);
   const candidateWorkspace = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : null);
-  const resolvedDomainId =
+  let resolvedDomainId =
     domainId ||
     payload.domainId ||
     (candidateWorkspace ? inferDomainFromPath(candidateWorkspace, { stateDir, fallback: null }) : null);
-  const resolvedTicketId = inferTicketIdFromPayload(payload, ticketId);
+
+  if (!resolvedDomainId && resolvedTicketId) {
+    const manifestPath = path.join(stateDir, 'pipeline', resolvedTicketId, 'manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        resolvedDomainId = manifest?.domainId || manifest?.domain || null;
+      } catch {
+        // Ignore malformed pipeline manifest
+      }
+    }
+  }
 
   const unsignedRecord = {
     decisionId,

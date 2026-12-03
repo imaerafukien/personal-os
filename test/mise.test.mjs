@@ -6607,6 +6607,247 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
     }
   });
 
+  it('captures Desktop step output when transcript_full.jsonl is unflushed, infers AGE-50 & EXP domain, and aborts without sealing empty captures', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-desktop-step-capture-'));
+    const stateDir = path.join(tempDir, '.state');
+
+    try {
+      const convId = '28c6a3d2-3dcb-4157-b618-9943819409c1';
+      const systemGenDir = path.join(tempDir, 'brain', convId, '.system_generated');
+      const logsDir = path.join(systemGenDir, 'logs');
+      const step12Dir = path.join(systemGenDir, 'steps', '12');
+      fs.mkdirSync(logsDir, { recursive: true });
+      fs.mkdirSync(step12Dir, { recursive: true });
+
+      // Pipeline manifest for AGE-50 -> EXP domain fallback
+      const manifestDir = path.join(stateDir, 'pipeline', 'AGE-50');
+      fs.mkdirSync(manifestDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(manifestDir, 'manifest.json'),
+        JSON.stringify({ ticketId: 'AGE-50', domainId: 'EXP' }, null, 2),
+        'utf8'
+      );
+
+      // transcript_full.jsonl exists but step 12 has NOT flushed yet
+      const transcriptPath = path.join(logsDir, 'transcript_full.jsonl');
+      fs.writeFileSync(
+        transcriptPath,
+        `${JSON.stringify({ step_index: 11, content: 'Prior step content' })}\n`,
+        'utf8'
+      );
+
+      // steps/12/output.txt is already flushed at t=0 with A1..A5
+      fs.writeFileSync(
+        path.join(step12Dir, 'output.txt'),
+        [
+          'Created At: 2026-12-03T21:45:01+08:00',
+          'Completed At: 2026-12-03T21:53:09+08:00',
+          'A1: (Recommended) Below KPI cards in Balance Sheet (Net Worth) tab',
+          'A2: Daily, Weekly, Monthly, Quarterly, and Yearly',
+          'A3: (Recommended) Independent horizon selector (3M, 6M, YTD, 1Y, All; default 6M)',
+          'A4: (Recommended) Net Worth primary line/area with toggleable Assets and Liabilities overlays',
+          'A5: (Recommended) Show a subtle info caption when implied baselines or legacy records exist',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const desktopPayload = {
+        conversationId: convId,
+        hookEventName: 'PostToolUse',
+        stepIdx: 12,
+        transcriptPath,
+        toolCall: {
+          id: 'call_age50_step12',
+          name: 'ask_question',
+          args: {
+            questions: [
+              {
+                is_multi_select: false,
+                options: [
+                  '(Recommended) Below KPI cards in Balance Sheet (Net Worth) tab',
+                  'Above KPI cards in Balance Sheet (Net Worth) tab',
+                  'New 5th tab dedicated to Net Worth History',
+                ],
+                question: '[AGE-50 / #57] 1. Chart Placement: Where should the Net Worth Historical Line Graph appear on the Insights page?',
+              },
+              {
+                is_multi_select: false,
+                options: [
+                  '(Recommended) Daily, Weekly, and Monthly',
+                  'Daily, Weekly, Monthly, Quarterly, and Yearly',
+                ],
+                question: '[AGE-50 / #57] 2. Frequency Selector: Which granularities should be available?',
+              },
+              {
+                is_multi_select: false,
+                options: [
+                  '(Recommended) Independent horizon selector (3M, 6M, YTD, 1Y, All; default 6M)',
+                  'Coupled to the active PeriodSelector month/year',
+                ],
+                question: '[AGE-50 / #57] 3. Date Window vs PeriodSelector: How should the chart time window behave?',
+              },
+              {
+                is_multi_select: false,
+                options: [
+                  '(Recommended) Net Worth primary line/area with toggleable Assets and Liabilities overlays',
+                  'Net Worth line only',
+                  'Net Worth, Assets, and Liabilities always shown together',
+                ],
+                question: '[AGE-50 / #57] 4. Chart Series: Which lines should be displayed?',
+              },
+              {
+                is_multi_select: false,
+                options: [
+                  '(Recommended) Show a subtle info caption when implied baselines or legacy records exist',
+                  'No caption',
+                ],
+                question: '[AGE-50 / #57] 5. Legacy Data Caption: Should the chart display an info notice for implied baselines / legacy records?',
+              },
+            ],
+          },
+        },
+      };
+
+      const t0 = Date.now();
+      const captured = captureAskQuestionDecision({
+        payload: desktopPayload,
+        stateDir,
+      });
+      const elapsedMs = Date.now() - t0;
+
+      assert.equal(elapsedMs < 500, true, `Expected immediate 0ms-delay capture from steps/12/output.txt, took ${elapsedMs}ms`);
+      assert.equal(captured.record.ticketId, 'AGE-50');
+      assert.equal(captured.record.domainId, 'EXP');
+      assert.equal(captured.record.items.length, 5);
+      assert.deepEqual(captured.record.items[0].selected, ['(Recommended) Below KPI cards in Balance Sheet (Net Worth) tab']);
+      assert.deepEqual(captured.record.items[1].selected, ['Daily, Weekly, Monthly, Quarterly, and Yearly']);
+      assert.deepEqual(captured.record.items[2].selected, ['(Recommended) Independent horizon selector (3M, 6M, YTD, 1Y, All; default 6M)']);
+      assert.deepEqual(captured.record.items[3].selected, ['(Recommended) Net Worth primary line/area with toggleable Assets and Liabilities overlays']);
+      assert.deepEqual(captured.record.items[4].selected, ['(Recommended) Show a subtle info caption when implied baselines or legacy records exist']);
+      assert.equal(verifyDecisionRecord({ stateDir, decisionId: captured.decisionId }).valid, true);
+
+      // Delayed transcript_full.jsonl beyond old 320ms window (450ms) with no output.txt still succeeds under default 20x100ms budget
+      const delayedConvDir = path.join(tempDir, 'brain', 'conv-delayed-450', '.system_generated');
+      const delayedTranscriptPath = path.join(delayedConvDir, 'logs', 'transcript_full.jsonl');
+      fs.mkdirSync(path.dirname(delayedTranscriptPath), { recursive: true });
+      const writerScript = `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(delayedTranscriptPath)}, ${JSON.stringify(
+        `${JSON.stringify({ step_index: 4, content: 'A1: Delayed over 320ms' })}\n`
+      )}, 'utf8'); }, 450);`;
+      const child = spawn(process.execPath, ['-e', writerScript], { stdio: 'ignore' });
+      const delayedDefaultCap = captureAskQuestionDecision({
+        stateDir,
+        payload: {
+          conversationId: 'conv-delayed-450',
+          hookEventName: 'PostToolUse',
+          stepIdx: 4,
+          transcriptPath: delayedTranscriptPath,
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: false,
+                  options: ['Delayed over 320ms', 'Other'],
+                  question: '[AGE-50] Delayed default retry test?',
+                },
+              ],
+            },
+          },
+        },
+      });
+      child.kill();
+      assert.deepEqual(delayedDefaultCap.record.items[0].selected, ['Delayed over 320ms']);
+
+      // Sibling transcript.jsonl + manifest.domain fallback
+      const siblingStateDir = path.join(tempDir, '.state-sibling');
+      const siblingManifestDir = path.join(siblingStateDir, 'pipeline', 'AGE-99');
+      fs.mkdirSync(siblingManifestDir, { recursive: true });
+      fs.writeFileSync(path.join(siblingManifestDir, 'manifest.json'), JSON.stringify({ domain: 'JOB' }), 'utf8');
+      const siblingLogsDir = path.join(tempDir, 'brain', 'conv-sibling', '.system_generated', 'logs');
+      fs.mkdirSync(siblingLogsDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(siblingLogsDir, 'transcript.jsonl'),
+        `${JSON.stringify({ step_index: 3, content: 'A1: Sibling choice' })}\n`,
+        'utf8'
+      );
+      const siblingCap = captureAskQuestionDecision({
+        stateDir: siblingStateDir,
+        payload: {
+          conversationId: 'conv-sibling',
+          hookEventName: 'PostToolUse',
+          stepIdx: 3,
+          transcriptPath: path.join(siblingLogsDir, 'transcript_full.jsonl'),
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: false,
+                  options: ['Sibling choice', 'No'],
+                  question: '[AGE-99] Use sibling?',
+                },
+              ],
+            },
+          },
+        },
+      });
+      assert.equal(siblingCap.record.ticketId, 'AGE-99');
+      assert.equal(siblingCap.record.domainId, 'JOB');
+      assert.deepEqual(siblingCap.record.items[0].selected, ['Sibling choice']);
+
+      // Empty capture guard: when both transcript_full.jsonl and steps/<stepIdx>/output.txt have 0 A\d+: answers,
+      // ask_question_hook throws and writes NO dec-*.json file
+      const emptyStateDir = path.join(tempDir, '.state-empty');
+      const emptySystemGenDir = path.join(tempDir, 'brain', 'conv-empty', '.system_generated');
+      fs.mkdirSync(path.join(emptySystemGenDir, 'logs'), { recursive: true });
+      fs.mkdirSync(path.join(emptySystemGenDir, 'steps', '12'), { recursive: true });
+      const emptyTranscriptPath = path.join(emptySystemGenDir, 'logs', 'transcript_full.jsonl');
+      fs.writeFileSync(
+        emptyTranscriptPath,
+        `${JSON.stringify({ step_index: 12, content: 'Created At: 2026-12-03T21:45:01+08:00' })}\n`,
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(emptySystemGenDir, 'steps', '12', 'output.txt'),
+        'Created At: 2026-12-03T21:45:01+08:00\nCompleted At: 2026-12-03T21:53:09+08:00\n',
+        'utf8'
+      );
+
+      assert.throws(
+        () =>
+          captureAskQuestionDecision({
+            stateDir: emptyStateDir,
+            retryCount: 2,
+            retryDelayMs: 10,
+            payload: {
+              conversationId: 'conv-empty',
+              hookEventName: 'PostToolUse',
+              stepIdx: 12,
+              transcriptPath: emptyTranscriptPath,
+              toolCall: {
+                args: {
+                  questions: [
+                    {
+                      is_multi_select: false,
+                      options: ['Option A', 'Option B'],
+                      question: '[AGE-50] Empty capture test?',
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        /0 answers/i
+      );
+      const emptyDecisionsDir = path.join(emptyStateDir, 'decisions');
+      const writtenFiles = fs.existsSync(emptyDecisionsDir)
+        ? fs.readdirSync(emptyDecisionsDir).filter((f) => /^dec-.*\.json$/.test(f))
+        : [];
+      assert.equal(writtenFiles.length, 0);
+      assert.equal(listDecisionRecords({ stateDir: emptyStateDir }).length, 0);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects tampered/missing decisionIds in dispatchWorkerJob and injects [OPERATOR_DECISION_CONTRACT] into effectivePrompt', async () => {
     const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-dispatch-decision-'));
     const stateDir = path.join(tempRepo, '.state');
@@ -6947,6 +7188,39 @@ describe('AGE-12 Production Hooks: mise-policy-guard.js & mise-decision-capture.
       };
       const strRes = runHook(decisionCaptureScript, strHookPayload, { MISE_STATE_DIR: tempStateDir });
       assert.equal(strRes.status, 0);
+      assert.equal(listDecisionRecords({ stateDir: tempStateDir }).length, 2);
+
+      // Fail-open exit 0 on empty answers (both transcript and output.txt lack A\d+:) without writing dec-*.json
+      const emptyHookTranscript = path.join(tempDir, 'logs', 'transcript_empty.jsonl');
+      fs.mkdirSync(path.dirname(emptyHookTranscript), { recursive: true });
+      fs.writeFileSync(
+        emptyHookTranscript,
+        `${JSON.stringify({ step_index: 99, content: 'Created At: 2026-12-03T21:45:01+08:00' })}\n`,
+        'utf8'
+      );
+      const emptyRes = runHook(
+        decisionCaptureScript,
+        {
+          conversationId: 'conv-hook-empty',
+          hookEventName: 'PostToolUse',
+          stepIdx: 99,
+          transcriptPath: emptyHookTranscript,
+          toolCall: {
+            name: 'ask_question',
+            args: {
+              questions: [
+                {
+                  is_multi_select: false,
+                  options: ['Opt A', 'Opt B'],
+                  question: '[AGE-50] Empty hook capture?',
+                },
+              ],
+            },
+          },
+        },
+        { MISE_STATE_DIR: tempStateDir }
+      );
+      assert.equal(emptyRes.status, 0);
       assert.equal(listDecisionRecords({ stateDir: tempStateDir }).length, 2);
 
       // Fail-open exit 0 on malformed JSON
