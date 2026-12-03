@@ -1,7 +1,7 @@
 /**
  * @purpose Declarative registry, scaffolding, and integrity validator for pinned subagent workers.
  * @primitive AgentRegistry
- * @invariant Every executable worker must be defined in WORKER_REGISTRY or .state/agents.json, declare a pinned model slug, ship valid agents/<id>.md frontmatter without define_subagent, sync to ~/.gemini/config/, and sous must not mount file-editing tools.
+ * @invariant Every executable worker must be defined in WORKER_REGISTRY or .state/agents.json, declare a pinned model slug, ship valid agents/<id>.md frontmatter without define_subagent, sync to ~/.gemini/config/, sous must not mount file-editing tools, and ask_question is restricted to interactive sous.
  * @sideEffects Reads/writes .state/agents.json, updates .state/models.json worker overrides, writes agents/<id>.md, and invokes syncAssetsToGlobal.
  * @whyNot Creating ephemeral runtime subagents via define_subagent or ad-hoc Model overrides bypasses effort pinning (--effort xhigh) and breaks reproducibility across sessions.
  */
@@ -20,6 +20,7 @@ import {
 } from '../domain/registry.mjs';
 import { detectAvailableModels, saveModelConfig } from './model-resolver.mjs';
 import { syncAssetsToGlobal } from '../sync/asset-syncer.mjs';
+import { readPolicyLock, validatePolicyLock } from './policy-lock.mjs';
 
 const VALID_AGENT_ID_RE = /^[a-z][a-z0-9-]{1,63}$/;
 const BANNED_AGENT_TOOLS = Object.freeze([
@@ -31,6 +32,7 @@ const BANNED_AGENT_TOOLS = Object.freeze([
   'read_resource',
 ]);
 const BANNED_ORCHESTRATOR_TOOLS = Object.freeze(['write_file', 'edit_file', 'notebook_edit']);
+const BANNED_HEADLESS_TOOLS = Object.freeze(['ask_question']);
 const DEFAULT_WORKER_TOOLS = Object.freeze([
   'send_message',
   'view_file',
@@ -131,7 +133,12 @@ export function renderAgentMarkdown({
       ? `preloadSkills:\n${safeSkills.map((s) => `  - ${s}`).join('\n')}`
       : 'preloadSkills: []';
   const safeTools = Array.isArray(tools) && tools.length > 0
-    ? tools.filter((t) => !BANNED_AGENT_TOOLS.includes(t))
+    ? tools.filter(
+        (t) =>
+          !BANNED_AGENT_TOOLS.includes(t) &&
+          !(id !== 'sous' && BANNED_HEADLESS_TOOLS.includes(t)) &&
+          !(id === 'sous' && BANNED_ORCHESTRATOR_TOOLS.includes(t))
+      )
     : [...DEFAULT_WORKER_TOOLS];
   const toolsBlock = safeTools.map((t) => `  - ${t}`).join('\n');
   const safeMcpServers = Array.isArray(mcpServers)
@@ -397,6 +404,17 @@ export function validateAgentRegistry({
     }
   }
 
+  if (readPolicyLock({ repoRoot })) {
+    const lockCheck = validatePolicyLock({ repoRoot, stateDir });
+    if (!lockCheck.valid) {
+      for (const d of lockCheck.diffs) {
+        errors.push(
+          `[POLICY LOCK] Drift at '${d.path}': locked=${JSON.stringify(d.lockedValue)} current=${JSON.stringify(d.currentValue)}`
+        );
+      }
+    }
+  }
+
   return {
     valid: errors.length === 0,
     totalWorkers: builtInCount + customCount,
@@ -442,6 +460,14 @@ export function collectAgentMarkdownErrors(id, content) {
       if (declaresTool(banned)) {
         errors.push(
           `Agent 'agents/sous.md' declares banned orchestrator tool '${banned}' (sous is strictly an orchestrator and cannot mount file-editing tools).`
+        );
+      }
+    }
+  } else {
+    for (const banned of BANNED_HEADLESS_TOOLS) {
+      if (declaresTool(banned)) {
+        errors.push(
+          `Agent 'agents/${id}.md' declares banned headless worker tool '${banned}' (interactive ask_question is restricted to sous).`
         );
       }
     }

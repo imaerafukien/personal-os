@@ -13,7 +13,12 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
   getMergedWorkerRegistry,
+  inferDomainFromPath,
 } from '../domain/registry.mjs';
+import {
+  verifyDecisionRecord,
+  formatOperatorDecisionContract,
+} from './decision-ledger.mjs';
 import {
   collectAgentMarkdownErrors,
   resolveDispatchPlan,
@@ -70,6 +75,7 @@ function updateJobsLedger(stateDir, job) {
     ticketId: job.ticketId || null,
     domainId: job.domainId || 'OS',
     stageId: job.stageId || null,
+    decisionIds: Array.isArray(job.decisionIds) ? job.decisionIds : [],
     intent: job.intent || '',
     selectionMode: job.selectionMode || 'registry-default',
     requestedSlug: job.requestedSlug || null,
@@ -265,8 +271,10 @@ export function dispatchWorkerJob({
   forceResume = false,
   nowFn = Date.now,
   ticketId = null,
-  domainId = 'OS',
+  domainId = null,
   stageId = null,
+  decisionIds = [],
+  decisionId = null,
   workspaceDir = process.cwd(),
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
@@ -321,6 +329,27 @@ export function dispatchWorkerJob({
   const requestedSlug = plan.requestedSlug;
   const jobId = `job-${nowMs}-${workerId}-${crypto.randomBytes(3).toString('hex')}`;
   const effectiveStageId = stageId || workerDef.stageId || null;
+  const resolvedDomainId =
+    domainId || inferDomainFromPath(workspaceDir, { stateDir, fallback: 'OS' }) || 'OS';
+
+  const rawDecisionInput = Array.isArray(decisionIds)
+    ? decisionIds
+    : (typeof decisionIds === 'string' ? decisionIds.split(',') : []);
+  if (decisionId) {
+    if (Array.isArray(decisionId)) rawDecisionInput.push(...decisionId);
+    else if (typeof decisionId === 'string') rawDecisionInput.push(...decisionId.split(','));
+  }
+  const normalizedDecisionIds = [...new Set(rawDecisionInput.map((d) => String(d).trim()).filter(Boolean))];
+  const verifiedDecisionRecords = [];
+  for (const decId of normalizedDecisionIds) {
+    const verification = verifyDecisionRecord({ stateDir, decisionId: decId });
+    if (!verification.valid) {
+      throw new Error(`[DECISION CONTRACT] Invalid or tampered decision '${decId}': ${verification.error}`);
+    }
+    verifiedDecisionRecords.push(verification.record);
+  }
+  const decisionContractBlock =
+    verifiedDecisionRecords.length > 0 ? formatOperatorDecisionContract(verifiedDecisionRecords) : '';
 
   const baseJob = {
     jobId,
@@ -332,8 +361,9 @@ export function dispatchWorkerJob({
     resumedConversationId: plan.resumedConversationId,
     staleResumeWarning: plan.staleResumeWarning || null,
     ticketId,
-    domainId,
+    domainId: resolvedDomainId,
     stageId: effectiveStageId,
+    decisionIds: normalizedDecisionIds,
     workspaceDir,
     requestedEffort: plan.requestedEffort,
     requestedSlug,
@@ -367,6 +397,7 @@ export function dispatchWorkerJob({
     return {
       ...baseJob,
       status: 'DRY_RUN',
+      decisionContract: decisionContractBlock || null,
       completedAt: new Date(nowFn()).toISOString(),
       response: '[DRY RUN] Worker execution simulated',
       notes: 'Dry run execution',
@@ -394,7 +425,10 @@ export function dispatchWorkerJob({
     if (fallbackChainTried.length > 1) fallbackTriggered = true;
 
     try {
-      const effectivePrompt = `${prompt}\n\n[EXECUTION HYGIENE: For fast shell commands like git status, git diff, npm test, or npm run check-all, always pass WaitMsBeforeAsync: 10000 so commands complete synchronously instead of lingering as background tasks.]`;
+      const hygieneBlock = '[EXECUTION HYGIENE: For fast shell commands like git status, git diff, npm test, or npm run check-all, always pass WaitMsBeforeAsync: 10000 so commands complete synchronously instead of lingering as background tasks.]';
+      const effectivePrompt = decisionContractBlock
+        ? `${prompt}\n\n${decisionContractBlock}\n\n${hygieneBlock}`
+        : `${prompt}\n\n${hygieneBlock}`;
       const args = [
         '--agent', workerId,
         ...(plan.resumedConversationId ? ['--conversation', plan.resumedConversationId] : []),
@@ -559,7 +593,7 @@ export function dispatchWorkerJob({
       emitJobReport({
         stateDir,
         workerId,
-        domainId,
+        domainId: resolvedDomainId,
         modelUsed: executedCandidate.slug,
         summary: `Model fallback triggered for ${workerId}: tried [${fallbackChainTried.join(', ')}].`,
         jobId,
@@ -579,7 +613,7 @@ export function dispatchWorkerJob({
     emitJobReport({
       stateDir,
       workerId,
-      domainId,
+      domainId: resolvedDomainId,
       modelUsed: finalJob.executedSlug,
       summary: `Job execution failed for worker ${workerId}: ${finalJob.notes}`,
       jobId,

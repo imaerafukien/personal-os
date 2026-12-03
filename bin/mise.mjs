@@ -16,7 +16,17 @@ import {
   saveProjectOverride,
   collectProjectProfile,
   getDomainConfig,
+  inferDomainFromPath,
   DOMAIN_REGISTRY,
+  POLICY_LOCK_REL_PATH,
+  buildPolicySnapshot,
+  readPolicyLock,
+  validatePolicyLock,
+  approvePolicyLock,
+  captureAskQuestionDecision,
+  verifyDecisionRecord,
+  formatOperatorDecisionContract,
+  listDecisionRecords,
   auditProjectMaintainability,
   sliceMaintainabilityTickets,
   formatMaintainabilityReport,
@@ -68,6 +78,7 @@ const BOOLEAN_FLAGS = new Set([
   'stats',
   'strict',
   'force-resume',
+  'latest',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -85,6 +96,8 @@ const SUBCOMMANDS = new Set([
   'maintain',
   'dispatch',
   'job',
+  'policy',
+  'decisions',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -205,6 +218,79 @@ export function parseArgs(args) {
   }
 
   return parsed;
+}
+
+function guardModelsPolicyMutation({ repoRoot, stateDir, decisionId, workerId = null, workerUpdate = null, role = null, proposedPool = null }) {
+  const lock = readPolicyLock({ repoRoot });
+  if (!lock) return { allowed: true };
+
+  if (decisionId) {
+    const check = verifyDecisionRecord({ stateDir, decisionId });
+    if (!check.valid) {
+      return {
+        allowed: false,
+        error: `[POLICY LOCK] Invalid --decision '${decisionId}': ${check.error}`,
+      };
+    }
+    return { allowed: true, decisionId };
+  }
+
+  const reasons = [];
+  const existingCheck = validatePolicyLock({ repoRoot, stateDir });
+  if (!existingCheck.valid) {
+    for (const d of existingCheck.diffs.slice(0, 3)) {
+      reasons.push(`${d.path}: ${JSON.stringify(d.lockedValue)} -> ${JSON.stringify(d.currentValue)}`);
+    }
+  }
+
+  if (workerId && workerUpdate) {
+    const lockedWorker = lock.workers?.[workerId];
+    if (!lockedWorker) {
+      reasons.push(`workers.${workerId}: unlocked/unknown worker`);
+    } else {
+      if (workerUpdate.targetEffort && lockedWorker.targetEffort !== workerUpdate.targetEffort) {
+        reasons.push(`workers.${workerId}.targetEffort: ${JSON.stringify(lockedWorker.targetEffort)} -> ${JSON.stringify(workerUpdate.targetEffort)}`);
+      }
+      if (workerUpdate.pinnedSlug && lockedWorker.pinnedSlug !== workerUpdate.pinnedSlug) {
+        reasons.push(`workers.${workerId}.pinnedSlug: ${JSON.stringify(lockedWorker.pinnedSlug)} -> ${JSON.stringify(workerUpdate.pinnedSlug)}`);
+      }
+      if (workerUpdate.rolePool && lockedWorker.rolePool !== workerUpdate.rolePool) {
+        reasons.push(`workers.${workerId}.rolePool: ${JSON.stringify(lockedWorker.rolePool)} -> ${JSON.stringify(workerUpdate.rolePool)}`);
+      }
+      if (workerUpdate.family && lockedWorker.modelTier !== workerUpdate.family) {
+        reasons.push(`workers.${workerId}.modelTier: ${JSON.stringify(lockedWorker.modelTier)} -> ${JSON.stringify(workerUpdate.family)}`);
+      }
+    }
+  }
+
+  if (role && Array.isArray(proposedPool)) {
+    const currentPool = loadExtendedModelConfig(stateDir).rolePools?.[role] || DEFAULT_ROLE_POOLS[role] || [];
+    for (const [wId, lockedW] of Object.entries(lock.workers || {})) {
+      if (lockedW.rolePool !== role) continue;
+      const baseMatch = typeof lockedW.pinnedSlug === 'string'
+        ? lockedW.pinnedSlug.match(/^(.*?)-(?:max|xhigh|high|medium|low)$/)
+        : null;
+      const lockedBase = baseMatch ? baseMatch[1] : lockedW.pinnedSlug;
+      const removesLockedBase = lockedBase && !proposedPool.includes(lockedBase);
+      const changesPoolHead = proposedPool[0] !== currentPool[0];
+      if (removesLockedBase || changesPoolHead) {
+        reasons.push(
+          `rolePools.${role} affects locked worker '${wId}' (${lockedW.pinnedSlug}): [${currentPool.join(', ')}] -> [${proposedPool.join(', ')}]`
+        );
+      }
+    }
+  }
+
+  if (reasons.length > 0) {
+    return {
+      allowed: false,
+      error:
+        `[POLICY LOCK] Refusing mutation drifting from ${POLICY_LOCK_REL_PATH}: ${reasons.join('; ')}.\n` +
+        `Pass --decision <decId> (and run 'node bin/mise.mjs policy approve --decision <decId>') to authorize.`,
+    };
+  }
+
+  return { allowed: true };
 }
 
 export async function runCli(args = process.argv.slice(2)) {
@@ -682,6 +768,18 @@ export async function runCli(args = process.argv.slice(2)) {
         console.log(`Set role pool '${role}' chain: [${pool.join(', ')}]`);
       }
 
+      const guard = guardModelsPolicyMutation({
+        repoRoot,
+        stateDir,
+        decisionId: parsed.values.decision || null,
+        role,
+        proposedPool: pool,
+      });
+      if (!guard.allowed) {
+        console.error(guard.error);
+        return 1;
+      }
+
       if (!isDryRun) {
         saveModelConfig(stateDir, { rolePools: { ...currentCfg.rolePools, [role]: pool } });
       } else {
@@ -789,6 +887,19 @@ export async function runCli(args = process.argv.slice(2)) {
       const pool = (currentCfg.rolePools[role] || DEFAULT_ROLE_POOLS[role] || []).filter(
         (m) => m !== modelSlug
       );
+
+      const guard = guardModelsPolicyMutation({
+        repoRoot,
+        stateDir,
+        decisionId: parsed.values.decision || null,
+        role,
+        proposedPool: pool,
+      });
+      if (!guard.allowed) {
+        console.error(guard.error);
+        return 1;
+      }
+
       if (!isDryRun) {
         saveModelConfig(stateDir, { rolePools: { ...currentCfg.rolePools, [role]: pool } });
         console.log(`Removed model '${modelSlug}' from role pool '${role}'. New chain: [${pool.join(', ')}]`);
@@ -831,6 +942,18 @@ export async function runCli(args = process.argv.slice(2)) {
       if (effort) workerUpdate.targetEffort = effort.toLowerCase();
       if (parsed.values.slug) workerUpdate.pinnedSlug = parsed.values.slug;
       if (role) workerUpdate.rolePool = role;
+
+      const guard = guardModelsPolicyMutation({
+        repoRoot,
+        stateDir,
+        decisionId: parsed.values.decision || null,
+        workerId,
+        workerUpdate,
+      });
+      if (!guard.allowed) {
+        console.error(guard.error);
+        return 1;
+      }
 
       if (!isDryRun) {
         saveModelConfig(stateDir, { workers: { [workerId]: workerUpdate } });
@@ -1327,8 +1450,9 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('  --force-resume                 Override stale-resume guard (> 30m idle with > 100K prior context)');
       console.log('  --cwd <dir>                    Workspace directory passed to --add-dir');
       console.log('  --ticket <AGE-X>               Optional Linear ticket ID');
-      console.log('  --domain <OS|EXP|GAME|...>     Target domain (default: OS)');
+      console.log('  --domain <OS|EXP|GAME|...>     Target domain (inferred from --cwd, fallback OS)');
       console.log('  --stage <STAGE_X>              Funnel stage identifier');
+      console.log('  --decision <id[,id2]>          Verified decision ID(s) to inject as [OPERATOR_DECISION_CONTRACT]');
       console.log('  --dry-run [--json]             Validate intent & resolved model/effort without spawning agy');
       return 0;
     }
@@ -1352,10 +1476,14 @@ export async function runCli(args = process.argv.slice(2)) {
       console.error('Error: --intent "<why this model & effort fit the work>" is required when dispatching with intent.');
       return 1;
     }
-    const ticketId = parsed.values.ticket || null;
-    const domainId = parsed.values.domain || 'OS';
-    const stageId = parsed.values.stage || null;
     const workspaceDir = parsed.values.cwd || repoRoot;
+    const ticketId = parsed.values.ticket || null;
+    const domainId =
+      parsed.values.domain || inferDomainFromPath(workspaceDir, { stateDir, fallback: 'OS' });
+    const stageId = parsed.values.stage || null;
+    const decisionIds = parsed.values.decision
+      ? parsed.values.decision.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
     const claims = parsed.values.claims
       ? (parsed.values.claims.includes(';') ? parsed.values.claims.split(';') : parsed.values.claims.split(',')).map((s) => s.trim()).filter(Boolean)
       : [];
@@ -1378,6 +1506,7 @@ export async function runCli(args = process.argv.slice(2)) {
         ticketId,
         domainId,
         stageId,
+        decisionIds,
         workspaceDir,
         repoRoot,
         stateDir,
@@ -1478,6 +1607,137 @@ export async function runCli(args = process.argv.slice(2)) {
 
     console.error('Error: mise job requires --list, --stats, or --id <jobId>');
     return 1;
+  }
+
+  if (parsed.command === 'policy') {
+    const sub = parsed.positionals[0] || 'check';
+    const isJson = Boolean(parsed.flags.json);
+    const isDryRun = Boolean(parsed.flags['dry-run']);
+
+    if (sub === 'check') {
+      const report = validatePolicyLock({ repoRoot, stateDir });
+      if (isJson) {
+        console.log(JSON.stringify(report, null, 2));
+      } else if (report.valid) {
+        console.log(`Policy lock check: VALID (${POLICY_LOCK_REL_PATH})`);
+      } else {
+        console.error(
+          `Policy lock check: DRIFT DETECTED (${report.diffs.length} diff${report.diffs.length === 1 ? '' : 's'})`
+        );
+        for (const d of report.diffs) {
+          console.error(`  - ${d.path}: ${JSON.stringify(d.lockedValue)} -> ${JSON.stringify(d.currentValue)}`);
+        }
+      }
+      return report.valid ? 0 : 1;
+    }
+
+    if (sub === 'approve') {
+      const decisionId = parsed.values.decision || null;
+      const reason = parsed.values.reason || '';
+      if (isDryRun) {
+        const check = validatePolicyLock({ repoRoot, stateDir });
+        if (isJson) {
+          console.log(JSON.stringify({ dryRun: true, diffs: check.diffs, decisionId, reason }, null, 2));
+        } else {
+          console.log(`[DRY RUN] Would approve policy lock (${check.diffs.length} diffs).`);
+          for (const d of check.diffs) {
+            console.log(`  - ${d.path}: ${JSON.stringify(d.lockedValue)} -> ${JSON.stringify(d.currentValue)}`);
+          }
+        }
+        return 0;
+      }
+
+      try {
+        const result = approvePolicyLock({ repoRoot, stateDir, decisionId, reason });
+        if (isJson) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          console.log(
+            `Approved policy lock at ${result.lockPath} (${result.diffs.length} diff${result.diffs.length === 1 ? '' : 's'} updated).`
+          );
+          if (result.approvedByDecisionId) {
+            console.log(`  Decision ID: ${result.approvedByDecisionId}`);
+          }
+          for (const d of result.diffs) {
+            console.log(`  - ${d.path}: ${JSON.stringify(d.lockedValue)} -> ${JSON.stringify(d.currentValue)}`);
+          }
+        }
+        return 0;
+      } catch (err) {
+        console.error(`Error: ${err.message}`);
+        return 1;
+      }
+    }
+
+    console.error(`Error: Unknown policy subcommand '${sub}'. Allowed: check, approve.`);
+    return 1;
+  }
+
+  if (parsed.command === 'decisions') {
+    const isJson = Boolean(parsed.flags.json);
+    const isLatest = Boolean(parsed.flags.latest);
+    const idArg = parsed.values.id || null;
+    const ticketId = parsed.values.ticket || null;
+    const domainId = parsed.values.domain || null;
+    const limit = parsed.values.limit ? parseInt(parsed.values.limit, 10) : 50;
+
+    if (idArg) {
+      const verified = verifyDecisionRecord({ stateDir, decisionId: idArg });
+      if (!verified.valid) {
+        if (isJson) {
+          console.log(JSON.stringify(verified, null, 2));
+        } else {
+          console.error(`Error: ${verified.error}`);
+        }
+        return 1;
+      }
+      if (isJson) {
+        console.log(JSON.stringify(verified.record, null, 2));
+      } else {
+        console.log(`Decision ${verified.decisionId} (VERIFIED sha256=${verified.actualSha256})`);
+        console.log(formatOperatorDecisionContract(verified.record));
+      }
+      return 0;
+    }
+
+    if (isLatest) {
+      const latestList = listDecisionRecords({ stateDir, ticketId, domainId, limit: 1 });
+      if (latestList.length === 0) {
+        if (isJson) {
+          console.log(JSON.stringify(null));
+        } else {
+          console.error('No recorded decisions found.');
+        }
+        return 1;
+      }
+      const verified = verifyDecisionRecord({ stateDir, decisionId: latestList[0].decisionId });
+      if (!verified.valid) {
+        if (isJson) {
+          console.log(JSON.stringify(verified, null, 2));
+        } else {
+          console.error(`Error: ${verified.error}`);
+        }
+        return 1;
+      }
+      if (isJson) {
+        console.log(JSON.stringify(verified.record, null, 2));
+      } else {
+        console.log(`Latest decision: ${verified.decisionId} (VERIFIED)`);
+        console.log(formatOperatorDecisionContract(verified.record));
+      }
+      return 0;
+    }
+
+    const decisions = listDecisionRecords({ stateDir, ticketId, domainId, limit });
+    if (isJson) {
+      console.log(JSON.stringify(decisions, null, 2));
+    } else {
+      console.log(`Found ${decisions.length} recorded decision(s):`);
+      for (const d of decisions) {
+        console.log(`  [${d.recordedAt}] ${d.decisionId} (domain=${d.domainId || 'n/a'}, ticket=${d.ticketId || 'n/a'}) - ${d.summary}`);
+      }
+    }
+    return 0;
   }
 
   const isStatus = Boolean(parsed.flags.status) || parsed.command === 'status';

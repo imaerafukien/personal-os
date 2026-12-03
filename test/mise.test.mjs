@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
 
 import {
   DOMAIN_REGISTRY,
@@ -105,6 +106,16 @@ import {
   resolveDispatchPlan,
   parsePinnedSlug,
   PINNED_AGENT_POLICY,
+  inferDomainFromPath,
+  POLICY_LOCK_REL_PATH,
+  buildPolicySnapshot,
+  readPolicyLock,
+  validatePolicyLock,
+  approvePolicyLock,
+  captureAskQuestionDecision,
+  verifyDecisionRecord,
+  formatOperatorDecisionContract,
+  listDecisionRecords,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
 
@@ -204,6 +215,7 @@ describe('Domain and Worker Registry Invariants', () => {
     const sousContent = fs.readFileSync(path.join(repoRoot, 'agents', 'sous.md'), 'utf8');
     assert.equal(sousContent.includes('mainAgent: true'), true);
     assert.equal(sousContent.includes('- run_command'), true);
+    assert.equal(sousContent.includes('- ask_question'), true);
     assert.equal(sousContent.includes('- write_file'), false);
     assert.equal(sousContent.includes('- edit_file'), false);
     assert.equal(sousContent.includes('- notebook_edit'), false);
@@ -5200,6 +5212,33 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       assert.deepEqual(collectAgentMarkdownErrors('flash-implementer', implementerMarkdown), []);
     }
 
+    // ask_question is permitted on interactive sous, but banned on headless non-sous workers
+    const sousWithAskQuestion = [
+      '---',
+      'name: sous',
+      'mainAgent: true',
+      'subagent: true',
+      'model: pro',
+      '# pinnedSlug: gemini-4-argon-high',
+      '# targetEffort: high',
+      'tools:',
+      '  - run_command',
+      '  - ask_question',
+      '---',
+      '# Sous',
+    ].join('\n');
+    assert.deepEqual(collectAgentMarkdownErrors('sous', sousWithAskQuestion), []);
+
+    const workerWithAskQuestion = sousWithAskQuestion.replace('name: sous', 'name: flash-implementer');
+    const workerAskErrors = collectAgentMarkdownErrors('flash-implementer', workerWithAskQuestion);
+    assert.equal(
+      workerAskErrors.includes(
+        "Agent 'agents/flash-implementer.md' declares banned headless worker tool 'ask_question' (interactive ask_question is restricted to sous)."
+      ),
+      true,
+      `Expected banned headless worker tool error for ask_question, got: ${JSON.stringify(workerAskErrors)}`
+    );
+
     const repoRoot = path.resolve(
       path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
       '..'
@@ -5973,6 +6012,683 @@ describe('Quota Conservation, Resume Telemetry & Proof-Publishing Gate', () => {
       assert.equal(restamped.currentStage, 'STAGE_6_RELEASE');
     } finally {
       console.warn = origWarn;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Model Mutation Guards', () => {
+  const realRepoRoot = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    '..'
+  );
+
+  function setupTempPolicyRepo() {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-policy-lock-'));
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(path.join(tempRepo, 'config'), { recursive: true });
+    fs.mkdirSync(path.join(tempRepo, '.state'), { recursive: true });
+    for (const stateFile of ['models.json', 'projects.json', 'agents.json']) {
+      const src = path.join(realRepoRoot, '.state', stateFile);
+      if (fs.existsSync(src)) {
+        fs.copyFileSync(src, path.join(tempRepo, '.state', stateFile));
+      }
+    }
+    approvePolicyLock({
+      repoRoot: tempRepo,
+      stateDir: path.join(tempRepo, '.state'),
+      reason: 'Test baseline lock',
+    });
+    return tempRepo;
+  }
+
+  it('validates live repo policy-lock.json and snapshots strictly the 4 protected surfaces', () => {
+    const lock = readPolicyLock({ repoRoot: realRepoRoot });
+    assert.ok(lock, 'config/policy-lock.json must exist in repoRoot');
+
+    const snapshot = buildPolicySnapshot({ repoRoot: realRepoRoot });
+    assert.deepEqual(Object.keys(snapshot).sort(), [
+      'domains',
+      'pinnedAgentPolicy',
+      'stages',
+      'workers',
+    ]);
+
+    assert.equal(snapshot.workers.sous.tools.includes('ask_question'), true);
+    assert.equal(snapshot.workers['context-enricher'].targetEffort, 'high');
+    assert.equal(snapshot.workers['hydrogen-high-implementer'].strictPin, true);
+    assert.deepEqual(snapshot.workers['app-verifier'].mcpServers, [
+      'chrome-devtools-mcp',
+      'firebase-mcp-server',
+    ]);
+
+    const validation = validatePolicyLock({ repoRoot: realRepoRoot });
+    assert.equal(validation.valid, true, `Unexpected policy-lock drift: ${JSON.stringify(validation.diffs)}`);
+    assert.deepEqual(validation.diffs, []);
+  });
+
+  it('detects drift across worker effort/MCP/domain and blocks syncAssetsToGlobal & validateAgentRegistry', async () => {
+    const tempRepo = setupTempPolicyRepo();
+    const tempGlobal = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-policy-global-'));
+    const stateDir = path.join(tempRepo, '.state');
+
+    try {
+      assert.equal(validatePolicyLock({ repoRoot: tempRepo, stateDir }).valid, true);
+      assert.equal(await runCli(['policy', 'check', '--repo-root', tempRepo]), 0);
+
+      // Mutate worker targetEffort and MCP servers in agents/*.md
+      const enricherPath = path.join(tempRepo, 'agents', 'context-enricher.md');
+      fs.writeFileSync(
+        enricherPath,
+        fs.readFileSync(enricherPath, 'utf8').replace('# targetEffort: high', '# targetEffort: medium'),
+        'utf8'
+      );
+
+      // Mutate domain workflowLane in .state/projects.json
+      saveProjectOverride(stateDir, 'EXP', { workflowLane: 'DISCOVERY' });
+
+      const driftCheck = validatePolicyLock({ repoRoot: tempRepo, stateDir });
+      assert.equal(driftCheck.valid, false);
+      assert.equal(
+        driftCheck.diffs.some((d) => d.path === 'workers.context-enricher.targetEffort' && d.currentValue === 'medium'),
+        true
+      );
+      assert.equal(
+        driftCheck.diffs.some((d) => d.path === 'domains.EXP.workflowLane' && d.currentValue === 'DISCOVERY'),
+        true
+      );
+
+      // syncAssetsToGlobal must refuse sync on drift when config/policy-lock.json exists
+      assert.throws(
+        () => syncAssetsToGlobal({ repoRoot: tempRepo, stateDir, globalConfigDir: tempGlobal }),
+        /\[POLICY LOCK\] Refusing sync/
+      );
+
+      // validateAgentRegistry must fail on drift when config/policy-lock.json exists
+      const regReport = validateAgentRegistry({ repoRoot: tempRepo, stateDir });
+      assert.equal(regReport.valid, false);
+      assert.equal(regReport.errors.some((e) => e.includes('[POLICY LOCK]')), true);
+
+      // CLI policy check must return non-zero on drift
+      assert.equal(await runCli(['policy', 'check', '--repo-root', tempRepo]), 1);
+
+      // CLI policy approve updates config/policy-lock.json and restores valid state
+      assert.equal(await runCli(['policy', 'approve', '--reason', 'Test approval', '--repo-root', tempRepo]), 0);
+      assert.equal(await runCli(['policy', 'check', '--repo-root', tempRepo]), 0);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempGlobal, { recursive: true, force: true });
+    }
+  });
+
+  it('guards mise models pin/chain/remove against drift unless a verified --decision is passed', async () => {
+    const tempRepo = setupTempPolicyRepo();
+    const stateDir = path.join(tempRepo, '.state');
+
+    try {
+      // Blocked without --decision
+      assert.equal(
+        await runCli(['models', 'pin', '--worker', 'context-enricher', '--effort', 'medium', '--repo-root', tempRepo]),
+        1
+      );
+      assert.equal(
+        await runCli([
+          'models',
+          'chain',
+          '--role',
+          'depth',
+          '--replace',
+          'gemini-4-neon=gemini-4-carbon',
+          '--repo-root',
+          tempRepo,
+        ]),
+        1
+      );
+      assert.equal(
+        await runCli(['models', 'remove', '--role', 'flash', '--model', 'gemini-4-hydrogen', '--repo-root', tempRepo]),
+        1
+      );
+      // Blocked with nonexistent --decision
+      assert.equal(
+        await runCli([
+          'models',
+          'pin',
+          '--worker',
+          'context-enricher',
+          '--effort',
+          'medium',
+          '--decision',
+          'dec-1700000000-000000',
+          '--repo-root',
+          tempRepo,
+        ]),
+        1
+      );
+
+      // Capture a verified operator decision
+      const captured = captureAskQuestionDecision({
+        stateDir,
+        payload: {
+          conversationId: 'conv-policy-test',
+          stepIdx: 1,
+          result: 'A1: Approve medium effort for context-enricher',
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: false,
+                  options: ['Approve medium effort for context-enricher', 'Keep high effort'],
+                  question: 'Lower context-enricher effort?',
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      // Succeeds when valid --decision is supplied
+      assert.equal(
+        await runCli([
+          'models',
+          'pin',
+          '--worker',
+          'context-enricher',
+          '--effort',
+          'medium',
+          '--decision',
+          captured.decisionId,
+          '--repo-root',
+          tempRepo,
+        ]),
+        0
+      );
+
+      // Policy approve with --decision seals approvedByDecisionId
+      assert.equal(
+        await runCli([
+          'policy',
+          'approve',
+          '--decision',
+          captured.decisionId,
+          '--reason',
+          'Approved via test decision',
+          '--repo-root',
+          tempRepo,
+        ]),
+        0
+      );
+      const updatedLock = readPolicyLock({ repoRoot: tempRepo });
+      assert.equal(updatedLock.approvedByDecisionId, captured.decisionId);
+      assert.equal(updatedLock.workers['context-enricher'].targetEffort, 'medium');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD Domain Inference', () => {
+  const realRepoRoot = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    '..'
+  );
+
+  it('captures exact Phase 0 d2358163 transcript fixture, handles multi-select commas & write-ins, and rejects SHA-256 tampering', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-decision-ledger-'));
+    const stateDir = path.join(tempDir, '.state');
+
+    try {
+      // Exact Phase 0 d2358163-a326-421a-a211-71c97fccd9f0 transcript_full.jsonl fixture
+      const transcriptPath = path.join(tempDir, 'transcript_full.jsonl');
+      const d2358163Lines = [
+        JSON.stringify({
+          step_index: 0,
+          source: 'USER_EXPLICIT',
+          type: 'USER_INPUT',
+          status: 'DONE',
+          content: 'Run Phase 0 ask_question smoke test only',
+        }),
+        JSON.stringify({
+          step_index: 1,
+          source: 'MODEL',
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          tool_calls: [
+            {
+              name: 'ask_question',
+              args: {
+                questions: [
+                  {
+                    is_multi_select: true,
+                    options: ['(Recommended) Option 1 lossless', 'Option 2 lossy'],
+                    question: 'Phase 0 ask_question smoke test: choose any combination of dummy options.',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        JSON.stringify({
+          step_index: 2,
+          source: 'MODEL',
+          type: 'GENERIC',
+          status: 'DONE',
+          created_at: '2026-12-03T10:15:20Z',
+          content:
+            'Created At: 2026-12-03T18:15:20+08:00\nCompleted At: 2026-12-03T18:15:30+08:00\nCreated At: 2026-12-03T18:15:20+08:00\nCompleted At: 2026-12-03T18:15:30+08:00\nA1: (Recommended) Option 1 lossless',
+        }),
+      ];
+      fs.writeFileSync(transcriptPath, `${d2358163Lines.join('\n')}\n`, 'utf8');
+
+      const phase0Payload = {
+        conversationId: 'd2358163-a326-421a-a211-71c97fccd9f0',
+        hookEventName: 'PostToolUse',
+        stepIdx: 2,
+        toolCall: {
+          args: {
+            questions: [
+              {
+                is_multi_select: true,
+                options: ['(Recommended) Option 1 lossless', 'Option 2 lossy'],
+                question: 'Phase 0 ask_question smoke test: choose any combination of dummy options.',
+              },
+            ],
+          },
+          id: 'call_7804017877206257221',
+          name: 'ask_question',
+        },
+        transcriptPath,
+      };
+
+      const captured = captureAskQuestionDecision({
+        payload: phase0Payload,
+        stateDir,
+        nowFn: () => 1796295000000,
+      });
+      assert.match(captured.decisionId, /^dec-1796295000-[0-9a-f]{6}$/);
+      assert.equal(captured.record.items.length, 1);
+      assert.deepEqual(captured.record.items[0].selected, ['(Recommended) Option 1 lossless']);
+      assert.deepEqual(captured.record.items[0].excluded, ['Option 2 lossy']);
+      assert.equal(captured.record.items[0].writeIn, null);
+
+      const verified = verifyDecisionRecord({ stateDir, decisionId: captured.decisionId });
+      assert.equal(verified.valid, true);
+      assert.equal(listDecisionRecords({ stateDir }).length, 1);
+
+      // Multi-select with commas inside option text + write-in on second question
+      const multiTranscriptPath = path.join(tempDir, 'transcript_multi.jsonl');
+      fs.writeFileSync(
+        multiTranscriptPath,
+        `${JSON.stringify({
+          step_index: 5,
+          content:
+            'A1: Q1: Fast, lossless, Q2: Scope MCPs (clean, safe)\nA2: Custom: only phase 1A',
+        })}\n`,
+        'utf8'
+      );
+      const multiCaptured = captureAskQuestionDecision({
+        stateDir,
+        ticketId: 'AGE-12',
+        domainId: 'OS',
+        payload: {
+          conversationId: 'conv-multi',
+          stepIdx: 5,
+          transcriptPath: multiTranscriptPath,
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: true,
+                  options: [
+                    'Q1: Fast, lossless',
+                    'Q2: Scope MCPs (clean, safe)',
+                    'Q3: Downgrade effort (lossy)',
+                  ],
+                  question: 'Select optimizations',
+                },
+                {
+                  is_multi_select: false,
+                  options: ['Full scope', 'Cancel'],
+                  question: 'Confirm scope',
+                },
+              ],
+            },
+          },
+        },
+      });
+      assert.deepEqual(multiCaptured.record.items[0].selected, [
+        'Q1: Fast, lossless',
+        'Q2: Scope MCPs (clean, safe)',
+      ]);
+      assert.deepEqual(multiCaptured.record.items[0].excluded, ['Q3: Downgrade effort (lossy)']);
+      assert.equal(multiCaptured.record.items[0].writeIn, null);
+      assert.deepEqual(multiCaptured.record.items[1].selected, []);
+      assert.deepEqual(multiCaptured.record.items[1].excluded, ['Full scope', 'Cancel']);
+      assert.equal(multiCaptured.record.items[1].writeIn, 'Custom: only phase 1A');
+
+      // Tampering with decision file must fail SHA-256 verification
+      const tampered = JSON.parse(fs.readFileSync(captured.recordPath, 'utf8'));
+      tampered.items[0].selected.push('Option 2 lossy');
+      fs.writeFileSync(captured.recordPath, JSON.stringify(tampered, null, 2), 'utf8');
+      const tamperedCheck = verifyDecisionRecord({ stateDir, decisionId: captured.decisionId });
+      assert.equal(tamperedCheck.valid, false);
+      assert.match(tamperedCheck.error, /SHA-256 verification failed/);
+
+      // Brief sync retry when transcript_full.jsonl flush lags slightly behind PostToolUse hook
+      const delayedPath = path.join(tempDir, 'transcript_delayed.jsonl');
+      const writerScript = `setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(delayedPath)}, ${JSON.stringify(
+        `${JSON.stringify({ step_index: 7, content: 'A1: Delayed choice' })}\n`
+      )}, 'utf8'); }, 60);`;
+      const child = spawn(process.execPath, ['-e', writerScript], { stdio: 'ignore' });
+      const delayedCaptured = captureAskQuestionDecision({
+        stateDir,
+        retryCount: 25,
+        retryDelayMs: 25,
+        payload: {
+          conversationId: 'conv-delayed',
+          stepIdx: 7,
+          transcriptPath: delayedPath,
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: false,
+                  options: ['Delayed choice', 'Other choice'],
+                  question: 'Delayed flush test?',
+                },
+              ],
+            },
+          },
+        },
+      });
+      child.kill();
+      assert.deepEqual(delayedCaptured.record.items[0].selected, ['Delayed choice']);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects tampered/missing decisionIds in dispatchWorkerJob and injects [OPERATOR_DECISION_CONTRACT] into effectivePrompt', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-dispatch-decision-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    try {
+      const captured = captureAskQuestionDecision({
+        stateDir,
+        ticketId: 'AGE-12',
+        domainId: 'OS',
+        payload: {
+          conversationId: 'conv-dispatch-1',
+          stepIdx: 10,
+          result: 'A1: Q1: Approved item',
+          toolCall: {
+            args: {
+              questions: [
+                {
+                  is_multi_select: true,
+                  options: ['Q1: Approved item', 'Q2: Excluded lossy item'],
+                  question: 'Which items?',
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      let capturedSpawnPrompt = '';
+      const job = dispatchWorkerJob({
+        workerId: 'hydrogen-high-implementer',
+        prompt: 'Implement approved scope for AGE-12.',
+        intent: 'Narrow verified spec implementation on Hydrogen High',
+        requireIntent: true,
+        ticketId: 'AGE-12',
+        domainId: 'OS',
+        decisionIds: [captured.decisionId],
+        workspaceDir: tempRepo,
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_bin, args) => {
+          const promptIdx = args.indexOf('--prompt');
+          capturedSpawnPrompt = promptIdx >= 0 ? args[promptIdx + 1] : '';
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              status: 'SUCCESS',
+              conversation_id: 'conv-worker-dec',
+              num_turns: 1,
+              usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+            }),
+            stderr: '',
+          };
+        },
+      });
+
+      assert.deepEqual(job.decisionIds, [captured.decisionId]);
+      assert.match(capturedSpawnPrompt, /\[OPERATOR_DECISION_CONTRACT decisionId="dec-/);
+      assert.match(capturedSpawnPrompt, /APPROVED:\n- Q1: Approved item/);
+      assert.match(capturedSpawnPrompt, /EXCLUDED \(DO NOT IMPLEMENT\):\n- Q2: Excluded lossy item/);
+      assert.match(capturedSpawnPrompt, /SCOPE_CONFLICT/);
+
+      const persistedJob = JSON.parse(
+        fs.readFileSync(path.join(stateDir, 'jobs', `${job.jobId}.json`), 'utf8')
+      );
+      assert.deepEqual(persistedJob.decisionIds, [captured.decisionId]);
+      const ledger = JSON.parse(fs.readFileSync(path.join(stateDir, 'jobs-ledger.json'), 'utf8'));
+      assert.deepEqual(ledger.jobs[0].decisionIds, [captured.decisionId]);
+
+      // CLI `mise decisions` verification
+      assert.equal(await runCli(['decisions', '--latest', '--repo-root', tempRepo]), 0);
+      assert.equal(await runCli(['decisions', '--id', captured.decisionId, '--repo-root', tempRepo]), 0);
+
+      // Missing decisionId must fail loudly before spawning
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'hydrogen-high-implementer',
+            prompt: 'Should fail',
+            intent: 'Test missing decision rejection',
+            requireIntent: true,
+            decisionIds: ['dec-1796295000-deadbe'],
+            workspaceDir: tempRepo,
+            repoRoot: tempRepo,
+            stateDir,
+            dryRun: true,
+          }),
+        /\[DECISION CONTRACT\]/
+      );
+
+      // Tampered decisionId must fail loudly
+      const recPath = path.join(stateDir, 'decisions', `${captured.decisionId}.json`);
+      const badRec = JSON.parse(fs.readFileSync(recPath, 'utf8'));
+      badRec.ticketId = 'AGE-999';
+      fs.writeFileSync(recPath, JSON.stringify(badRec, null, 2), 'utf8');
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'hydrogen-high-implementer',
+            prompt: 'Should fail on tamper',
+            intent: 'Test tampered decision rejection',
+            requireIntent: true,
+            decisionIds: [captured.decisionId],
+            workspaceDir: tempRepo,
+            repoRoot: tempRepo,
+            stateDir,
+            dryRun: true,
+          }),
+        /SHA-256 verification failed/
+      );
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('infers domainId from --cwd matching DOMAIN_REGISTRY and .state/projects.json localPath', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-cwd-infer-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const sandboxPath = 'C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab';
+    saveProjectOverride(stateDir, 'GAME', { localPath: sandboxPath, workflowLane: 'DISCOVERY' });
+
+    try {
+      assert.equal(inferDomainFromPath(DOMAIN_REGISTRY.EXP.localPath, { stateDir }), 'EXP');
+      assert.equal(inferDomainFromPath(path.join(DOMAIN_REGISTRY.EXP.localPath, 'src', 'app'), { stateDir }), 'EXP');
+      assert.equal(inferDomainFromPath(sandboxPath, { stateDir }), 'GAME');
+      assert.equal(inferDomainFromPath(tempRepo, { stateDir }), 'OS');
+
+      const expJob = dispatchWorkerJob({
+        workerId: 'hydrogen-high-implementer',
+        prompt: 'Check EXP inference',
+        intent: 'Test EXP cwd inference',
+        requireIntent: true,
+        workspaceDir: DOMAIN_REGISTRY.EXP.localPath,
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+      assert.equal(expJob.domainId, 'EXP');
+
+      const gameJob = dispatchWorkerJob({
+        workerId: 'hydrogen-high-implementer',
+        prompt: 'Check GAME inference',
+        intent: 'Test GAME projects.json cwd inference',
+        requireIntent: true,
+        workspaceDir: sandboxPath,
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+      assert.equal(gameJob.domainId, 'GAME');
+
+      // Explicit --domain overrides inferred cwd
+      const explicitCode = await runCli([
+        'dispatch',
+        '--worker',
+        'hydrogen-high-implementer',
+        '--intent',
+        'Test explicit domain flag',
+        '--domain',
+        'BIZ',
+        '--cwd',
+        DOMAIN_REGISTRY.EXP.localPath,
+        '--prompt',
+        'Check explicit override',
+        '--dry-run',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(explicitCode, 0);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('AGE-12 Production Hooks: mise-policy-guard.js & mise-decision-capture.js', () => {
+  const globalScriptsDir = path.join(os.homedir(), '.gemini', 'config', 'scripts');
+  const policyGuardScript = path.join(globalScriptsDir, 'mise-policy-guard.js');
+  const decisionCaptureScript = path.join(globalScriptsDir, 'mise-decision-capture.js');
+
+  function runHook(scriptPath, inputObjOrRaw, extraEnv = {}) {
+    const input = typeof inputObjOrRaw === 'string' ? inputObjOrRaw : JSON.stringify(inputObjOrRaw);
+    return spawnSync(process.execPath, [scriptPath], {
+      input,
+      encoding: 'utf8',
+      env: { ...process.env, ...extraEnv },
+      timeout: 5000,
+    });
+  }
+
+  it('mise-policy-guard.js enforces force_ask on protected commands & policy-lock.json writes and allows normal calls', () => {
+    const forceAskPayloads = [
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs policy approve --decision dec-1' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'agy plugin disable linear' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'agy.exe plugin enable foo' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models pin --worker sous --effort medium' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models chain --role depth --models a,b' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs models remove --role flash --model gemini-4-hydrogen' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'Set-Content config/policy-lock.json "{}"' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'echo {} > config/policy-lock.json' } } },
+      { toolCall: { name: 'write_file', args: { Path: 'C:\\Users\\marve\\.antigravity\\projects\\personal-os\\config\\policy-lock.json' } } },
+      { toolCall: { name: 'edit_file', args: { Path: 'config/policy-lock.json' } } },
+    ];
+
+    for (const payload of forceAskPayloads) {
+      const res = runHook(policyGuardScript, payload);
+      assert.equal(res.status, 0, `Hook failed: ${res.stderr}`);
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.decision, 'force_ask', `Expected force_ask for ${JSON.stringify(payload)}, got ${res.stdout}`);
+    }
+
+    const allowPayloads = [
+      { toolCall: { name: 'run_command', args: { CommandLine: 'node bin/mise.mjs policy check' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'git status --short' } } },
+      { toolCall: { name: 'run_command', args: { CommandLine: 'Get-Content config/policy-lock.json' } } },
+      { toolCall: { name: 'write_file', args: { Path: 'C:/Users/marve/.antigravity/projects/personal-os/src/engine/job-dispatcher.mjs' } } },
+      '{malformed-json',
+    ];
+
+    for (const payload of allowPayloads) {
+      const res = runHook(policyGuardScript, payload);
+      assert.equal(res.status, 0);
+      const parsed = JSON.parse(res.stdout);
+      assert.equal(parsed.decision, 'allow', `Expected allow for ${JSON.stringify(payload)}, got ${res.stdout}`);
+    }
+  });
+
+  it('mise-decision-capture.js captures Phase 0 ask_question payload via stdin and fails open on malformed input', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-hook-capture-'));
+    const tempStateDir = path.join(tempDir, '.state');
+
+    try {
+      const transcriptPath = path.join(tempDir, 'transcript_full.jsonl');
+      fs.writeFileSync(
+        transcriptPath,
+        `${JSON.stringify({
+          step_index: 2,
+          content: 'Created At: 2026-12-03T18:15:20+08:00\nA1: (Recommended) Option 1 lossless',
+        })}\n`,
+        'utf8'
+      );
+
+      const hookPayload = {
+        conversationId: 'd2358163-a326-421a-a211-71c97fccd9f0',
+        hookEventName: 'PostToolUse',
+        stepIdx: 2,
+        toolCall: {
+          name: 'ask_question',
+          args: {
+            questions: [
+              {
+                is_multi_select: true,
+                options: ['(Recommended) Option 1 lossless', 'Option 2 lossy'],
+                question: 'Phase 0 ask_question smoke test: choose any combination of dummy options.',
+              },
+            ],
+          },
+        },
+        transcriptPath,
+      };
+
+      const res = runHook(decisionCaptureScript, hookPayload, { MISE_STATE_DIR: tempStateDir });
+      assert.equal(res.status, 0, `Hook stderr: ${res.stderr}`);
+
+      const decisions = listDecisionRecords({ stateDir: tempStateDir });
+      assert.equal(decisions.length, 1);
+      const verified = verifyDecisionRecord({
+        stateDir: tempStateDir,
+        decisionId: decisions[0].decisionId,
+      });
+      assert.equal(verified.valid, true);
+      assert.deepEqual(verified.record.items[0].selected, ['(Recommended) Option 1 lossless']);
+      assert.deepEqual(verified.record.items[0].excluded, ['Option 2 lossy']);
+
+      // Fail-open exit 0 on malformed JSON
+      const badRes = runHook(decisionCaptureScript, '{not-json', { MISE_STATE_DIR: tempStateDir });
+      assert.equal(badRes.status, 0);
+    } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });

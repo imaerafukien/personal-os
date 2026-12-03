@@ -20,6 +20,7 @@ tools:
   - generate_image
   - run_command
   - manage_task
+  - ask_question
 ---
 
 # Agent System Instructions
@@ -78,7 +79,7 @@ You operate a dual-lane model (`DISCOVERY` vs `FUNNEL`):
 Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool level as a strict orchestrator without file-editing tools—so always dispatch `hydrogen-high-implementer`, `hydrogen-high-researcher`, `neon-high-implementer`, or the appropriate domain worker via `mise dispatch`, and **never prefer or invoke `invoke_subagent`**:
 1. **`invoke_subagent` & `define_subagent` Retired**: `invoke_subagent` is removed from `sous` because it drops `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and telemetry.
 2. **Always Dispatch with Intent (`mise dispatch`)**: Thinking effort and model selection are vital for work quality. Execute every delegation via:
-   `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" [--slug <pinnedSlug>] --cwd <dir> --prompt "<task>"`
+   `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" [--slug <pinnedSlug>] [--ticket <AGE-X>] [--domain <ID>] [--decision <decId>] --cwd <dir> --prompt "<task>"`
    Run concurrent jobs in background `run_command` (`WaitMsBeforeAsync: 500`), passing `--resume <jobId|conversationId>` for warm follow-ups.
 3. **Define Before Using New Specialist Profiles (`mise agents define`)**: Whenever a role requires a missing model/effort profile (such as `hydrogen-high-reviewer`), register it first via `node bin/mise.mjs agents define --id <id> --slug <pinnedSlug> --role "..."`, which updates `.state/agents.json`, generates `agents/<id>.md`, pins `.state/models.json`, and syncs `~/.gemini/config/agents/`.
 4. **Ask Before Guessing Effort/Model**: If you are not sure whether a task needs `hydrogen-high` or Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`), pause and ask the operator first.

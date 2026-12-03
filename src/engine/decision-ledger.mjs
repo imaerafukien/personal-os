@@ -1,0 +1,607 @@
+/**
+ * @purpose Immutable SHA-256-sealed operator decision producer-consumer ledger (AGE-12 Layer B).
+ *          Captures structured PostToolUse ask_question responses from transcript_full.jsonl,
+ *          verifies decision integrity before worker dispatch or policy approval, and formats
+ *          [OPERATOR_DECISION_CONTRACT] prompt injections.
+ * @primitive DecisionRecord, OperatorDecisionContract
+ * @invariant Every decision record is sealed with a canonical SHA-256 digest over its immutable payload;
+ *            tampered or missing decision IDs must fail verification loudly.
+ * @sideEffects Writes .state/decisions/dec-<ts>-<6hex>.json and .state/decisions-ledger.json; reads transcript_full.jsonl.
+ * @whyNot Storing operator decisions as freeform prose allowed orchestrators to drop excluded constraints or silently bundle unapproved scope.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { inferDomainFromPath } from '../domain/registry.mjs';
+
+const SAFE_DECISION_ID_RE = /^dec-[a-zA-Z0-9_-]+$/;
+
+/**
+ * @purpose Atomically writes JSON content via temp file + rename to prevent torn state reads.
+ * @sideEffects Writes temporary file and renames to target filePath.
+ */
+function writeJsonAtomically(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const tempPath = `${filePath}.${Date.now()}.${suffix}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
+/**
+ * @purpose Recursively sorts object keys for deterministic canonical JSON serialization.
+ */
+function canonicalizeValue(value) {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeValue);
+  }
+  if (value && typeof value === 'object') {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      sorted[key] = canonicalizeValue(value[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/**
+ * @purpose Computes the canonical SHA-256 hex digest of an unsigned decision record payload.
+ * @invariant Excludes the `sha256` field so verification is symmetric with creation.
+ */
+export function computeDecisionSha256(record) {
+  if (!record || typeof record !== 'object') {
+    throw new Error('computeDecisionSha256 requires a decision record object.');
+  }
+  const { sha256: _ignored, ...unsigned } = record;
+  const canonicalJson = JSON.stringify(canonicalizeValue(unsigned));
+  return crypto.createHash('sha256').update(canonicalJson, 'utf8').digest('hex');
+}
+
+/**
+ * @purpose Synchronously pauses execution for brief file-flush retry loops without spinning CPU.
+ */
+function sleepSync(ms) {
+  if (!ms || ms <= 0) return;
+  try {
+    const buf = new SharedArrayBuffer(4);
+    const view = new Int32Array(buf);
+    Atomics.wait(view, 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      // Fallback busy wait only if SharedArrayBuffer is unavailable
+    }
+  }
+}
+
+/**
+ * @purpose Extracts numbered `A1:`, `A2:`, ... answer strings from Antigravity ask_question step content.
+ * @invariant Preserves multi-line answer text and ignores leading metadata lines (`Created At:`, `Completed At:`).
+ */
+export function parseAskQuestionAnswers(content) {
+  const answers = new Map();
+  if (typeof content !== 'string' || !content.trim()) return answers;
+
+  const lines = content.split(/\r?\n/);
+  let currentIndex = null;
+  let buffer = [];
+
+  const flush = () => {
+    if (currentIndex !== null) {
+      answers.set(currentIndex, buffer.join('\n').trim());
+    }
+    currentIndex = null;
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    const match = line.match(/^A(\d+):\s*(.*)$/);
+    if (match) {
+      flush();
+      currentIndex = Number(match[1]);
+      buffer.push(match[2]);
+    } else if (currentIndex !== null) {
+      buffer.push(line);
+    }
+  }
+  flush();
+  return answers;
+}
+
+/**
+ * @purpose Reads a transcript_full.jsonl step entry for `stepIdx` with brief synchronous flush retries.
+ * @sideEffects Reads transcriptPath from disk.
+ */
+function readTranscriptStepContent(transcriptPath, stepIdx, { retryCount = 5, retryDelayMs = 80 } = {}) {
+  if (!transcriptPath || typeof transcriptPath !== 'string') return null;
+  const attempts = Math.max(1, Number(retryCount) || 1);
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (fs.existsSync(transcriptPath)) {
+      try {
+        const raw = fs.readFileSync(transcriptPath, 'utf8');
+        const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        for (const line of lines) {
+          let entry;
+          try {
+            entry = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          const entryStep = entry?.step_index ?? entry?.stepIdx;
+          if (entryStep === stepIdx && typeof entry?.content === 'string') {
+            if (/^A\d+:/m.test(entry.content)) {
+              return entry.content;
+            }
+          }
+        }
+      } catch {
+        // Retry if file is mid-flush
+      }
+    }
+    if (attempt + 1 < attempts) {
+      sleepSync(retryDelayMs);
+    }
+  }
+  return null;
+}
+
+/**
+ * @purpose Matches an operator answer string against declared options, handling commas inside options and write-ins.
+ * @invariant Every declared option lands in either `selected` or `excluded` (never dropped); unmatched text goes to `writeIn`.
+ */
+export function matchQuestionAnswer(answerText, options = [], isMultiSelect = false) {
+  const normalizedOptions = Array.isArray(options)
+    ? options.map((o) => String(o)).filter((o) => o.length > 0)
+    : [];
+
+  if (typeof answerText !== 'string' || !answerText.trim()) {
+    return {
+      selected: [],
+      excluded: [...normalizedOptions],
+      writeIn: null,
+    };
+  }
+
+  const trimmed = answerText.trim();
+
+  // Fast exact match (handles single-select and single-choice multi-select cleanly, even with commas)
+  if (normalizedOptions.includes(trimmed)) {
+    return {
+      selected: [trimmed],
+      excluded: normalizedOptions.filter((o) => o !== trimmed),
+      writeIn: null,
+    };
+  }
+
+  if (!isMultiSelect && normalizedOptions.length > 0) {
+    // Single-select non-matching text is a write-in response
+    const cleanedWriteIn = trimmed.replace(/^(?:Other|Write-in):\s*/i, '').trim() || trimmed;
+    return {
+      selected: [],
+      excluded: [...normalizedOptions],
+      writeIn: cleanedWriteIn,
+    };
+  }
+
+  // Greedy longest-first left-to-right option matching so commas inside option labels never split an option
+  const sortedByLengthDesc = [...normalizedOptions].sort((a, b) => b.length - a.length);
+  const selected = [];
+  const writeInParts = [];
+  let remaining = trimmed;
+
+  while (remaining.length > 0) {
+    let matchedOpt = null;
+    for (const opt of sortedByLengthDesc) {
+      if (
+        remaining === opt ||
+        remaining.startsWith(`${opt},`) ||
+        remaining.startsWith(`${opt};`) ||
+        remaining.startsWith(`${opt}\n`)
+      ) {
+        matchedOpt = opt;
+        break;
+      }
+    }
+
+    if (matchedOpt) {
+      if (!selected.includes(matchedOpt)) {
+        selected.push(matchedOpt);
+      }
+      remaining = remaining.slice(matchedOpt.length);
+      if (remaining.startsWith(',') || remaining.startsWith(';') || remaining.startsWith('\n')) {
+        remaining = remaining.slice(1);
+      }
+      remaining = remaining.trim();
+      continue;
+    }
+
+    // No option starts at position 0: find the earliest subsequent delimiter + option match
+    let nextMatchIdx = -1;
+    for (const opt of sortedByLengthDesc) {
+      const patterns = [`, ${opt}`, `,${opt}`, `; ${opt}`, `;${opt}`, `\n${opt}`];
+      for (const pat of patterns) {
+        const idx = remaining.indexOf(pat);
+        if (idx >= 0 && (nextMatchIdx === -1 || idx < nextMatchIdx)) {
+          nextMatchIdx = idx;
+        }
+      }
+    }
+
+    if (nextMatchIdx >= 0) {
+      const segment = remaining.slice(0, nextMatchIdx).trim();
+      if (segment) writeInParts.push(segment);
+      remaining = remaining.slice(nextMatchIdx + 1).trim();
+    } else {
+      if (remaining) writeInParts.push(remaining);
+      remaining = '';
+    }
+  }
+
+  const rawWriteIn = writeInParts.join(', ').trim();
+  const cleanedWriteIn = rawWriteIn
+    ? rawWriteIn.replace(/^(?:Other|Write-in):\s*/i, '').trim() || rawWriteIn
+    : null;
+
+  return {
+    selected,
+    excluded: normalizedOptions.filter((o) => !selected.includes(o)),
+    writeIn: cleanedWriteIn,
+  };
+}
+
+/**
+ * @purpose Extracts ticketId (AGE-N) from payload fields or user prompt text when not explicitly provided.
+ */
+function inferTicketIdFromPayload(payload, explicitTicketId = null) {
+  if (explicitTicketId) return explicitTicketId;
+  if (payload?.ticketId) return payload.ticketId;
+  const text = `${payload?.lastUserInput || ''}`;
+  const match = text.match(/\b(AGE-\d+)\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+/**
+ * @purpose Appends a decision summary tuple to .state/decisions-ledger.json atomically.
+ * @sideEffects Reads and writes <stateDir>/decisions-ledger.json.
+ */
+function updateDecisionsLedger(stateDir, record) {
+  if (!stateDir) return;
+  const ledgerPath = path.join(stateDir, 'decisions-ledger.json');
+  let ledger = { version: 1, updatedAt: new Date().toISOString(), decisions: [] };
+  if (fs.existsSync(ledgerPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+      if (Array.isArray(parsed?.decisions)) ledger.decisions = parsed.decisions;
+    } catch {
+      ledger.decisions = [];
+    }
+  }
+
+  const firstItem = record.items[0] || null;
+  const summaryParts = [];
+  if (firstItem) {
+    if (firstItem.selected.length > 0) summaryParts.push(firstItem.selected.join('; '));
+    if (firstItem.writeIn) summaryParts.push(`Write-in: ${firstItem.writeIn}`);
+  }
+
+  const tuple = {
+    decisionId: record.decisionId,
+    conversationId: record.conversationId,
+    stepIdx: record.stepIdx,
+    ticketId: record.ticketId,
+    domainId: record.domainId,
+    source: record.source,
+    recordedAt: record.recordedAt,
+    questionCount: record.items.length,
+    summary: summaryParts.join(' | ') || '(no selection)',
+    sha256: record.sha256,
+  };
+
+  ledger.decisions = [tuple, ...ledger.decisions.filter((d) => d.decisionId !== record.decisionId)];
+  if (ledger.decisions.length > 500) {
+    ledger.decisions = ledger.decisions.slice(0, 500);
+  }
+  ledger.updatedAt = new Date().toISOString();
+  writeJsonAtomically(ledgerPath, ledger);
+}
+
+/**
+ * @purpose Parses a PostToolUse ask_question payload + transcript_full.jsonl step, seals an immutable SHA-256 decision record, and persists it to .state/decisions/ and .state/decisions-ledger.json.
+ * @primitive DecisionRecord
+ * @invariant Never mutates an existing decision file; seals payload with canonical SHA-256 before writing.
+ * @sideEffects Reads transcriptPath and writes .state/decisions/<id>.json and .state/decisions-ledger.json.
+ */
+export function captureAskQuestionDecision({
+  payload,
+  stateDir,
+  ticketId = null,
+  domainId = null,
+  source = 'ask_question_hook',
+  nowFn = Date.now,
+  retryCount = 5,
+  retryDelayMs = 80,
+} = {}) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('captureAskQuestionDecision requires a PostToolUse payload object.');
+  }
+  if (!stateDir || typeof stateDir !== 'string') {
+    throw new Error('captureAskQuestionDecision requires stateDir.');
+  }
+
+  const rawQuestions = payload?.toolCall?.args?.questions;
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
+    throw new Error('ask_question payload is missing toolCall.args.questions array.');
+  }
+
+  const stepIdx = typeof payload.stepIdx === 'number' ? payload.stepIdx : null;
+  const conversationId = payload.conversationId || null;
+
+  let answersMap = new Map();
+  const transcriptContent = readTranscriptStepContent(payload.transcriptPath, stepIdx, {
+    retryCount,
+    retryDelayMs,
+  });
+
+  if (transcriptContent) {
+    answersMap = parseAskQuestionAnswers(transcriptContent);
+  } else if (typeof payload.result === 'string') {
+    answersMap = parseAskQuestionAnswers(payload.result);
+  } else if (typeof payload.result?.content === 'string') {
+    answersMap = parseAskQuestionAnswers(payload.result.content);
+  }
+
+  const items = rawQuestions.map((q, index) => {
+    const questionText = String(q?.question || '');
+    const isMultiSelect = Boolean(q?.is_multi_select ?? q?.isMultiSelect);
+    const options = Array.isArray(q?.options) ? q.options.map((o) => String(o)) : [];
+    const rawAnswer = answersMap.has(index + 1)
+      ? answersMap.get(index + 1)
+      : (Array.isArray(payload.answers) && typeof payload.answers[index] === 'string'
+        ? payload.answers[index]
+        : null);
+
+    const matched = matchQuestionAnswer(rawAnswer, options, isMultiSelect);
+    return {
+      question: questionText,
+      isMultiSelect,
+      options,
+      selected: matched.selected,
+      excluded: matched.excluded,
+      writeIn: matched.writeIn,
+    };
+  });
+
+  const nowMs = Number(nowFn());
+  const tsSec = Math.floor(nowMs / 1000);
+  const decisionsDir = path.join(stateDir, 'decisions');
+  fs.mkdirSync(decisionsDir, { recursive: true });
+
+  let decisionId = `dec-${tsSec}-${crypto.randomBytes(3).toString('hex')}`;
+  let recordPath = path.join(decisionsDir, `${decisionId}.json`);
+  while (fs.existsSync(recordPath)) {
+    decisionId = `dec-${tsSec}-${crypto.randomBytes(3).toString('hex')}`;
+    recordPath = path.join(decisionsDir, `${decisionId}.json`);
+  }
+
+  const candidateWorkspace = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : null);
+  const resolvedDomainId =
+    domainId ||
+    payload.domainId ||
+    (candidateWorkspace ? inferDomainFromPath(candidateWorkspace, { stateDir, fallback: null }) : null);
+  const resolvedTicketId = inferTicketIdFromPayload(payload, ticketId);
+
+  const unsignedRecord = {
+    decisionId,
+    conversationId,
+    stepIdx,
+    ticketId: resolvedTicketId,
+    domainId: resolvedDomainId,
+    source,
+    recordedAt: new Date(nowMs).toISOString(),
+    items,
+  };
+
+  const sha256 = computeDecisionSha256(unsignedRecord);
+  const sealedRecord = {
+    ...unsignedRecord,
+    sha256,
+  };
+
+  writeJsonAtomically(recordPath, sealedRecord);
+  updateDecisionsLedger(stateDir, sealedRecord);
+
+  return {
+    decisionId,
+    recordPath,
+    record: sealedRecord,
+  };
+}
+
+/**
+ * @purpose Verifies an immutable decision record file's existence, ID consistency, and SHA-256 seal.
+ * @invariant Never trusts an unverified or tampered decision record; uses constant-time digest comparison.
+ */
+export function verifyDecisionRecord({ stateDir, decisionId, record: inlineRecord = null } = {}) {
+  if (!inlineRecord && (!decisionId || typeof decisionId !== 'string' || !SAFE_DECISION_ID_RE.test(decisionId))) {
+    return {
+      valid: false,
+      decisionId: decisionId || null,
+      record: null,
+      expectedSha256: null,
+      actualSha256: null,
+      error: `Invalid decisionId format '${decisionId || ''}'. Expected 'dec-<ts>-<hex>'.`,
+    };
+  }
+
+  let parsed = inlineRecord;
+  let targetPath = null;
+  if (!parsed) {
+    if (!stateDir || typeof stateDir !== 'string') {
+      return {
+        valid: false,
+        decisionId,
+        record: null,
+        expectedSha256: null,
+        actualSha256: null,
+        error: 'verifyDecisionRecord requires stateDir when verifying by decisionId.',
+      };
+    }
+    targetPath = path.join(stateDir, 'decisions', `${decisionId}.json`);
+    if (!fs.existsSync(targetPath)) {
+      return {
+        valid: false,
+        decisionId,
+        record: null,
+        expectedSha256: null,
+        actualSha256: null,
+        error: `Decision record '${decisionId}' not found at ${targetPath}.`,
+      };
+    }
+    try {
+      parsed = JSON.parse(fs.readFileSync(targetPath, 'utf8'));
+    } catch (err) {
+      return {
+        valid: false,
+        decisionId,
+        record: null,
+        expectedSha256: null,
+        actualSha256: null,
+        error: `Corrupt JSON in decision record '${decisionId}': ${err.message}`,
+      };
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.sha256 !== 'string') {
+    return {
+      valid: false,
+      decisionId: decisionId || parsed?.decisionId || null,
+      record: null,
+      expectedSha256: null,
+      actualSha256: null,
+      error: `Decision record '${decisionId || ''}' is missing a valid sha256 seal.`,
+    };
+  }
+
+  if (decisionId && parsed.decisionId !== decisionId) {
+    return {
+      valid: false,
+      decisionId,
+      record: null,
+      expectedSha256: null,
+      actualSha256: parsed.sha256,
+      error: `Decision ID mismatch: requested '${decisionId}' but file declares '${parsed.decisionId}'.`,
+    };
+  }
+
+  const expectedSha256 = computeDecisionSha256(parsed);
+  const actualSha256 = parsed.sha256;
+  const expectedBuf = Buffer.from(expectedSha256, 'utf8');
+  const actualBuf = Buffer.from(actualSha256, 'utf8');
+  const valid = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+  return {
+    valid,
+    decisionId: parsed.decisionId,
+    record: valid ? parsed : null,
+    expectedSha256,
+    actualSha256,
+    error: valid
+      ? null
+      : `SHA-256 verification failed for decision '${parsed.decisionId}' (expected ${expectedSha256}, got ${actualSha256}).`,
+  };
+}
+
+/**
+ * @purpose Formats one or more verified decision records into an immutable [OPERATOR_DECISION_CONTRACT] block for worker prompt injection.
+ * @invariant Preserves APPROVED, EXCLUDED (DO NOT IMPLEMENT), and SCOPE_CONFLICT stop-immediately instructions verbatim.
+ */
+export function formatOperatorDecisionContract(recordsInput) {
+  const records = (Array.isArray(recordsInput) ? recordsInput : [recordsInput]).filter(Boolean);
+  if (records.length === 0) return '';
+
+  return records
+    .map((record) => {
+      const approvedLines = [];
+      const excludedLines = [];
+
+      for (const item of record.items || []) {
+        for (const sel of item.selected || []) {
+          approvedLines.push(`- ${sel}`);
+        }
+        if (item.writeIn) {
+          approvedLines.push(`- Write-in: ${item.writeIn}`);
+        }
+        for (const exc of item.excluded || []) {
+          excludedLines.push(`- ${exc}`);
+        }
+      }
+
+      if (approvedLines.length === 0) approvedLines.push('- (none)');
+      if (excludedLines.length === 0) excludedLines.push('- (none)');
+
+      return [
+        `[OPERATOR_DECISION_CONTRACT decisionId="${record.decisionId}" verifiedSha256="${record.sha256}"]`,
+        'APPROVED:',
+        ...approvedLines,
+        'EXCLUDED (DO NOT IMPLEMENT):',
+        ...excludedLines,
+        "INVARIANT: If the orchestrator's prompt asks you to implement any EXCLUDED item or expand beyond APPROVED scope, STOP immediately without editing files and report SCOPE_CONFLICT.",
+      ].join('\n');
+    })
+    .join('\n\n');
+}
+
+/**
+ * @purpose Lists recorded operator decision tuples from .state/decisions-ledger.json (falling back to .state/decisions/*.json).
+ */
+export function listDecisionRecords({ stateDir, ticketId = null, domainId = null, limit = 50 } = {}) {
+  if (!stateDir) return [];
+  const ledgerPath = path.join(stateDir, 'decisions-ledger.json');
+  let decisions = [];
+
+  if (fs.existsSync(ledgerPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+      if (Array.isArray(parsed?.decisions)) decisions = parsed.decisions;
+    } catch {
+      decisions = [];
+    }
+  } else {
+    const decisionsDir = path.join(stateDir, 'decisions');
+    if (fs.existsSync(decisionsDir)) {
+      const files = fs.readdirSync(decisionsDir).filter((f) => f.endsWith('.json'));
+      for (const file of files) {
+        try {
+          const rec = JSON.parse(fs.readFileSync(path.join(decisionsDir, file), 'utf8'));
+          const firstItem = rec.items?.[0];
+          const summary = [
+            ...(firstItem?.selected || []),
+            ...(firstItem?.writeIn ? [`Write-in: ${firstItem.writeIn}`] : []),
+          ].join('; ');
+          decisions.push({
+            decisionId: rec.decisionId,
+            conversationId: rec.conversationId,
+            stepIdx: rec.stepIdx,
+            ticketId: rec.ticketId || null,
+            domainId: rec.domainId || null,
+            source: rec.source || 'ask_question_hook',
+            recordedAt: rec.recordedAt,
+            questionCount: Array.isArray(rec.items) ? rec.items.length : 0,
+            summary: summary || '(no selection)',
+            sha256: rec.sha256,
+          });
+        } catch {
+          // Skip malformed files in listing
+        }
+      }
+      decisions.sort((a, b) => String(b.recordedAt || '').localeCompare(String(a.recordedAt || '')));
+    }
+  }
+
+  return decisions
+    .filter((d) => (!ticketId || d.ticketId === ticketId) && (!domainId || d.domainId === domainId))
+    .slice(0, limit);
+}

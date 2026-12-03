@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { readPolicyLock, validatePolicyLock } from '../engine/policy-lock.mjs';
 
 const SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
@@ -205,10 +206,24 @@ export function validateSkillFrontmatter(content, filePath = 'SKILL.md') {
  */
 export function syncAssetsToGlobal({
   repoRoot = process.cwd(),
+  stateDir = path.join(repoRoot, '.state'),
   globalConfigDir = path.join(os.homedir(), '.gemini', 'config'),
   dryRun = false,
   validateSkills = true,
 } = {}) {
+  if (readPolicyLock({ repoRoot })) {
+    const lockCheck = validatePolicyLock({ repoRoot, stateDir });
+    if (!lockCheck.valid) {
+      const diffSummary = lockCheck.diffs
+        .slice(0, 5)
+        .map((d) => `${d.path}: ${JSON.stringify(d.lockedValue)} -> ${JSON.stringify(d.currentValue)}`)
+        .join('; ');
+      throw new Error(
+        `[POLICY LOCK] Refusing sync due to protected policy drift (${lockCheck.diffs.length} diff${lockCheck.diffs.length === 1 ? '' : 's'}): ${diffSummary}. Run 'node bin/mise.mjs policy approve --decision <id>' after operator approval.`
+      );
+    }
+  }
+
   const syncPairs = [];
 
   const agentsDir = path.join(repoRoot, 'agents');

@@ -1,0 +1,365 @@
+{
+  "version": 1,
+  "approvedAt": "2026-12-03T10:26:16.469Z",
+  "approvedByDecisionId": null,
+  "reason": "AGE-12 initial policy lock baseline (all Hydrogen workers high, ask_question on sous)",
+  "workers": {
+    "app-verifier": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "breadth",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [
+        "chrome-devtools-mcp",
+        "firebase-mcp-server"
+      ],
+      "inheritCustomizations": false
+    },
+    "context-enricher": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "breadth",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "flash-implementer": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "flash",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task",
+        "notebook_edit"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "flash-scanner": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "flash",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "hydrogen-high-implementer": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": true,
+      "rolePool": "hydrogen",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task",
+        "notebook_edit"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "hydrogen-high-researcher": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": true,
+      "rolePool": "hydrogen",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "maintainer": {
+      "modelTier": "pro",
+      "pinnedSlug": "claude-opus-5-5-medium",
+      "targetEffort": "medium",
+      "strictPin": false,
+      "rolePool": "maintainer",
+      "modelEfforts": {
+        "gemini-4-hydrogen": "high",
+        "gemini-4-neon": "high"
+      },
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "neon-high-implementer": {
+      "modelTier": "pro",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
+      "strictPin": true,
+      "rolePool": "neon",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task",
+        "notebook_edit"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "outcome-reviewer": {
+      "modelTier": "pro",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "depth",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "retrospect": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "flash",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "self-healer": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "flash",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    },
+    "sous": {
+      "modelTier": "pro",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "orchestrator",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "schedule",
+        "generate_image",
+        "run_command",
+        "manage_task",
+        "ask_question"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [
+        "linear_linear"
+      ],
+      "inheritCustomizations": true
+    },
+    "spec-architect": {
+      "modelTier": "pro",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
+      "strictPin": false,
+      "rolePool": "depth",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false
+    }
+  },
+  "stages": {
+    "STAGE_1_CONTEXT": {
+      "thinkingEffort": "high",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "mustDifferFromStage": null,
+      "requiresExecutiveGateAfter": true
+    },
+    "STAGE_2_SPEC": {
+      "thinkingEffort": "high",
+      "pinnedSlug": "gemini-4-neon-high",
+      "mustDifferFromStage": null,
+      "requiresExecutiveGateAfter": "conditional-on-tradeoffs"
+    },
+    "STAGE_3_IMPLEMENTATION": {
+      "thinkingEffort": "high",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "mustDifferFromStage": null,
+      "requiresExecutiveGateAfter": false
+    },
+    "STAGE_4_REVIEW": {
+      "thinkingEffort": "high",
+      "pinnedSlug": "gemini-4-neon-high",
+      "mustDifferFromStage": "STAGE_3_IMPLEMENTATION",
+      "requiresExecutiveGateAfter": false
+    },
+    "STAGE_5_VERIFICATION": {
+      "thinkingEffort": "high",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "mustDifferFromStage": "STAGE_3_IMPLEMENTATION",
+      "requiresExecutiveGateAfter": false
+    },
+    "STAGE_6_RELEASE": {
+      "thinkingEffort": "high",
+      "pinnedSlug": "gemini-4-neon-high",
+      "mustDifferFromStage": null,
+      "requiresExecutiveGateAfter": true
+    }
+  },
+  "domains": {
+    "BIZ": {
+      "maxAutoLevel": "L3",
+      "workflowLane": "FUNNEL",
+      "userFacing": true,
+      "requiresHumanGateFor": [
+        "product-scope-decisions",
+        "production-merge"
+      ]
+    },
+    "EXP": {
+      "maxAutoLevel": "L3",
+      "workflowLane": "FUNNEL",
+      "userFacing": true,
+      "requiresHumanGateFor": [
+        "product-scope-decisions",
+        "production-merge"
+      ]
+    },
+    "GAME": {
+      "maxAutoLevel": "L3",
+      "workflowLane": "DISCOVERY",
+      "userFacing": true,
+      "requiresHumanGateFor": [
+        "product-scope-decisions",
+        "production-merge"
+      ]
+    },
+    "JOB": {
+      "maxAutoLevel": "L3",
+      "workflowLane": "FUNNEL",
+      "userFacing": false,
+      "requiresHumanGateFor": []
+    }
+  },
+  "pinnedAgentPolicy": {
+    "allowOrchestratorInvokeSubagent": false,
+    "allowRuntimeAdHoc": false,
+    "allowTierOverrideOnInvoke": false,
+    "askOperatorWhenUnsure": true,
+    "enforceStrictPin": true,
+    "requireDispatchIntent": true
+  }
+}

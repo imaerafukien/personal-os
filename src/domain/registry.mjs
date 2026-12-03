@@ -683,6 +683,65 @@ export const LINEAR_BASELINE_ISSUES = Object.freeze([
   }),
 ]);
 
+/**
+ * @purpose Retrieves the static domain configuration for a given domain ID.
+ */
 export function getDomainConfig(domainId) {
   return DOMAIN_REGISTRY[domainId] || null;
+}
+
+/**
+ * @purpose Infers a domain ID (e.g. EXP, GAME, JOB, BIZ) from a filesystem path by matching DOMAIN_REGISTRY and .state/projects.json localPath entries.
+ * @invariant Picks the most specific (longest) matching localPath prefix; falls back cleanly to `fallback` ('OS') when unmatched.
+ */
+export function inferDomainFromPath(
+  targetPath,
+  { stateDir = null, domainRegistry = DOMAIN_REGISTRY, fallback = 'OS' } = {}
+) {
+  if (!targetPath || typeof targetPath !== 'string' || !targetPath.trim()) {
+    return fallback;
+  }
+
+  const normalize = (p) => path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const normalizedTarget = normalize(targetPath);
+
+  let overrides = {};
+  if (stateDir) {
+    const projectsFile = path.join(stateDir, 'projects.json');
+    if (fs.existsSync(projectsFile)) {
+      try {
+        overrides = JSON.parse(fs.readFileSync(projectsFile, 'utf8')) || {};
+      } catch {
+        overrides = {};
+      }
+    }
+  }
+
+  let bestMatch = null;
+  let bestLen = -1;
+
+  const candidateIds = new Set([
+    ...Object.keys(domainRegistry || {}),
+    ...Object.keys(overrides || {}),
+  ]);
+
+  for (const id of candidateIds) {
+    const base = domainRegistry?.[id] || {};
+    const ov = overrides?.[id] || {};
+    const rawLocalPath = ov.localPath || base.localPath;
+    if (!rawLocalPath || typeof rawLocalPath !== 'string') continue;
+
+    const normalizedLocal = normalize(rawLocalPath);
+    if (
+      normalizedTarget === normalizedLocal ||
+      normalizedTarget.startsWith(`${normalizedLocal}/`)
+    ) {
+      if (normalizedLocal.length > bestLen) {
+        bestLen = normalizedLocal.length;
+        bestMatch = id;
+      }
+    }
+  }
+
+  return bestMatch || fallback;
 }
