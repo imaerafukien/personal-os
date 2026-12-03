@@ -1708,7 +1708,13 @@ export async function runCli(args = process.argv.slice(2)) {
       }
 
       try {
-        const result = approvePolicyLock({ repoRoot, stateDir, decisionId, bootstrapLock, reason });
+        const existingLock = readPolicyLock({ repoRoot });
+        if (bootstrapLock && existingLock !== null) {
+          throw new Error(
+            `Cannot use --bootstrap-lock when ${POLICY_LOCK_REL_PATH} already exists; supply a verified --decision <id>.`
+          );
+        }
+        const result = approvePolicyLock({ repoRoot, stateDir, decisionId, reason });
         if (isJson) {
           console.log(JSON.stringify(result, null, 2));
         } else {

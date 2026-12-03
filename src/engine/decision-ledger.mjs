@@ -264,6 +264,16 @@ export function matchQuestionAnswer(answerText, options = [], isMultiSelect = fa
     };
   }
 
+  if (selected.length > 0 && /^(?:Other|Write-in):\s*/i.test(remaining)) {
+    const extractedWriteIn = remaining.replace(/^(?:Other|Write-in):\s*/i, '').trim();
+    return {
+      selected,
+      excluded: normalizedOptions.filter((o) => !selected.includes(o)),
+      writeIn: extractedWriteIn || null,
+      skipped: false,
+    };
+  }
+
   const cleanedWriteIn = trimmed.replace(/^(?:Other|Write-in):\s*/i, '').trim() || trimmed;
   return {
     selected: [],

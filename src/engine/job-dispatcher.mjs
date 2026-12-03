@@ -439,9 +439,15 @@ export function dispatchWorkerJob({
         '--output-format', 'json',
         '--dangerously-skip-permissions',
       ];
+      const spawnEnv = { ...process.env, MISE_HEADLESS_WORKER: '1' };
       const result = spawnFn
-        ? spawnFn('agy.exe', args, { cwd: workspaceDir, timeout: timeoutMs })
-        : spawnSync(process.platform === 'win32' ? 'agy.exe' : 'agy', args, { cwd: workspaceDir, timeout: timeoutMs, encoding: 'utf8' });
+        ? spawnFn('agy.exe', args, { cwd: workspaceDir, timeout: timeoutMs, env: spawnEnv })
+        : spawnSync(process.platform === 'win32' ? 'agy.exe' : 'agy', args, {
+            cwd: workspaceDir,
+            timeout: timeoutMs,
+            encoding: 'utf8',
+            env: spawnEnv,
+          });
 
       const stdoutText = (result && typeof result.stdout === 'string') ? result.stdout : (typeof result === 'string' ? result : '');
       const stderrText = (result && typeof result.stderr === 'string') ? result.stderr : '';

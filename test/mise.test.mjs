@@ -6159,12 +6159,16 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
       fs.writeFileSync(enricherPath, originalEnricher, 'utf8');
       saveModelConfig(stateDir, { workers: { 'context-enricher': { targetEffort: 'medium' } } });
 
-      // P1-3: policy approve on existing lock MUST fail without --decision
+      // P1-3 & P1-3b: policy approve on existing lock MUST fail without --decision (even with --bootstrap-lock)
       assert.throws(
         () => approvePolicyLock({ repoRoot: tempRepo, stateDir, reason: 'Unverified update' }),
         /without a verified --decision/
       );
       assert.equal(await runCli(['policy', 'approve', '--reason', 'Unverified update', '--repo-root', tempRepo]), 1);
+      assert.equal(
+        await runCli(['policy', 'approve', '--bootstrap-lock', '--reason', 'bypass test', '--repo-root', tempRepo]),
+        1
+      );
 
       // With a verified --decision, policy approve succeeds and restores valid state
       const approveDecision = captureAskQuestionDecision({
@@ -6561,6 +6565,19 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
         skipped: false,
       });
 
+      // P2-2: Multi-select + explicit Other:/Write-in: combo preserves selected options and extracts writeIn
+      const comboMatch = matchQuestionAnswer(
+        'Alpha, Beta, Other: skip docs',
+        ['Alpha, Beta', 'Gamma'],
+        true
+      );
+      assert.deepEqual(comboMatch, {
+        selected: ['Alpha, Beta'],
+        excluded: ['Gamma'],
+        writeIn: 'skip docs',
+        skipped: false,
+      });
+
       const skippedCap = captureAskQuestionDecision({
         stateDir,
         payload: {
@@ -6620,6 +6637,7 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       });
 
       let capturedSpawnPrompt = '';
+      let capturedSpawnEnv = null;
       const job = dispatchWorkerJob({
         workerId: 'hydrogen-high-implementer',
         prompt: 'Implement approved scope for AGE-12.',
@@ -6631,9 +6649,10 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
         workspaceDir: tempRepo,
         repoRoot: tempRepo,
         stateDir,
-        spawnFn: (_bin, args) => {
+        spawnFn: (_bin, args, opts) => {
           const promptIdx = args.indexOf('--prompt');
           capturedSpawnPrompt = promptIdx >= 0 ? args[promptIdx + 1] : '';
+          capturedSpawnEnv = opts?.env || null;
           return {
             status: 0,
             stdout: JSON.stringify({
@@ -6646,6 +6665,8 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
           };
         },
       });
+
+      assert.equal(capturedSpawnEnv?.MISE_HEADLESS_WORKER, '1');
 
       assert.deepEqual(job.decisionIds, [captured.decisionId]);
       assert.match(capturedSpawnPrompt, /\[OPERATOR_DECISION_CONTRACT decisionId="dec-/);
@@ -6815,10 +6836,31 @@ describe('AGE-12 Production Hooks: mise-policy-guard.js & mise-decision-capture.
     ];
 
     for (const payload of forceAskPayloads) {
-      const res = runHook(policyGuardScript, payload);
+      // Interactive Desktop (non-headless) returns force_ask
+      const desktopPayload = {
+        ...payload,
+        transcriptPath:
+          'C:/Users/marve/.gemini/antigravity/brain/desktop-session/.system_generated/logs/transcript_full.jsonl',
+      };
+      const res = runHook(policyGuardScript, desktopPayload, { MISE_HEADLESS_WORKER: '' });
       assert.equal(res.status, 0, `Hook failed: ${res.stderr}`);
       const parsed = JSON.parse(res.stdout);
       assert.equal(parsed.decision, 'force_ask', `Expected force_ask for ${JSON.stringify(payload)}, got ${res.stdout}`);
+
+      // P0-3: Headless worker via MISE_HEADLESS_WORKER=1 returns deny
+      const headlessEnvRes = runHook(policyGuardScript, desktopPayload, { MISE_HEADLESS_WORKER: '1' });
+      assert.equal(headlessEnvRes.status, 0);
+      assert.equal(JSON.parse(headlessEnvRes.stdout).decision, 'deny');
+
+      // P0-3: Headless worker via antigravity-cli transcriptPath returns deny even without env var
+      const cliPayload = {
+        ...payload,
+        transcriptPath:
+          'C:/Users/marve/.gemini/antigravity-cli/brain/cli-session/.system_generated/logs/transcript_full.jsonl',
+      };
+      const headlessPathRes = runHook(policyGuardScript, cliPayload, { MISE_HEADLESS_WORKER: '' });
+      assert.equal(headlessPathRes.status, 0);
+      assert.equal(JSON.parse(headlessPathRes.stdout).decision, 'deny');
     }
 
     const allowPayloads = [

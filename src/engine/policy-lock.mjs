@@ -406,7 +406,7 @@ export function validatePolicyLock({
 
 /**
  * @purpose Approves current policy surfaces and writes an updated config/policy-lock.json atomically.
- * @invariant When config/policy-lock.json already exists, requires a verified `decisionId` unless `bootstrapLock: true` is explicitly passed.
+ * @invariant When config/policy-lock.json already exists, strictly requires a verified `decisionId` (--bootstrap-lock cannot overwrite an existing lockfile).
  * @sideEffects Writes <repoRoot>/config/policy-lock.json.
  */
 export function approvePolicyLock({
@@ -414,7 +414,6 @@ export function approvePolicyLock({
   stateDir = path.join(repoRoot, '.state'),
   lockPath = null,
   decisionId = null,
-  bootstrapLock = false,
   reason = '',
   nowFn = Date.now,
   workerRegistry = null,
@@ -425,9 +424,9 @@ export function approvePolicyLock({
   const targetPath = lockPath || path.join(repoRoot, POLICY_LOCK_REL_PATH);
   const previous = readPolicyLock({ repoRoot, lockPath: targetPath });
 
-  if (previous !== null && !decisionId && !bootstrapLock) {
+  if (previous !== null && !decisionId) {
     throw new Error(
-      `Cannot update existing ${POLICY_LOCK_REL_PATH} without a verified --decision <id> (or explicit --bootstrap-lock in interactive operator approval).`
+      `Cannot update existing ${POLICY_LOCK_REL_PATH} without a verified --decision <id> (--bootstrap-lock is only allowed when creating an initial lockfile).`
     );
   }
 
