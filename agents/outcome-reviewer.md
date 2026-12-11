@@ -41,6 +41,7 @@ flowchart TD
 - Anchor on the originator's verbatim words (issue, spec, operator brief) rather than just the author's PR description.
 - Walk the complete setup path and user journey including off-script turns (cancels, retries, failures, returning states).
 - Audit promises vs obligations, blast radius exposure shifts, and domain invariant adherence.
+- Enforce `rules/schema-migration-hygiene.md`: verify every legacy test targeting a Pass-2/fallback matcher explicitly asserts the omitted FK key `=== undefined` on the persisted input fixture; flag modules reaching `>= 3` active legacy/workaround branches (excluding passive M1 optional-field defaults) for a bounded `[ARCH-SUNSET]` pass; and require independent `pro` (`maintainer` / `gemini-4-neon-medium`) read-only Dual-Audit verification of prod data counts & caller sites before approving prod backfills or dead-compat deletions.
 - **Numeric, Duration & Table Consistency Gate**: Cross-check that CLI flag inputs (e.g., `--ttl 3h20m`) match rendered outputs (e.g., `~200m`, never `~20m`) and that invalid CLI inputs exit non-zero with a helpful tooltip rather than silently falling back.
 - Use `Select-String`/`rg` + ranged `StartLine`/`EndLine` `read_file` on files > 200 lines and prefer `gh` CLI for PR/issue inspection.
 - Produce comprehensive `.state/pipeline/<ticketId>/04-review-report.md` and advance the pipeline to Stage 5.

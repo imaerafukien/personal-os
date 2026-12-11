@@ -62,7 +62,20 @@ flowchart TD
 
 ### 8. Legacy Fixture Tests (Mandatory Exit Criterion)
 - **Stage 4 Outcome Review**: Requires at least one automated test per named legacy document shape (omitting all new optional fields) across **Read**, **Edit**, **Delete**, and **Duplicate** paths passing before merge.
+- **Legacy Fallback Fixture Assertion**: Any legacy test targeting a Pass-2 or fallback matcher MUST explicitly assert the omitted FK key `=== undefined` on the persisted input fixture (e.g., `expect(fixture.linkedTransactionId).toBeUndefined()` / `assert.strictEqual(doc.fkField, undefined)`) so tests cannot silently pass through the Pass-1 primary matcher.
 - **Stage 5 App Verification**: Requires live/emulator verification against **mixed legacy + modern seeded fixtures** whenever persisted schemas change.
+
+### 9. 3-Branch Rewrite/Sunset Rule (`[ARCH-SUNSET]`)
+- **Separate Passive M1 Defaults from Active Legacy Logic**:
+  - *Passive `M1` optional-field defaults* (e.g., `doc.optionalField ?? defaultValue` for purely additive fields) are low-risk and do **not** count toward the branch threshold.
+  - *Active multi-path / heuristic legacy logic* (e.g., Pass-2/fallback matchers, divergent legacy state machines, dual-write shims, or era-conditional mutation cascades) **does** count.
+- **Threshold (`>= 3` Active Branches)**: Whenever a module accumulates **`>= 3` active legacy/workaround branches**, stop layering additional compatibility workarounds. Flag the module for a bounded **`[ARCH-SUNSET]`** data-first backfill-and-delete pass or clean module rewrite behind a deep seam.
+
+### 10. Dual-Audit Gate for Prod Backfills & Dead-Compat Deletions
+- Before executing any production backfill script or deleting legacy fallback/compatibility code, require an **independent second-opinion `pro` (`maintainer` / `gemini-4-neon-medium`) read-only verification** of:
+  1. **Production data counts** across every named legacy state (confirming zero remaining legacy docs for dead-compat deletions, or exact enumerated target doc IDs for bounded backfills).
+  2. **Exhaustive caller sites** across web clients, backend services, MCP tools, and tests confirming no live path depends on the deleted fallback or pre-backfill shape.
+- Never run a live prod backfill or remove dead-compat code based on a single-pass audit alone.
 
 ---
 
@@ -70,6 +83,6 @@ flowchart TD
 
 | Funnel Stage | Mandatory Deliverable / Check |
 |---|---|
-| **Stage 2 (`proposal-enrichment`)** | Declare `M1`/`M2`/`M3` + rationale, Named Legacy States table, deterministic R/E/D/Dup fallbacks (zero guess-linking), User-Error Risk Matrix, and Legacy Fixture TDD cases in `02-proposal-spec.md`. |
-| **Stage 4 (`outcome-review`)** | Verify Legacy Fixture tests pass across R/E/D/Dup per named state, audit against runtime guess-linking, attack double-adjustment / silent-omission risks, and confirm mixed-era invariants + rules/indexes. |
+| **Stage 2 (`proposal-enrichment`)** | Declare `M1`/`M2`/`M3` + rationale, Named Legacy States table, deterministic R/E/D/Dup fallbacks (zero guess-linking), User-Error Risk Matrix, Legacy Fixture TDD cases (with explicit `omittedFk === undefined` assertions for Pass-2/fallback tests), active legacy branch count (`>= 3` triggers `[ARCH-SUNSET]`), and Dual-Audit Gate requirement for prod backfills / dead-compat deletions in `02-proposal-spec.md`. |
+| **Stage 4 (`outcome-review`)** | Verify Legacy Fixture tests pass across R/E/D/Dup per named state and explicitly assert omitted FK key `=== undefined` on persisted Pass-2/fallback fixtures; audit against runtime guess-linking; flag modules with `>= 3` active legacy branches for `[ARCH-SUNSET]`; verify Dual-Audit (`maintainer` / `gemini-4-neon-medium`) read-only sign-off for prod backfills or dead-compat deletions; confirm mixed-era invariants + rules/indexes. |
 | **Stage 5 (`app-verification`)** | Seed mixed legacy + modern fixtures and empirically verify Read/Edit/Delete/Duplicate behavior, legacy UI badges/confirmations, data state, and security rules/indexes. |

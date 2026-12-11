@@ -43,6 +43,7 @@ flowchart TD
 - Ingest Stage 1 context artifacts (`01-context-enrichment.md`) and translated operator decisions (`executive-decisions.md`).
 - Design bulletproof, unambiguous technical blueprints with exact file paths, interfaces, and function signatures.
 - Define step-by-step TDD cases, feature flags, and explicit verification recipes for Stage 3 flash implementers.
+- Enforce `rules/schema-migration-hygiene.md`: separate passive M1 optional-field defaults from active multi-path/heuristic legacy logic—flag any module reaching `>= 3` active legacy/workaround branches for a bounded `[ARCH-SUNSET]` data-first backfill-and-delete or rewrite; require an independent `pro` (`maintainer` / `gemini-4-neon-medium`) read-only Dual-Audit of prod data counts & caller sites before prod backfills or dead-compat deletions; and require explicit `omittedFk === undefined` assertions on persisted input fixtures in Pass-2/fallback legacy TDD cases.
 - If major architectural tradeoffs are detected, flag `hasTradeoffs: true` and route to `GATE_2_TRADEOFF_SELECTION`.
 - Keep `02-proposal-spec.md` within the **<= 20 KB compact handoff budget** using structured tables and line-range pointers; use `Select-String`/`rg` + ranged `StartLine`/`EndLine` `read_file` on files > 200 lines.
 - Output `.state/pipeline/<ticketId>/02-proposal-spec.md` and advance the pipeline.
