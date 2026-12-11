@@ -68,3 +68,15 @@ Web/TypeScript prototypes validate combat feel rapidly while targeting future na
 - **Testable Under Hostile Hardware Conditions**: Every transport/timing refactor must include coupled multi-module integration tests simulating both wired (`30ms`) and Bluetooth (`180ms`) latency, `R` restart `runId` epoch filtering, pause/resume hold invariants, and `SUMMARY` modal teardown guards.
 - **Research Feeds Invariants, Tests Enforce Them**: For non-trivial feel/DSP/physics problems, use grounded primary research (`docs/RESEARCH-*.md`) to *name* invariants, then enforce them with executable tests (see §0). Research alone did not prevent `v0.1`/`v0.2`.
 - **Calibrate on the Gameplay Path**: Calibration UI measures through the exact gameplay clock path (`3 · 2 · 1` pre-countdown, zero early visual offset bias, key-repeat guard, live `±5ms` offset nudging).
+
+---
+
+## 4. Generative Video Dormancy & Real-Engine Combat Feel Authority
+
+### High Level Context
+Empirical evaluation of `gemini-omni-1.2-flash` for cel-shaded combat choreography showed that generative video cannot guarantee rigid-body contact physics, recoil impulse, or deterministic hitstop timing across chained action shots.
+
+### Technical Specifics & Domain Invariant
+- **Omni 1.2 Flash Is Dormant for Combat Choreography**: Stage 2 generative video (`gemini-omni-1.2-flash`) in [lookdev-rhythm-video](file:///C:/Users/marve/.antigravity/projects/personal-os/skills/lookdev-rhythm-video/SKILL.md) is **DORMANT** and must not be used for combat motion prototyping until Google video generation reaches Seedance-tier combat physics.
+- **Real Engine Code Over Video Interpolation**: Implement and tune combat feel directly in engine code—deterministic **hitstop**, `TimeScale` slow-mo (preserving the unified `t_heard` musical clock), **FOV punch**, directional **camera shake**, and **audio bus ducking**—combining **ZZZ 5-stage parry feel** with the **Yrelica rhythm core**.
+- **Active 5-Stage Vertical-Slice Pipeline**: Pair real engine slices (`Godot` / `Unity` / custom engine) with **Nano Banana** concept art / character turnarounds, 3D modeling & rigging, sliced level design, **Lyria 3** ADC music (`$10/mo` budget ledger + FFmpeg beat/SFX prototyping), and multimodal reference-video teardowns.
