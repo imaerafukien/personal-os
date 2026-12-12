@@ -26,7 +26,7 @@ In `EXP`, accounts are organized hierarchically: Parent Group Headers (e.g., `Ca
 - Setting `isDefault: true` is strictly forbidden on parent group headers.
 - Only a **leaf account** (an account holding transactions and an actual balance) can be marked as default.
 - If a user triggers a 1-tap voice expense without explicitly selecting an account, the transaction engine resolves the active default leaf account. If an account group header is mistakenly selected or flagged as default, balance rollups and double-entry bookkeeping corrupt account trees.
-- **Rule**: Validation schema and Firestore security rules must enforce `isDefault === false` for any account object with `isGroupHeader: true` or `children.length > 0`.
+- **Rule**: Validation schema and Firestore security rules must enforce `isDefault === false` for any account object with `isGroupHeader: true` or `parentAccountId` adjacency (legacy `children[]` checks were deleted in AGE-60).
 
 ---
 
@@ -135,3 +135,9 @@ In src/pages/Dashboard.tsx, FormulaBar filterQuery is controlled directly from R
 ## Portal Popover Timing During CSS Modal slideUp Animation on autoFocus
 
 When a portal popover (MathNumericInput) positions via getBoundingClientRect() on mount inside an autoFocus modal with a CSS transform animation (e.g. AddTransactionModal.css @keyframes slideUp translateY(16px) over 300ms), t=0ms coordinates reflect the mid-animation transform (~12px lower) until the next value change, scroll, or resize. Listen for animationend on closest('.modal-content, .modal-card') or schedule a post-animation reposition check.
+
+---
+
+## Firestore REST Backfill Scripts: Use `documents:commit` Instead of `PATCH` Query Preconditions
+
+- Firestore REST backfill/admin scripts targeting both the local Firestore Emulator and Production MUST use `POST .../documents:commit` with JSON `writes[].currentDocument` preconditions — never `PATCH ?currentDocument.updateTime=...`, which fails with `400 FAILED_PRECONDITION` on the local Firestore Emulator (proven in AGE-61 S5-1).
