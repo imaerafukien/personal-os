@@ -1,123 +1,134 @@
 # Personal OS (`mise` + `sous`)
 
-A git-backed personal Chief of Staff and station preparation engine integrated with Linear, GitHub, and Antigravity.
+A git-backed multi-agent Chief of Staff, 6-stage delivery pipeline, and self-healing engineering orchestrator built with zero-dependency Node.js ESM and integrated with **Linear**, **GitHub**, **Chrome DevTools**, and **Antigravity**.
+
+> **Live proof of work:** This orchestrator drives day-to-day feature delivery, automated visual PR verification, and architectural maintenance on [`imaerafukien/expense-tracker`](https://github.com/imaerafukien/expense-tracker).
 
 ```mermaid
 flowchart TD
-    User(["Developer / Operator"]) --> MiseCLI["mise CLI\nbin/mise.mjs"]
-    MiseCLI --> AssetSync["Asset Syncer\nSHA-256 to ~/.gemini/config/"]
-    MiseCLI --> Collectors["State Collectors\nGit + GitHub + Linear + Reports"]
+    Operator(["Operator"]) --> MiseCLI["mise CLI (bin/mise.mjs)"]
+    MiseCLI --> Sync["SHA-256 Asset Sync\nagents / skills / rules -> ~/.gemini/config/"]
+    MiseCLI --> Collectors["State Collectors\nGit + GitHub + Linear + Transcripts"]
     Collectors --> Snapshot["Snapshot Engine\n.state/station.json & briefing.md"]
-    Snapshot --> Sous["sous Chief of Staff\nInteractive Antigravity Session"]
-    Sous --> NeonWorker["neon-high-implementer Worker (pro)\nDeep Features & OS Upgrades"]
-    Sous --> FlashWorker["flash-scanner Worker (flash)\nFast Triage & Backlog Hygiene"]
-    Sous --> HealWorker["self-healer Worker (flash)\nFailure Audits & Rule Proposals"]
-    NeonWorker --> Reports[".state/reports/<worker-id>/*.json"]
-    FlashWorker --> Reports
-    HealWorker --> Reports
-    Reports --> Sous
-    Sous -- "Approved" --> Promoter["mise promote\nWrite Asset + Archive + Optional PR"]
+    Snapshot --> Sous["sous (Chief of Staff)\nInteractive Session"]
+
+    Sous --> Funnel["6-Stage Research Funnel\n(mise dispatch / mise pipeline)"]
+    Funnel --> S1["1. context-enricher\n(gemini-4-neon-low)"]
+    S1 --> S2["2. spec-architect\n(gemini-4-neon-high)"]
+    S2 --> S3["3. flash-implementer\n(gemini-4-neon-low · TDD)"]
+    S3 --> S4["4. outcome-reviewer\n(gemini-4-neon-high)"]
+    S4 --> S5["5. app-verifier\n(Chrome DevTools + DB Proof)"]
+    S5 --> Proof["mise publish-proof\nPR Screenshot Gallery"]
+    Proof --> S6["6. neon-high-implementer\n(Release & Merge)"]
+
+    Sous --> Ops["Self-Healing & Maintenance\nretrospect · self-healer · maintainer"]
+    Ops --> Promote["mise report -> mise promote\nGraduate Lessons into Rules & Skills"]
 ```
-
-## User Journey
-
-1. **Station Preparation**: The developer runs `mise` at the start of a work session. The CLI synchronizes workspace rules, agents, and skills to `~/.gemini/config/`, inspects git status across all domain checkouts, pulls open Linear issues, and produces `.state/briefing.md`.
-2. **Interactive Orchestration**: Antigravity launches the `sous` Chief of Staff agent. The agent reviews the briefing, presents pending work, queries live Linear tickets, and triages priorities.
-3. **Delegated Execution**: The `sous` agent dispatches complex coding and OS upgrades to `neon-high-implementer`, narrow specs and rapid prototyping to `hydrogen-high-implementer` / `flash-implementer`, repository triage to `flash-scanner`, and failure analysis to `self-healer`. Workers run in the background.
-4. **Self-Healing Evolution**: When workers detect friction or recurring bugs, they write isolated proposals. The operator reviews pending proposals with `sous` and runs `mise promote` to write the rule or skill and archive the report.
 
 ---
 
-## Domains
+## Key Capabilities
 
-The system manages four operational domains through a frozen registry:
+- **6-Stage Research Funnel (`mise pipeline` + `mise dispatch`):** Structured progression from broad context scoping → technical spec → TDD implementation → multi-axis outcome review → live browser/DB verification → progressive release, with explicit human approval gates.
+- **Automated Visual PR Proof (`mise publish-proof`):** An isolated verifier agent (`app-verifier`) boots the live app in Chrome DevTools across desktop and mobile (`390x844`) viewports, checks zero console errors and persisted database state, and publishes screenshot proof galleries directly onto GitHub PRs before human review.
+- **Pinned Workers & Quota-Aware Model Routing (`mise models` + `mise agents`):** 15 specialized agents with strict model/reasoning-effort pins (`gemini-4-neon-high`, `gemini-4-neon-low`, `gemini-4-hydrogen-high`), live quota probing, cooldown fallbacks, and warm session resumption (`--resume`) with stale-context guards.
+- **Protected Policy Lock & Decision Ledger (`mise policy` + `mise decisions`):** Prevents silent drift in agent definitions, model pools, or tool permissions by requiring sealed operator decision IDs before approving `config/policy-lock.json` diffs.
+- **Self-Healing Retrospective & Lesson Graduation (`mise retrospect` / `promote` / `graduate`):** Mines agent session transcripts for friction and recurring mistakes, turning them into isolated proposals that promote into git-tracked rules, skills, and domain lessons (`lessons/`).
+- **Codebase Maintainability Auditing (`mise maintain`):** Audits module size, semantic `@purpose` docstrings, and deep-module boundaries across managed repositories.
 
-| Domain | Identifier | Linear Project | GitHub Repository | Primary Focus |
+---
+
+## Agent Roster (15 Built-in Workers)
+
+| Worker | Role / Stage | Default Model Pin |
+| :--- | :--- | :--- |
+| `sous` | Interactive Chief of Staff, orchestrator & Browser Subagent coordinator | `gemini-4-neon-high` |
+| `context-enricher` | Stage 1 — Broad context scoping, codebase & docs research | `gemini-4-neon-low` |
+| `spec-architect` | Stage 2 — Proposal enrichment & implementation-ready specs | `gemini-4-neon-high` |
+| `flash-implementer` | Stage 3 — Narrow spec implementation with TDD & upward bounce | `gemini-4-neon-low` |
+| `outcome-reviewer` | Stage 4 — Fresh-eyes multi-axis code & outcome review | `gemini-4-neon-high` |
+| `app-verifier` | Stage 5 — Live Chrome DevTools UI + Firestore/backend verification | `gemini-4-neon-low` |
+| `neon-high-implementer` | Stage 6 — Complex features, OS upgrades & progressive release | `gemini-4-neon-high` |
+| `neon-low-implementer` | Dedicated strict-pinned fast implementer | `gemini-4-neon-low` |
+| `neon-low-researcher` | Dedicated strict-pinned fast researcher | `gemini-4-neon-low` |
+| `hydrogen-high-implementer` | Dedicated strict-pinned Hydrogen implementer | `gemini-4-hydrogen-high` |
+| `hydrogen-high-researcher` | Dedicated strict-pinned Hydrogen researcher | `gemini-4-hydrogen-high` |
+| `maintainer` | Deep-module architecture & anti-spaghetti auditor | `gemini-4-neon-high` |
+| `flash-scanner` | Repository triage, backlog hygiene & receipt scanning | `gemini-4-neon-low` |
+| `self-healer` | Runtime failure audits & guardrail proposals | `gemini-4-neon-low` |
+| `retrospect` | Session transcript mining & OS evolution proposals | `gemini-4-neon-low` |
+
+---
+
+## Managed Domains
+
+Managed via a frozen registry in [`src/domain/registry.mjs`](./src/domain/registry.mjs) and synced with Linear team `AGE`:
+
+| Domain | ID | Linear Project | Repository | Primary Focus |
 | :--- | :--- | :--- | :--- | :--- |
-| Expense Tracker | `EXP` | `P-AGE-1` | `imaerafukien/expense-tracker` | Personal finance, receipt OCR, budget tracking |
-| Game Development | `GAME` | `P-AGE-2` | Game engine repository | Mechanics, procedural systems, graphics |
-| Career | `JOB` | `P-AGE-3` | Career workspace | Resume tuning, portfolio, job applications |
+| Expense Tracker | `EXP` | `P-AGE-1` | [`imaerafukien/expense-tracker`](https://github.com/imaerafukien/expense-tracker) | Production finance PWA, dual-ledger accounting, MCP copilot |
+| Game Development | `GAME` | `P-AGE-2` | `yrelica` | Rhythm combat prototype, feel lab, look-dev tooling |
+| Career | `JOB` | `P-AGE-3` | Career workspace | Portfolio, applications, career workflows |
 | Business | `BIZ` | `P-AGE-4` | Business workspace | Commercial strategy, roadmaps, validation |
 
-Linear team `AGE` (`agentic-akaera`) tracks all domain issues.
+---
+
+## CLI Command Reference (`bin/mise.mjs`)
+
+| Command | Purpose |
+| :--- | :--- |
+| `node bin/mise.mjs` | Sync assets, collect Git/GitHub/Linear/transcript state, render `.state/briefing.md`, and launch `sous` |
+| `node bin/mise.mjs --status` | Deterministic station inspection without launching an interactive session |
+| `node bin/mise.mjs sync` | Idempotent SHA-256 sync of `agents/`, `skills/`, and `rules/` to `~/.gemini/config/` |
+| `node bin/mise.mjs dispatch --worker <id> --intent "..." --prompt "..."` | Dispatch a background worker with enforced model/effort pin, intent logging, and optional `--resume` |
+| `node bin/mise.mjs job --id <jobId> [--verdict PASS\|FAIL]` | Inspect dispatched jobs or record verification verdicts |
+| `node bin/mise.mjs pipeline ...` | Track and advance tickets across the 6-stage Research Funnel |
+| `node bin/mise.mjs publish-proof ...` | Publish Stage 5 verification screenshots to a PR proof branch and comment gallery |
+| `node bin/mise.mjs models` | Inspect worker model resolution, live quota pools, fallback chains, and cooldowns |
+| `node bin/mise.mjs agents check` | Validate all built-in and custom agent definitions against registry & tool policies |
+| `node bin/mise.mjs policy check \| approve` | Detect drift against `config/policy-lock.json` or approve changes with a sealed `--decision <id>` |
+| `node bin/mise.mjs decisions` | Inspect immutable operator decision records in `.state/decisions/` |
+| `node bin/mise.mjs maintain --domain <ID> --json` | Audit repository maintainability, module size budgets, and docstring coverage |
+| `node bin/mise.mjs retrospect` / `dream` | Mine recent session transcripts for friction patterns and replay-based improvements |
+| `node bin/mise.mjs report` / `promote` / `graduate` | Submit isolated worker proposals, promote approved upgrades, and graduate domain lessons |
+| `node bin/mise.mjs onboard` | Discover and register a repository's standards and domain metadata |
 
 ---
 
-## Command Reference
+## Testing & Verification
 
-### `mise`
-Runs full station preparation:
-1. Synchronizes rules, agents, and skills to `~/.gemini/config/`.
-2. Gathers Git, GitHub, Linear, and report statuses.
-3. Writes `.state/station.json` and `.state/briefing.md`.
-4. Launches the interactive `sous` agent.
+Zero external npm runtime dependencies — runs directly on Node.js native test runner:
 
 ```bash
-node bin/mise.mjs
+node --test test/mise.test.mjs
 ```
 
-### `mise --status`
-Performs a deterministic station inspection without launching Antigravity:
-```bash
-node bin/mise.mjs --status
-```
-
-### `mise sync`
-Synchronizes local rules, agents, and skills to `~/.gemini/config/` using SHA-256 hash comparison and atomic renames:
-```bash
-node bin/mise.mjs sync
-```
-
-### `mise report`
-Submits an isolated worker report or self-healing proposal:
-```bash
-node bin/mise.mjs report \
-  --worker <worker-id> \
-  --domain <EXP|GAME|JOB|BIZ> \
-  --kind <rule|skill> \
-  --title "<Title>" \
-  --target "<relative-path>" \
-  --content "<Content>" \
-  --why "<Rationale>"
-```
-
-### `mise promote`
-Promotes an approved worker proposal into a git-tracked file and archives the report:
-```bash
-node bin/mise.mjs promote --id <proposal-id>
-```
+Currently verified at **132 passing tests across 29 suites** covering asset sync, snapshot reduction, model routing & quota cooldowns, worker registry enforcement, policy-lock & decision-ID verification, proof publishing, and maintainability checks.
 
 ---
 
 ## Directory Structure
 
-```
+```text
 personal-os/
-├── AGENTS.md                  # Workspace rules and kitchen architecture definition
-├── README.md                  # System overview, journey, and command reference
+├── AGENTS.md                  # Workspace governance and kitchen architecture
+├── README.md                  # System overview, roster, and CLI reference
 ├── bin/
-│   └── mise.mjs               # Command-line executable
-├── agents/
-│   ├── sous.md                    # Chief of Staff interactive agent
-│   ├── neon-high-implementer.md   # Deep engineering worker (gemini-4-neon-high)
-│   ├── hydrogen-high-implementer.md # Narrow spec & discovery worker (gemini-4-hydrogen-high)
-│   ├── flash-scanner.md           # Rapid triage and scanning worker (flash tier)
-│   └── self-healer.md             # Self-healing and failure audit worker (flash tier)
-├── rules/
-│   └── personal-os-governance.md # Governance standards synced to ~/.gemini/config/
-├── skills/
-│   ├── mise-station/          # Station prep and sync skill
-│   ├── linear-github-flow/    # Ticket-to-PR lifecycle skill
-│   └── self-healing-loop/     # Worker proposal and promotion skill
+│   └── mise.mjs               # Zero-dependency CLI entry point
+├── agents/                    # 15 pinned specialist agent definitions
+├── skills/                    # 15 domain, funnel, and engineering workflow skills
+├── rules/                     # 6 governance, routing, and hygiene rules
+├── lessons/                   # Active and graduated domain lessons (EXP, GAME)
+├── config/
+│   └── policy-lock.json       # Sealed policy lock guarding models, tools & agents
+├── docs/
+│   └── architecture.md        # Architecture and deep-module design notes
 ├── src/
-│   ├── domain/                # Frozen domain registry
-│   ├── sync/                  # Idempotent asset syncer and promoter
-│   ├── collectors/            # Git, GitHub, Linear, and report collectors
-│   └── engine/                # Pure snapshot reducer and briefing renderer
-└── .state/
-    ├── station.json           # Cached station snapshot
-    ├── briefing.md            # Generated session briefing
-    ├── linear-cache.json      # Cached Linear issues
-    ├── reports/               # Isolated worker proposals
-    └── archive/               # Promoted and archived reports
+│   ├── domain/                # Frozen domain, stage, and worker registries
+│   ├── collectors/            # Git, GitHub, Linear, report & transcript collectors
+│   ├── engine/                # Dispatch, model resolver, policy lock, pipeline, proof publisher
+│   └── sync/                  # SHA-256 asset syncer and proposal promoter
+├── test/
+│   └── mise.test.mjs          # 132-test / 29-suite verification suite
+└── .state/                    # Gitignored runtime state (snapshots, briefings, jobs, decisions)
 ```
