@@ -141,3 +141,21 @@ When a portal popover (MathNumericInput) positions via getBoundingClientRect() o
 ## Firestore REST Backfill Scripts: Use `documents:commit` Instead of `PATCH` Query Preconditions
 
 - Firestore REST backfill/admin scripts targeting both the local Firestore Emulator and Production MUST use `POST .../documents:commit` with JSON `writes[].currentDocument` preconditions — never `PATCH ?currentDocument.updateTime=...`, which fails with `400 FAILED_PRECONDITION` on the local Firestore Emulator (proven in AGE-61 S5-1).
+
+---
+
+## Modal-Combobox Interaction Seam Contract (Escape & onCreate Throw)
+
+Every modal mounting shared <Combobox> MUST: (1) bind its document Escape listener with !e.defaultPrevented && !isSubmitting (and any active save/analyze/purge flags) so 1st Escape closes the Combobox listbox via e.preventDefault() and 2nd Escape closes the modal safely without mid-submit dismissal; and (2) throw an Error from onCreate on validation, reserved-category, or Firestore failures (never return undefined after setError), because Combobox treats non-throwing undefined as success and selects the raw formatted label. Pair with source-contract assertions in the feature test suite (AGE-63 P2-1/P2-2, AGE-64 P2-3).
+
+---
+
+## Secondary-Modal Primitive Parity (Combobox & Canonical categorySplits)
+
+Secondary entry modals (e.g., PoolFormModal, PayPoolBillModal, ReceiptScannerModal) MUST reuse shared canonical primitives — hierarchical expense <Combobox> (blank-on-Create default, Parent > Leaf, reserved-category filter) and canonical categorySplits[] with cent-exact reconciliation — rather than local plain-text inputs, legacy flat CategoryPicker pills, or parallel itemizedBreakdown schemas. Any footer preview total MUST derive from the same canonical calculation as the commit payload (AGE-63 #79, AGE-64 #73 P2-2).
+
+---
+
+## Web vs. MCP Analytics GAAP Conservation Parity Gate
+
+Any change to categorySplits or legacy itemizedBreakdown receivable exclusion/reconciliation in web analytics (src/utils/categoryAggregation.ts) MUST be mirrored in mcp-server/src/analytics/engine.ts#getCategoryAmounts() (subtracting receivableTotal from tx.amount before discrepancy reconciliation so skipped friend receivables are never re-added into personal operating spend) and verified with mixed-era (modern categorySplits + legacy L2/L3 itemizedBreakdown + all-receivable) unit tests via npm --prefix mcp-server run test:unit (AGE-64 P1-1).
