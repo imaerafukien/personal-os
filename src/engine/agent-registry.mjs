@@ -1,7 +1,7 @@
 /**
  * @purpose Declarative registry, scaffolding, and integrity validator for pinned subagent workers.
  * @primitive AgentRegistry
- * @invariant Every executable worker must be defined in WORKER_REGISTRY or .state/agents.json, declare a pinned model slug, ship valid agents/<id>.md frontmatter without define_subagent, sync to ~/.gemini/config/, sous must not mount file-editing tools, and ask_question is restricted to interactive sous.
+ * @invariant Every executable worker must be defined in WORKER_REGISTRY or .state/agents.json, declare a pinned model slug, ship valid agents/<id>.md frontmatter without define_subagent, sync to ~/.gemini/config/, sous must not mount file-editing tools, and ask_question/invoke_subagent are restricted to interactive sous (invoke_subagent strictly for Browser Subagent actuation).
  * @sideEffects Reads/writes .state/agents.json, updates .state/models.json worker overrides, writes agents/<id>.md, and invokes syncAssetsToGlobal.
  * @whyNot Creating ephemeral runtime subagents via define_subagent or ad-hoc Model overrides bypasses effort pinning (--effort xhigh) and breaks reproducibility across sessions.
  */
@@ -25,14 +25,13 @@ import { readPolicyLock, validatePolicyLock } from './policy-lock.mjs';
 const VALID_AGENT_ID_RE = /^[a-z][a-z0-9-]{1,63}$/;
 const BANNED_AGENT_TOOLS = Object.freeze([
   'define_subagent',
-  'invoke_subagent',
   'manage_subagents',
   'call_mcp_tool',
   'list_resources',
   'read_resource',
 ]);
 const BANNED_ORCHESTRATOR_TOOLS = Object.freeze(['write_file', 'edit_file', 'notebook_edit']);
-const BANNED_HEADLESS_TOOLS = Object.freeze(['ask_question']);
+const BANNED_HEADLESS_TOOLS = Object.freeze(['ask_question', 'invoke_subagent']);
 const DEFAULT_WORKER_TOOLS = Object.freeze([
   'send_message',
   'view_file',
@@ -490,8 +489,12 @@ export function collectAgentMarkdownErrors(id, content) {
   } else {
     for (const banned of BANNED_HEADLESS_TOOLS) {
       if (declaresTool(banned)) {
+        const restrictionNote =
+          banned === 'ask_question'
+            ? 'interactive ask_question is restricted to sous'
+            : `${banned} is restricted to interactive sous`;
         errors.push(
-          `Agent 'agents/${id}.md' declares banned headless worker tool '${banned}' (interactive ask_question is restricted to sous).`
+          `Agent 'agents/${id}.md' declares banned headless worker tool '${banned}' (${restrictionNote}).`
         );
       }
     }

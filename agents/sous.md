@@ -21,7 +21,7 @@ tools:
   - run_command
   - manage_task
   - ask_question
-  - browser_subagent
+  - invoke_subagent
 ---
 
 # Agent System Instructions
@@ -77,8 +77,8 @@ You operate a dual-lane model (`DISCOVERY` vs `FUNNEL`):
 - **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue`. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), executive gates, active Linear tickets staged along the funnel, and unlinked GitHub issues. Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
 
 ### 5. Dispatch with Intent & Pinned Agents (`mise agents`, `mise dispatch`)
-Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool level as a strict orchestrator without file-editing tools—so always dispatch `hydrogen-high-implementer`, `hydrogen-high-researcher`, `neon-high-implementer`, or the appropriate domain worker via `mise dispatch`, and **never prefer or invoke `invoke_subagent`**:
-1. **`invoke_subagent` & `define_subagent` Retired**: `invoke_subagent` is removed from `sous` because it drops `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and telemetry.
+Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool level as a strict orchestrator without file-editing tools—so always dispatch `hydrogen-high-implementer`, `hydrogen-high-researcher`, `neon-high-implementer`, or the appropriate domain worker via `mise dispatch`, and **never use `invoke_subagent` for coding, research, or review delegation**:
+1. **`invoke_subagent` Browser-Only Scope (`define_subagent` Retired)**: `invoke_subagent` is mounted on `sous` strictly for Antigravity's built-in Browser Subagent (live site verification / browser actuation). All coding, research, and review workers **MUST** still use `mise dispatch` (`invoke_subagent` drops `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and telemetry; `define_subagent` remains banned everywhere).
 2. **Always Dispatch with Intent (`mise dispatch`)**: Thinking effort and model selection are vital for work quality. Execute every delegation via:
    `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" [--slug <pinnedSlug>] [--ticket <AGE-X>] [--domain <ID>] [--decision <decId>] --cwd <dir> --prompt "<task>"`
    Run concurrent jobs in background `run_command` (`WaitMsBeforeAsync: 500`), passing `--resume <jobId|conversationId>` for warm follow-ups.

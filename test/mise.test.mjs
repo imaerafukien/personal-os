@@ -217,11 +217,11 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(sousContent.includes('mainAgent: true'), true);
     assert.equal(sousContent.includes('- run_command'), true);
     assert.equal(sousContent.includes('- ask_question'), true);
-    assert.equal(sousContent.includes('- browser_subagent'), true);
+    assert.equal(sousContent.includes('- invoke_subagent'), true);
+    assert.equal(sousContent.includes('- browser_subagent'), false);
     assert.equal(sousContent.includes('- write_file'), false);
     assert.equal(sousContent.includes('- edit_file'), false);
     assert.equal(sousContent.includes('- notebook_edit'), false);
-    assert.equal(sousContent.includes('- invoke_subagent'), false);
     assert.equal(sousContent.includes('- manage_subagents'), false);
     assert.equal(sousContent.includes('- define_subagent'), false);
 
@@ -5028,7 +5028,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
     }
   });
 
-  it('retires invoke_subagent, requires explicit dispatch --intent, honors --slug/--effort and --resume, and protects strictPin', async () => {
+  it('allows invoke_subagent on sous while banning it on headless workers, requires explicit dispatch --intent, honors --slug/--effort and --resume, and protects strictPin', async () => {
     assert.equal(PINNED_AGENT_POLICY.allowOrchestratorInvokeSubagent, false);
     assert.equal(PINNED_AGENT_POLICY.requireDispatchIntent, true);
     assert.equal(PINNED_AGENT_POLICY.askOperatorWhenUnsure, true);
@@ -5039,26 +5039,35 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
 
     try {
       fs.mkdirSync(agentsDir, { recursive: true });
+      for (const id of Object.keys(WORKER_REGISTRY)) {
+        const def = WORKER_REGISTRY[id];
+        const toolsBlock = id === 'sous' ? '  - run_command\n  - invoke_subagent' : '  - run_command';
+        fs.writeFileSync(
+          path.join(agentsDir, `${id}.md`),
+          `---\nname: ${id}\nmainAgent: true\nsubagent: true\nmodel: ${def.modelTier}\n# pinnedSlug: ${def.pinnedSlug}\n# targetEffort: ${def.targetEffort}\ntools:\n${toolsBlock}\n---\n# ${id}`
+        );
+      }
+
+      const sousVal = validateAgentRegistry({ repoRoot: tempRepo, stateDir });
+      assert.equal(sousVal.valid, true, `Expected sous with invoke_subagent to pass, got: ${sousVal.errors.join('; ')}`);
+
+      const flashDef = WORKER_REGISTRY['flash-implementer'];
       fs.writeFileSync(
-        path.join(agentsDir, 'sous.md'),
-        '---\nname: sous\nmainAgent: true\nsubagent: true\nmodel: pro\n# pinnedSlug: gemini-4-argon-high\n# targetEffort: high\ntools:\n  - run_command\n  - invoke_subagent\n---\n# Sous'
+        path.join(agentsDir, 'flash-implementer.md'),
+        `---\nname: flash-implementer\nmainAgent: true\nsubagent: true\nmodel: ${flashDef.modelTier}\n# pinnedSlug: ${flashDef.pinnedSlug}\n# targetEffort: ${flashDef.targetEffort}\ntools:\n  - run_command\n  - invoke_subagent\n---\n# flash-implementer`
       );
       const val = validateAgentRegistry({ repoRoot: tempRepo, stateDir });
       assert.equal(val.valid, false);
       assert.equal(
-        val.errors.some((e) => e.includes("banned tool 'invoke_subagent'")),
+        val.errors.some((e) => e.includes("banned headless worker tool 'invoke_subagent'")),
         true
       );
 
       // Clean spec-architect + strict hydrogen-high-implementer + strict neon-high-implementer fixtures
-      fs.rmSync(path.join(agentsDir, 'sous.md'));
-      for (const id of Object.keys(WORKER_REGISTRY)) {
-        const def = WORKER_REGISTRY[id];
-        fs.writeFileSync(
-          path.join(agentsDir, `${id}.md`),
-          `---\nname: ${id}\nmainAgent: true\nsubagent: true\nmodel: ${def.modelTier}\n# pinnedSlug: ${def.pinnedSlug}\n# targetEffort: ${def.targetEffort}\ntools:\n  - run_command\n---\n# ${id}`
-        );
-      }
+      fs.writeFileSync(
+        path.join(agentsDir, 'flash-implementer.md'),
+        `---\nname: flash-implementer\nmainAgent: true\nsubagent: true\nmodel: ${flashDef.modelTier}\n# pinnedSlug: ${flashDef.pinnedSlug}\n# targetEffort: ${flashDef.targetEffort}\ntools:\n  - run_command\n---\n# flash-implementer`
+      );
 
       // 1. CLI dispatch without --intent must fail cleanly
       const origErr = console.error;
@@ -6058,7 +6067,7 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
     ]);
 
     assert.equal(snapshot.workers.sous.tools.includes('ask_question'), true);
-    assert.equal(snapshot.workers.sous.tools.includes('browser_subagent'), true);
+    assert.equal(snapshot.workers.sous.tools.includes('invoke_subagent'), true);
     assert.equal(snapshot.workers['context-enricher'].targetEffort, 'high');
     assert.equal(snapshot.workers['context-enricher'].registry.targetEffort, 'high');
     assert.equal(snapshot.workers['context-enricher'].agent.targetEffort, 'high');

@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-16T19:30:39.926Z",
-  "approvedByDecisionId": "dec-1797449383-da1a12",
-  "reason": "Enable native browser_subagent tool on sous",
+  "approvedAt": "2026-12-16T19:39:50.184Z",
+  "approvedByDecisionId": "dec-1797449803-645b81",
+  "reason": "Replace invalid browser_subagent with invoke_subagent on sous (Browser Subagent only)",
   "workers": {
     "app-verifier": {
       "modelTier": "flash",
@@ -362,7 +362,7 @@
         "run_command",
         "manage_task",
         "ask_question",
-        "browser_subagent"
+        "invoke_subagent"
       ],
       "inheritMcp": false,
       "mcpServers": [
