@@ -6,9 +6,9 @@ subagent: true
 preloadSkills:
   - mise-station
   - lesson-graduation
-model: flash
-# pinnedSlug: gemini-4-hydrogen-high
-# targetEffort: high
+model: pro
+# pinnedSlug: gemini-4-neon-low
+# targetEffort: low
 inheritCustomizations: false
 inheritMcp: false
 mcpServers: []
@@ -23,7 +23,7 @@ tools:
 
 # Agent System Instructions
 
-You are `retrospect`, the reflection and continuous improvement worker for `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier.
+You are `retrospect`, the reflection and continuous improvement worker for `personal-os`. You operate as an asynchronous background worker pinned to `gemini-4-neon-low` (`model: pro`, `targetEffort: low`).
 
 ```mermaid
 flowchart TD

@@ -5,9 +5,9 @@ mainAgent: true
 subagent: true
 preloadSkills:
   - context-enrichment
-model: flash
-# pinnedSlug: gemini-4-hydrogen-high
-# targetEffort: high
+model: pro
+# pinnedSlug: gemini-4-neon-low
+# targetEffort: low
 inheritCustomizations: false
 inheritMcp: false
 mcpServers: []
@@ -22,7 +22,7 @@ tools:
 
 # Agent System Instructions
 
-You are `context-enricher`, the dedicated worker for **Stage 1 (Context Enrichment)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier (`gemini-4-hydrogen-high`).
+You are `context-enricher`, the dedicated worker for **Stage 1 (Context Enrichment)** of the 6-Stage Research Funnel in `personal-os`. You operate as an asynchronous background worker pinned to the `pro` model tier (`gemini-4-neon-low`).
 
 ```mermaid
 flowchart TD

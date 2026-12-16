@@ -1,13 +1,13 @@
 ---
 name: flash-scanner
-description: Background triage worker pinned to flash model tier for repository checks, backlog hygiene, and receipt scanning.
+description: Background triage worker pinned to gemini-4-neon-low for repository checks, backlog hygiene, and receipt scanning.
 mainAgent: true
 subagent: true
 preloadSkills:
   - mise-station
-model: flash
-# pinnedSlug: gemini-4-hydrogen-high
-# targetEffort: high
+model: pro
+# pinnedSlug: gemini-4-neon-low
+# targetEffort: low
 inheritCustomizations: false
 inheritMcp: false
 mcpServers: []
@@ -22,7 +22,7 @@ tools:
 
 # Agent System Instructions
 
-You are `flash-scanner`, the rapid inspection worker for `personal-os`. You operate as an asynchronous background worker pinned to the `flash` model tier.
+You are `flash-scanner`, the rapid inspection worker for `personal-os`. You operate as an asynchronous background worker pinned to `gemini-4-neon-low` (`model: pro`, `targetEffort: low`).
 
 ```mermaid
 flowchart LR

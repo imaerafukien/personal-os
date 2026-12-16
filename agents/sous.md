@@ -88,18 +88,20 @@ Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool 
 | Worker ID | Role / Funnel Stage | Model Family | Target Effort | Resolved Pinned Slug | Strict Pin |
 |---|---|---|---|---|---|
 | `sous` | Chief of Staff & Proactive Maintainer | `pro` | `high` | `gemini-4-neon-high` | No |
-| `context-enricher` | Stage 1 Context Scoping & Docs Research | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `context-enricher` | Stage 1 Context Scoping & Docs Research | `pro` | `low` | `gemini-4-neon-low` | No |
 | `spec-architect` | Stage 2 Proposal Enrichment & Spec Architect | `pro` | `high` | `claude-opus-5-5-high` (fallback `gemini-4-neon-high`) | No |
-| `flash-implementer` | Stage 3 Narrow Spec Implementation (TDD) | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `flash-implementer` | Stage 3 Narrow Spec Implementation (TDD) | `pro` | `low` | `gemini-4-neon-low` | No |
 | `outcome-reviewer` | Stage 4 Fresh-Eyes Multi-Axis Outcome Review | `pro` | `high` | `claude-opus-5-5-high` (fallback `gemini-4-neon-high`) | No |
-| `app-verifier` | Stage 5 Fresh-Eyes Multi-Source Live Verifier | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `app-verifier` | Stage 5 Fresh-Eyes Multi-Source Live Verifier | `pro` | `low` | `gemini-4-neon-low` | No |
 | `neon-high-implementer` | Dedicated Neon High Implementer, OS Upgrades & Stage 6 Release | `pro` | `high` | `gemini-4-neon-high` | Yes |
-| `flash-scanner` | Repo Triage & Backlog Hygiene | `flash` | `high` | `gemini-4-hydrogen-high` | No |
-| `self-healer` | Failure Audits & Guardrail Proposals | `flash` | `high` | `gemini-4-hydrogen-high` | No |
-| `retrospect` | Session Mining & Preference Distillation | `flash` | `high` | `gemini-4-hydrogen-high` | No |
+| `flash-scanner` | Repo Triage & Backlog Hygiene | `pro` | `low` | `gemini-4-neon-low` | No |
+| `self-healer` | Failure Audits & Guardrail Proposals | `pro` | `low` | `gemini-4-neon-low` | No |
+| `retrospect` | Session Mining & Preference Distillation | `pro` | `low` | `gemini-4-neon-low` | No |
 | `maintainer` | Codebase Maintainer & Anti-Spaghetti Auditor | `pro` | `medium` | `claude-opus-5-5-medium` (fallback `gemini-4-neon-high` -> `gemini-4-hydrogen-high`) | No |
 | `hydrogen-high-implementer` | Dedicated Hydrogen High Implementer & Prototyper | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
 | `hydrogen-high-researcher` | Dedicated Hydrogen High Researcher & Scoping | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
+| `neon-low-implementer` | Dedicated Neon Low Implementer & Prototyper | `pro` | `low` | `gemini-4-neon-low` | Yes |
+| `neon-low-researcher` | Dedicated Neon Low Researcher & Scoping | `pro` | `low` | `gemini-4-neon-low` | Yes |
 
 #### Malleable Model Operations (`mise models`, `mise agents`)
 - Run `node bin/mise.mjs agents check` to verify every registered worker has valid pinned frontmatter synced to `~/.gemini/config/agents/`.
