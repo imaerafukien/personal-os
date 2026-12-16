@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-03T10:47:06.907Z",
-  "approvedByDecisionId": null,
-  "reason": "AGE-12 Stage 4 schema update (registry+agent, rolePools, domains.OS)",
+  "approvedAt": "2026-12-16T19:30:39.926Z",
+  "approvedByDecisionId": "dec-1797449383-da1a12",
+  "reason": "Enable native browser_subagent tool on sous",
   "workers": {
     "app-verifier": {
       "modelTier": "flash",
@@ -361,7 +361,8 @@
         "generate_image",
         "run_command",
         "manage_task",
-        "ask_question"
+        "ask_question",
+        "browser_subagent"
       ],
       "inheritMcp": false,
       "mcpServers": [

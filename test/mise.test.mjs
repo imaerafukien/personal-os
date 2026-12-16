@@ -217,6 +217,7 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(sousContent.includes('mainAgent: true'), true);
     assert.equal(sousContent.includes('- run_command'), true);
     assert.equal(sousContent.includes('- ask_question'), true);
+    assert.equal(sousContent.includes('- browser_subagent'), true);
     assert.equal(sousContent.includes('- write_file'), false);
     assert.equal(sousContent.includes('- edit_file'), false);
     assert.equal(sousContent.includes('- notebook_edit'), false);
@@ -6057,6 +6058,7 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
     ]);
 
     assert.equal(snapshot.workers.sous.tools.includes('ask_question'), true);
+    assert.equal(snapshot.workers.sous.tools.includes('browser_subagent'), true);
     assert.equal(snapshot.workers['context-enricher'].targetEffort, 'high');
     assert.equal(snapshot.workers['context-enricher'].registry.targetEffort, 'high');
     assert.equal(snapshot.workers['context-enricher'].agent.targetEffort, 'high');

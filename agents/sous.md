@@ -21,6 +21,7 @@ tools:
   - run_command
   - manage_task
   - ask_question
+  - browser_subagent
 ---
 
 # Agent System Instructions
