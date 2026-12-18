@@ -1,8 +1,8 @@
 /**
- * @purpose Validate skill frontmatter invariants and atomically synchronize agents, rules, and skills into ~/.gemini/config/.
- * @invariant Every skills/<name>/SKILL.md file must carry valid YAML frontmatter ('name' and 'description') before any asset is synced to globalConfigDir.
- * @sideEffects Reads repository asset directories and writes changed files atomically via temp-file rename into globalConfigDir.
- * @whyNot Syncing unvalidated SKILL.md fragments to ~/.gemini/config/skills/ breaks Antigravity's skill loader at session startup.
+ * @purpose Validate skill frontmatter and global GEMINI.md invariants, and atomically synchronize agents, rules, skills, and config/global-gemini.md into ~/.gemini/.
+ * @invariant Every skills/<name>/SKILL.md file must carry valid YAML frontmatter ('name' and 'description'), and config/global-gemini.md (when present) must be non-empty before any asset is synced.
+ * @sideEffects Reads repository asset directories and writes changed files atomically via temp-file rename into globalConfigDir and resolved globalGeminiPath.
+ * @whyNot Syncing unvalidated SKILL.md fragments or an empty global GEMINI.md breaks Antigravity's startup loader and Default agent orchestration.
  */
 
 import fs from 'node:fs';
@@ -12,6 +12,39 @@ import os from 'node:os';
 import { readPolicyLock, validatePolicyLock } from '../engine/policy-lock.mjs';
 
 const SKILL_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const DEFAULT_GLOBAL_CONFIG_DIR = path.join(os.homedir(), '.gemini', 'config');
+const DEFAULT_GLOBAL_GEMINI_PATH = path.join(os.homedir(), '.gemini', 'GEMINI.md');
+
+/**
+ * @purpose Canonical repository-relative path for the synced global Antigravity GEMINI.md instructions file.
+ */
+export const GLOBAL_GEMINI_REL_PATH = path.posix.join('config', 'global-gemini.md');
+
+/**
+ * @purpose Resolve the destination file path for config/global-gemini.md while preserving strict test isolation when globalConfigDir is overridden.
+ * @invariant Never writes to ~/.gemini/GEMINI.md when globalConfigDir is overridden to a non-default directory, and never escapes outside a flat temp globalConfigDir into os.tmpdir().
+ * @whyNot Unconditionally targeting ~/.gemini/GEMINI.md or path.dirname(tempGlobalDir) causes unit tests to mutate the operator's live GEMINI.md or pollute os.tmpdir().
+ */
+export function resolveGlobalGeminiPath({
+  globalConfigDir = DEFAULT_GLOBAL_CONFIG_DIR,
+  globalGeminiPath,
+} = {}) {
+  if (globalGeminiPath === null || globalGeminiPath === false) {
+    return null;
+  }
+  if (typeof globalGeminiPath === 'string' && globalGeminiPath.trim()) {
+    return path.resolve(globalGeminiPath.trim());
+  }
+
+  const resolvedConfigDir = path.resolve(globalConfigDir);
+  if (resolvedConfigDir === path.resolve(DEFAULT_GLOBAL_CONFIG_DIR)) {
+    return DEFAULT_GLOBAL_GEMINI_PATH;
+  }
+  if (path.basename(resolvedConfigDir).toLowerCase() === 'config') {
+    return path.join(path.dirname(resolvedConfigDir), 'GEMINI.md');
+  }
+  return path.join(resolvedConfigDir, 'GEMINI.md');
+}
 
 /**
  * @purpose Compute SHA-256 hex digest for idempotent global config asset comparison.
@@ -200,14 +233,15 @@ export function validateSkillFrontmatter(content, filePath = 'SKILL.md') {
 }
 
 /**
- * @purpose Sync repository agents, rules, and skills into globalConfigDir after validating all SKILL.md YAML frontmatter blocks.
- * @invariant Fails loudly before writing any files if any skills/<name>/SKILL.md fails validateSkillFrontmatter.
- * @sideEffects Writes changed files atomically into globalConfigDir when dryRun is false.
+ * @purpose Sync repository agents, rules, skills, and config/global-gemini.md into globalConfigDir and resolved globalGeminiPath after validating all SKILL.md YAML frontmatter blocks.
+ * @invariant Fails loudly before writing any files if any skills/<name>/SKILL.md fails validateSkillFrontmatter or config/global-gemini.md is empty.
+ * @sideEffects Writes changed files atomically into globalConfigDir and resolved globalGeminiPath when dryRun is false.
  */
 export function syncAssetsToGlobal({
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
-  globalConfigDir = path.join(os.homedir(), '.gemini', 'config'),
+  globalConfigDir = DEFAULT_GLOBAL_CONFIG_DIR,
+  globalGeminiPath,
   dryRun = false,
   validateSkills = true,
 } = {}) {
@@ -270,6 +304,22 @@ export function syncAssetsToGlobal({
         relPath,
       });
     }
+  }
+
+  const resolvedGlobalGeminiPath = resolveGlobalGeminiPath({ globalConfigDir, globalGeminiPath });
+  const globalGeminiSourcePath = path.join(repoRoot, 'config', 'global-gemini.md');
+  if (resolvedGlobalGeminiPath && fs.existsSync(globalGeminiSourcePath)) {
+    const rawGlobalGemini = fs.readFileSync(globalGeminiSourcePath, 'utf8');
+    if (!rawGlobalGemini.trim()) {
+      throw new Error(
+        `Invalid global GEMINI.md in ${GLOBAL_GEMINI_REL_PATH}: file is empty.`
+      );
+    }
+    syncPairs.push({
+      sourcePath: globalGeminiSourcePath,
+      targetPath: resolvedGlobalGeminiPath,
+      relPath: GLOBAL_GEMINI_REL_PATH,
+    });
   }
 
   const copiedFiles = [];

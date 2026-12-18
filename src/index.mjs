@@ -63,6 +63,8 @@ import {
   formatMaintainabilityReport,
 } from './engine/maintainer.mjs';
 import {
+  GLOBAL_GEMINI_REL_PATH,
+  resolveGlobalGeminiPath,
   parseYamlFrontmatter,
   syncAssetsToGlobal,
   validateSkillFrontmatter,
@@ -194,6 +196,8 @@ export {
   verifyDecisionRecord,
   formatOperatorDecisionContract,
   listDecisionRecords,
+  GLOBAL_GEMINI_REL_PATH,
+  resolveGlobalGeminiPath,
   parseYamlFrontmatter,
   syncAssetsToGlobal,
   validateSkillFrontmatter,
@@ -288,6 +292,7 @@ export function buildStationSnapshot({
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
   globalConfigDir,
+  globalGeminiPath,
   brainDir,
   dryRun = false,
   autoPromote = true,
@@ -313,6 +318,7 @@ export function buildStationSnapshot({
   const syncResult = syncAssetsToGlobal({
     repoRoot,
     globalConfigDir,
+    globalGeminiPath,
     dryRun,
   });
 

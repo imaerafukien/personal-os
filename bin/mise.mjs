@@ -170,6 +170,8 @@ const VALUE_FLAGS = new Set([
   'resume',
   'conversation',
   'lane',
+  'global-config-dir',
+  'global-gemini-path',
 ]);
 
 export function parseArgs(args) {
@@ -339,7 +341,19 @@ export async function runCli(args = process.argv.slice(2)) {
 
   if (parsed.command === 'sync') {
     const dryRun = Boolean(parsed.flags['dry-run']);
-    const result = syncAssetsToGlobal({ repoRoot, dryRun });
+    const globalConfigDir = parsed.values['global-config-dir']
+      ? path.resolve(parsed.values['global-config-dir'])
+      : undefined;
+    const globalGeminiPath = parsed.values['global-gemini-path']
+      ? path.resolve(parsed.values['global-gemini-path'])
+      : undefined;
+    const result = syncAssetsToGlobal({
+      repoRoot,
+      stateDir,
+      globalConfigDir,
+      globalGeminiPath,
+      dryRun,
+    });
     console.log(
       `Synced ${result.copiedFiles.length} files to global config (${result.unchangedFiles.length} unchanged).`
     );

@@ -7754,3 +7754,132 @@ describe('Bundle 1 & Bundle 2: Self-Healer High Pin, Stage 6 Bug Post-Mortem Tri
     }
   });
 });
+
+describe('Global GEMINI.md Sync & Default Agent sous Migration', () => {
+  it('syncs config/global-gemini.md idempotently with strict test isolation across sibling, flat, explicit, and disabled paths', () => {
+    const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-global-gemini-'));
+    const tempRepo = path.join(tempBase, 'repo');
+    const siblingGlobalConfig = path.join(tempBase, 'home', '.gemini', 'config');
+    const expectedSiblingGemini = path.join(tempBase, 'home', '.gemini', 'GEMINI.md');
+    const flatGlobalConfig = path.join(tempBase, 'flat-global');
+    const explicitGeminiPath = path.join(tempBase, 'custom', 'CUSTOM_GEMINI.md');
+
+    try {
+      fs.mkdirSync(path.join(tempRepo, 'config'), { recursive: true });
+      fs.mkdirSync(path.join(tempRepo, 'rules'), { recursive: true });
+      fs.writeFileSync(path.join(tempRepo, 'rules', 'sample.md'), '# Sample Rule\n', 'utf8');
+      const geminiBody =
+        '# Universal Engineering & Operating Rules\n\n> Scope: Apply only when root main agent.\n';
+      fs.writeFileSync(path.join(tempRepo, 'config', 'global-gemini.md'), geminiBody, 'utf8');
+
+      // 1. Sibling layout (<tempHome>/.gemini/config -> <tempHome>/.gemini/GEMINI.md)
+      const firstRun = syncAssetsToGlobal({
+        repoRoot: tempRepo,
+        globalConfigDir: siblingGlobalConfig,
+        dryRun: false,
+      });
+      assert.equal(firstRun.changed, true);
+      assert.equal(firstRun.copiedFiles.includes('config/global-gemini.md'), true);
+      assert.equal(fs.existsSync(expectedSiblingGemini), true);
+      assert.equal(fs.readFileSync(expectedSiblingGemini, 'utf8'), geminiBody);
+
+      const secondRun = syncAssetsToGlobal({
+        repoRoot: tempRepo,
+        globalConfigDir: siblingGlobalConfig,
+        dryRun: false,
+      });
+      assert.equal(secondRun.changed, false);
+      assert.equal(secondRun.copiedFiles.length, 0);
+      assert.equal(secondRun.unchangedFiles.includes('config/global-gemini.md'), true);
+
+      // 2. Flat temp globalConfigDir (must NOT escape into parent dir!)
+      const flatRun = syncAssetsToGlobal({
+        repoRoot: tempRepo,
+        globalConfigDir: flatGlobalConfig,
+        dryRun: false,
+      });
+      assert.equal(flatRun.copiedFiles.includes('config/global-gemini.md'), true);
+      assert.equal(fs.existsSync(path.join(flatGlobalConfig, 'GEMINI.md')), true);
+      assert.equal(fs.existsSync(path.join(tempBase, 'GEMINI.md')), false);
+
+      // 3. Explicit globalGeminiPath override
+      const explicitRun = syncAssetsToGlobal({
+        repoRoot: tempRepo,
+        globalConfigDir: path.join(tempBase, 'explicit-global'),
+        globalGeminiPath: explicitGeminiPath,
+        dryRun: false,
+      });
+      assert.equal(explicitRun.copiedFiles.includes('config/global-gemini.md'), true);
+      assert.equal(fs.readFileSync(explicitGeminiPath, 'utf8'), geminiBody);
+
+      // 4. Explicitly disabled via globalGeminiPath: null
+      const disabledGlobal = path.join(tempBase, 'disabled-global', 'config');
+      const disabledRun = syncAssetsToGlobal({
+        repoRoot: tempRepo,
+        globalConfigDir: disabledGlobal,
+        globalGeminiPath: null,
+        dryRun: false,
+      });
+      assert.equal(disabledRun.copiedFiles.includes('config/global-gemini.md'), false);
+      assert.equal(fs.existsSync(path.join(tempBase, 'disabled-global', 'GEMINI.md')), false);
+
+      // 5. Rejects empty/whitespace-only config/global-gemini.md before writing any file
+      fs.writeFileSync(path.join(tempRepo, 'config', 'global-gemini.md'), '   \n\t\n', 'utf8');
+      const rejectGlobal = path.join(tempBase, 'reject-global', 'config');
+      assert.throws(
+        () =>
+          syncAssetsToGlobal({
+            repoRoot: tempRepo,
+            globalConfigDir: rejectGlobal,
+            dryRun: false,
+          }),
+        /Invalid global GEMINI\.md/
+      );
+      assert.equal(fs.existsSync(path.join(rejectGlobal, 'rules', 'sample.md')), false);
+    } finally {
+      fs.rmSync(tempBase, { recursive: true, force: true });
+    }
+  });
+
+  it('ships canonical config/global-gemini.md with verbatim universal rules, scope guard, and valid backup /sous skill', () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const globalGeminiSource = path.join(repoRoot, 'config', 'global-gemini.md');
+    const backupSkillPath = path.join(repoRoot, 'skills', 'sous', 'SKILL.md');
+
+    assert.equal(fs.existsSync(globalGeminiSource), true, 'config/global-gemini.md must exist');
+    const content = fs.readFileSync(globalGeminiSource, 'utf8').replace(/\r\n/g, '\n');
+
+    const expectedUniversalPrefix = [
+      '# Universal Engineering & Operating Rules',
+      '',
+      '1. **High-Level First**: Explain User journey -> module -> function -> technical specifics before implementation details, with clickable `file:///` links and Mermaid/ASCII diagrams for multi-step flows.',
+      '2. **Ranged `read_file` Discipline**: On files > 200 lines, run `Select-String` / `rg -n` first and read only the target slice via `StartLine` / `EndLine`.',
+      '3. **Windows PowerShell 5.1**: Use `;` (not `&&`), pass `-Encoding utf8` on file writes, and set `WaitMsBeforeAsync: 10000` on fast commands (`git status`, `npm test`, `npm run check-all`).',
+      '4. **Workspace Boundaries**: Never touch `.env*` secrets or run raw `npx firebase deploy` when a repo deploy script (e.g. `.\\deploy.ps1`) exists; always read `lessons/<DOMAIN>.md` first.',
+    ].join('\n');
+
+    assert.equal(
+      content.startsWith(expectedUniversalPrefix),
+      true,
+      'config/global-gemini.md must start verbatim with the original 4 Universal Engineering & Operating Rules'
+    );
+    assert.equal(
+      content.includes(
+        '> Scope: Apply the Chief of Staff (sous) instructions below ONLY when running as the interactive root main agent. If you are a built-in subagent (browser, research, image-generator) or a dispatched mise worker, ignore this Chief of Staff section and follow your delegated prompt strictly.'
+      ),
+      true,
+      'config/global-gemini.md must include the exact Root-Conversation Scope Guard'
+    );
+    assert.equal(content.includes('TypeName: browser') || content.includes("TypeName: 'browser'"), true);
+    assert.equal(content.includes('manage_subagents'), true);
+    assert.equal(content.includes('mise dispatch'), true);
+    assert.equal(content.includes('gemini-2.5-*'), true);
+    assert.equal(content.includes('gemini-4-neon'), true);
+    assert.equal(content.includes('skip sous'), true);
+
+    assert.equal(fs.existsSync(backupSkillPath), true, 'skills/sous/SKILL.md must exist');
+    const parsedSkill = validateSkillFrontmatter(fs.readFileSync(backupSkillPath, 'utf8'), 'skills/sous/SKILL.md');
+    assert.equal(parsedSkill.valid, true);
+    assert.equal(parsedSkill.name, 'sous');
+  });
+});
