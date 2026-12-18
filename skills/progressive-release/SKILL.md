@@ -5,7 +5,7 @@ description: Stage 6 Research Funnel skill for progressive safe rollout across s
 
 # Progressive Safe Release Protocol (Stage 6)
 
-This skill guides workers through **Stage 6 (Progressive Safe Release)** of the 6-Stage Research Funnel. It is executed by `pro` tier models with `medium` thinking effort to ensure deterministic, zero-downtime deployment guarded by the `L4_PRODUCTION_RELEASE_GATE`.
+This skill guides workers through **Stage 6 (Progressive Safe Release)** of the 6-Stage Research Funnel. It is executed by `pro` tier models (`neon-high-implementer`, `gemini-4-neon-high`) with `high` thinking effort to ensure deterministic, zero-downtime deployment guarded by the `L4_PRODUCTION_RELEASE_GATE`.
 
 ```mermaid
 flowchart TD
@@ -14,7 +14,10 @@ flowchart TD
     Gate --> FlagDeploy["3. Merge to Main (Dark Launch)\n(Gated behind Feature Flag / Shadow Mode)"]
     FlagDeploy --> LiveVerify["4. Live Smoke Verification in Production"]
     LiveVerify --> EnableFlag["5. Flip Feature Flag Live (100% Rollout)"]
-    EnableFlag --> Done["Release Complete (COMPLETED)"]
+    EnableFlag --> Done["Release Complete (COMPLETED / MERGED)"]
+    Done --> BugCheck{"Bug-Fix Ticket?\n(--bug or bug-signal title)"}
+    BugCheck -->|Yes| PostMortem["Auto-Trigger Enforcement-First Post-Mortem\n(self-healer on gemini-4-neon-high)"]
+    BugCheck -->|No| Archive["Archive Funnel Journey"]
 ```
 
 ---
@@ -96,12 +99,20 @@ The worker writes `.state/pipeline/<ticketId>/06-release-checklist.md`:
 
 ---
 
-### 4. Gate Completion Protocol
+### 4. Gate Completion Protocol & Automatic Bug Post-Mortem Trigger
 
-When the release sequence is authorized and live verification succeeds, the worker marks the pipeline finished:
+When the release sequence is authorized and live verification succeeds, the worker marks the pipeline finished (passing `--bug` or `--title "<ticket title>"` for bug-fix tickets):
 
 ```bash
-node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_6_RELEASE --summary "Successfully released to production behind feature flag"
+node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_6_RELEASE [--status MERGED] [--bug] [--title "<Ticket Title>"] --summary "Successfully released to production behind feature flag"
 ```
 
-The manifest transitions to `COMPLETED`, archiving the ticket's research funnel journey.
+The manifest transitions to `COMPLETED` (or `MERGED`), archiving the ticket's research funnel journey.
+
+#### Automatic Enforcement-First Post-Mortem Hook (Bug Tickets)
+Whenever a ticket reaches `STAGE_6_RELEASE` or `MERGED` and represents a user-reported bug fix (flagged via `--bug` or detected from bug-signal heuristics such as `fix`, `bug`, `broken`, `regression`, `ghost`, `locked`, `corruption` in the title, summary, or Stage 1/2 headings), `mise pipeline` automatically stamps:
+- `postMortemRequired: true`
+- `postMortemReason` (explicit `--bug` or matched heuristic tokens)
+- `postMortemHook`: a ready-to-run `node bin/mise.mjs dispatch --worker self-healer ...` command
+
+`sous` checks `manifest.postMortemRequired` at release/closeout and automatically dispatches `self-healer` (`gemini-4-neon-high`) using `manifest.postMortemHook` so root causes are converted into Tier 1–2 structural/automated enforcement gates instead of recurring as sibling bugs.

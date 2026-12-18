@@ -80,6 +80,7 @@ const BOOLEAN_FLAGS = new Set([
   'force-resume',
   'latest',
   'bootstrap-lock',
+  'bug',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -619,6 +620,8 @@ export async function runCli(args = process.argv.slice(2)) {
         stageId: targetStage,
         status: parsed.values.status || 'COMPLETED',
         summary: parsed.values.summary || '',
+        title: parsed.values.title || null,
+        isBug: Boolean(parsed.flags.bug),
         agentId,
         hasTradeoffs: Boolean(parsed.flags.tradeoffs),
         bouncedReason: parsed.values['bounced-reason'] || null,
@@ -630,6 +633,12 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log(
         `Pipeline stage advanced for ticket ${ticketId}. Current stage: ${updated.currentStage} (Awaiting executive decision: ${updated.awaitingExecutiveDecision})`
       );
+      if (updated.postMortemRequired && updated.postMortemHook) {
+        console.log(
+          `[POST-MORTEM REQUIRED] Bug-fix ticket ${ticketId} reached release/closeout (${updated.postMortemReason || 'bug signal'}).`
+        );
+        console.log(`  Recommended hook: ${updated.postMortemHook}`);
+      }
       return 0;
     }
 
@@ -642,6 +651,14 @@ export async function runCli(args = process.argv.slice(2)) {
     console.log(
       `  Completed Stages: ${Object.keys(manifest.stages).join(', ') || 'none'}`
     );
+    if (manifest.postMortemRequired) {
+      console.log(
+        `  Post-Mortem Required: true (${manifest.postMortemReason || 'bug ticket'})`
+      );
+      if (manifest.postMortemHook) {
+        console.log(`  Post-Mortem Hook: ${manifest.postMortemHook}`);
+      }
+    }
     return 0;
   }
 
@@ -1392,6 +1409,7 @@ export async function runCli(args = process.argv.slice(2)) {
 
     const auditResult = auditProjectMaintainability(scanPath, {
       domainId,
+      scanAllTests: Boolean(parsed.flags.all),
     });
     const slicedRoadmap = sliceMaintainabilityTickets(auditResult, {
       projectName: domainId ? (DOMAIN_REGISTRY[domainId]?.name || domainId) : path.basename(projectDir),

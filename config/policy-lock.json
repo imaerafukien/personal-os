@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-16T19:48:23.124Z",
-  "approvedByDecisionId": "dec-1797449926-1acf31",
-  "reason": "Migrate 6 role workers to gemini-4-neon-low and add neon-low-implementer & neon-low-researcher per SotAnalysis curve",
+  "approvedAt": "2026-12-18T12:59:12.202Z",
+  "approvedByDecisionId": "dec-1797598475-155691",
+  "reason": "Bundle 1: Elevate self-healer to gemini-4-neon-high (high) for enforcement-first post-mortems",
   "workers": {
     "app-verifier": {
       "modelTier": "pro",
@@ -378,10 +378,10 @@
     },
     "self-healer": {
       "modelTier": "pro",
-      "pinnedSlug": "gemini-4-neon-low",
-      "targetEffort": "low",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
       "strictPin": false,
-      "rolePool": "flash",
+      "rolePool": "breadth",
       "modelEfforts": null,
       "tools": [
         "send_message",
@@ -398,13 +398,13 @@
       "inheritCustomizations": false,
       "registry": {
         "modelTier": "pro",
-        "pinnedSlug": "gemini-4-neon-low",
-        "targetEffort": "low"
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
       },
       "agent": {
         "modelTier": "pro",
-        "pinnedSlug": "gemini-4-neon-low",
-        "targetEffort": "low"
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
       }
     },
     "sous": {

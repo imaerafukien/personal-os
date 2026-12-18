@@ -54,6 +54,9 @@ import {
   resolveDispatchPlan,
 } from './engine/agent-registry.mjs';
 import {
+  isTestFile,
+  scanArchSunsetBranches,
+  lintLegacyMigrationTestFile,
   countFileLinesAndDocstrings,
   auditProjectMaintainability,
   sliceMaintainabilityTickets,
@@ -103,11 +106,13 @@ import {
   comparePoliciesOnReplay,
 } from './engine/dream-replay.mjs';
 import {
+  BUG_SIGNAL_PATTERN,
   getPipelineManifest,
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
   checkProofPublishingGate,
+  evaluatePostMortemTrigger,
 } from './engine/pipeline.mjs';
 import {
   parseAgyModelsOutput,
@@ -221,11 +226,13 @@ export {
   buildReplayWorldPool,
   evaluatePolicyReplay,
   comparePoliciesOnReplay,
+  BUG_SIGNAL_PATTERN,
   getPipelineManifest,
   advancePipelineStage,
   recordExecutiveDecision,
   listPipelineManifests,
   checkProofPublishingGate,
+  evaluatePostMortemTrigger,
   parseAgyModelsOutput,
   detectAvailableModels,
   resolveBestEffortSlug,
@@ -255,6 +262,9 @@ export {
   WORKER_POOL,
   ROLE_MODEL_POOLS,
   MAINTAINABILITY_RULES,
+  isTestFile,
+  scanArchSunsetBranches,
+  lintLegacyMigrationTestFile,
   countFileLinesAndDocstrings,
   auditProjectMaintainability,
   sliceMaintainabilityTickets,

@@ -46,7 +46,13 @@ The specification must define:
    - **Migration Tier (`M1` / `M2` / `M3`) & Rationale**: Declare `M1` (Lazy Backward Compat), `M2` (M1 + Dry-Run-First Backfill), or `M3` (Read-Only Legacy).
    - **Named Legacy States**: Enumerate every pre-migration vs. post-migration document shape and define additive-only optional fields + deterministic Read/Edit/Delete/Duplicate fallbacks (zero runtime guess-linking).
    - **User-Error Risk Matrix**: Document double-adjustment, silent omission, and UI badge/confirmation mitigations per legacy state, plus mixed-era invariants and security rules/composite indexes.
-   - **Legacy Fixture TDD Cases**: Include at least one failing-first test per named legacy shape (omitting all new optional fields) across Read, Edit, Delete, and Duplicate paths.
+   - **Legacy Fixture TDD Cases**: Include at least one failing-first test per named legacy shape (omitting all new optional fields) across Read, Edit, Delete, and Duplicate paths, with explicit `strictEqual(..., undefined)` / `=== undefined` / `toBeUndefined()` assertions on omitted modern FK keys (§8).
+11. **Entry-Point Parity Matrix & Primitive Evolution Blast-Radius Check**:
+   - Whenever a Stage 2 spec upgrades or introduces a canonical domain primitive (e.g., `ModalDialog`, `Combobox` / `ExpenseCategoryCombobox`, `categorySplits[]`, `transactionDetails`, `RESERVED_NON_OPERATING_CATEGORIES`, `parseLocalDateInput`), audit **all** domain entry surfaces from the repository's Entry-Point Registry (for `EXP`: `AddTransactionModal`, `ReceiptScannerModal`, `EscrowModals`, `InvestmentLogModal`, `DebtFormModals`, and `AiChatDrawer` / MCP staging).
+   - Explicitly declare for every entry surface one of: **(a) Upgraded in this PR**, **(b) Linked Follow-Up Ticket** (with ticket ID/scope), or **(c) N/A with justification**. Never silently leave a sibling surface on a deprecated primitive or parallel schema.
+12. **Cross-Tier Mirror Map (Multi-Tier Repositories)**:
+   - For multi-tier repositories (such as `EXP` Web `src/` vs. Copilot `mcp-server/src/`), whenever a spec modifies accounting, escrow, category, or persistence logic (e.g., `src/utils/categoryAggregation.ts` ↔ `mcp-server/src/analytics/engine.ts`, `src/utils/escrowAccounting.ts` ↔ `mcp-server/src/tools/transactionReversalHelpers.ts`, `src/utils/receiptToSplitsMapper.ts` / `src/firebase/transactions.ts` ↔ `mcp-server/src/tools/index.ts`), include **every paired cross-tier file** in the File Modification Matrix (until consolidated into a shared kernel).
+   - Require a **full-stack Verification Command** in §7 covering all tiers (e.g., for `EXP`: `npm run check-all && npm test && npm --prefix mcp-server run test:unit && npm run build`, or unified `npm run check-all && npm run build` once `npm test` runs both `test:web` and `test:mcp`).
 
 ---
 
@@ -62,11 +68,17 @@ The worker writes `.state/pipeline/<ticketId>/02-proposal-spec.md` structured as
 ## 1. Executive Direction Summary
 - Summary of operator decision and translated technical constraints.
 
-## 2. File Modification Matrix
-| File Path | Action (Create/Modify) | Purpose |
+## 2. File Modification Matrix & Cross-Tier Mirror Map
+| File Path | Action (Create/Modify) | Cross-Tier Pair (if multi-tier) | Purpose |
+|---|---|---|---|
+| `src/modules/investments/service.mjs` | Create | `mcp-server/src/...` (or `N/A`) | Core ROI calculations and dividend schedule |
+| `test/investments.test.mjs` | Create | `mcp-server/test/...` (or `N/A`) | TDD unit test suite |
+
+## 2b. Entry-Point Parity Matrix (Primitive Evolution Blast-Radius Check)
+| Entry Surface | Status (`Upgraded` / `Linked Follow-Up Ticket` / `N/A`) | Justification / Ticket Ref |
 |---|---|---|
-| `src/modules/investments/service.mjs` | Create | Core ROI calculations and dividend schedule |
-| `test/investments.test.mjs` | Create | TDD unit test suite |
+| Primary entry surface | Upgraded | Consumes updated canonical primitive |
+| Sibling entry surface(s) | Linked Follow-Up Ticket / N/A | Exact rationale or follow-up Linear ID |
 
 ## 3. Schema & Data Models
 - Exact data shape (additive optional fields only), Firestore rules/indexes, and validation invariants.
@@ -88,7 +100,7 @@ The worker writes `.state/pipeline/<ticketId>/02-proposal-spec.md` structured as
 - Default: `false` in production, `true` in staging.
 
 ## 7. Verification Command
-- `npm run check-all && npm run build`
+- Full-stack verification (all tiers): e.g., `npm run check-all && npm test && npm --prefix mcp-server run test:unit && npm run build` (plus `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs maintain --domain <DOMAIN> --json`).
 ```
 
 ---

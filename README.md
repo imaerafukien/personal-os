@@ -34,7 +34,7 @@ flowchart TD
 - **Pinned Workers & Quota-Aware Model Routing (`mise models` + `mise agents`):** 15 specialized agents with strict model/reasoning-effort pins (`gemini-4-neon-high`, `gemini-4-neon-low`, `gemini-4-hydrogen-high`), live quota probing, cooldown fallbacks, and warm session resumption (`--resume`) with stale-context guards.
 - **Protected Policy Lock & Decision Ledger (`mise policy` + `mise decisions`):** Prevents silent drift in agent definitions, model pools, or tool permissions by requiring sealed operator decision IDs before approving `config/policy-lock.json` diffs.
 - **Self-Healing Retrospective & Lesson Graduation (`mise retrospect` / `promote` / `graduate`):** Mines agent session transcripts for friction and recurring mistakes, turning them into isolated proposals that promote into git-tracked rules, skills, and domain lessons (`lessons/`).
-- **Codebase Maintainability Auditing (`mise maintain`):** Audits module size, semantic `@purpose` docstrings, and deep-module boundaries across managed repositories.
+- **Codebase Maintainability Auditing (`mise maintain`):** Audits semantic `@purpose` docstrings, deep-module boundaries, `[ARCH-SUNSET]` active legacy branch thresholds (`>= 3`), and Schema Migration §8 legacy test `undefined` assertions across managed repositories.
 
 ---
 
@@ -55,7 +55,7 @@ flowchart TD
 | `hydrogen-high-researcher` | Dedicated strict-pinned Hydrogen researcher | `gemini-4-hydrogen-high` |
 | `maintainer` | Deep-module architecture & anti-spaghetti auditor | `gemini-4-neon-high` |
 | `flash-scanner` | Repository triage, backlog hygiene & receipt scanning | `gemini-4-neon-low` |
-| `self-healer` | Runtime failure audits & guardrail proposals | `gemini-4-neon-low` |
+| `self-healer` | Enforcement-first post-mortems, runtime failure audits & guardrail proposals | `gemini-4-neon-high` |
 | `retrospect` | Session transcript mining & OS evolution proposals | `gemini-4-neon-low` |
 
 ---
@@ -103,7 +103,7 @@ Zero external npm runtime dependencies — runs directly on Node.js native test 
 node --test test/mise.test.mjs
 ```
 
-Currently verified at **132 passing tests across 29 suites** covering asset sync, snapshot reduction, model routing & quota cooldowns, worker registry enforcement, policy-lock & decision-ID verification, proof publishing, and maintainability checks.
+Currently verified at **135 passing tests across 30 suites** covering asset sync, snapshot reduction, model routing & quota cooldowns, worker registry enforcement, policy-lock & decision-ID verification, proof publishing, Stage 6 bug post-mortem triggers, and maintainability governance scanners (`[ARCH-SUNSET]` & Schema Migration §8).
 
 ---
 
@@ -129,6 +129,6 @@ personal-os/
 │   ├── engine/                # Dispatch, model resolver, policy lock, pipeline, proof publisher
 │   └── sync/                  # SHA-256 asset syncer and proposal promoter
 ├── test/
-│   └── mise.test.mjs          # 132-test / 29-suite verification suite
+│   └── mise.test.mjs          # 135-test / 30-suite verification suite
 └── .state/                    # Gitignored runtime state (snapshots, briefings, jobs, decisions)
 ```

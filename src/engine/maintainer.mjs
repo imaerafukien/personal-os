@@ -19,7 +19,269 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { MAINTAINABILITY_RULES } from '../domain/registry.mjs';
+
+const ARCH_SUNSET_COMMENT_RE = /(?:\[ARCH-SUNSET\]|\bpass[\s-]2\b|\blegacy\s+fallback\b)/i;
+const LEGACY_TEST_MARKER_CI_RE = /\b(legacy|itemizedBreakdown|pass[\s-]2)\b/gi;
+const LEGACY_TEST_STATE_CODE_RE = /\b(L[1-4]|P[23])\b/g;
+const EXPLICIT_UNDEFINED_ASSERTION_PATTERNS = Object.freeze([
+  /\bstrictEqual\s*\([^;{}]*?,\s*undefined\s*(?:,|\))/,
+  /===\s*undefined\b|\bundefined\s*===/,
+  /\.toBeUndefined\s*\(\s*\)/,
+]);
+
+/**
+ * @purpose Classifies whether a repository-relative path represents an automated test file.
+ * @invariant Returns true for files inside test/tests/__tests__ directories or ending in .test.* / .spec.*.
+ */
+export function isTestFile(relPath) {
+  if (!relPath || typeof relPath !== 'string') return false;
+  const normalized = relPath.replace(/\\/g, '/');
+  return (
+    /(?:^|\/)(?:test|tests|__tests__)\//i.test(normalized) ||
+    /(?:\.test|\.spec)\.[mc]?[jt]sx?$/i.test(normalized)
+  );
+}
+
+/**
+ * @purpose Extracts the comment portion of a single source line while ignoring comment tokens inside string literals.
+ * @invariant Pure lexical scanner; tracks single, double, and template literal quotes plus backslash escapes.
+ */
+function extractCommentFromLine(line, inBlockComment) {
+  if (inBlockComment) {
+    const closeIdx = line.indexOf('*/');
+    if (closeIdx !== -1) {
+      return { commentText: line.slice(0, closeIdx + 2), nextInBlock: false };
+    }
+    return { commentText: line, nextInBlock: true };
+  }
+
+  let quote = null;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    const next = line[i + 1];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      return { commentText: line.slice(i), nextInBlock: false };
+    }
+
+    if (ch === '/' && next === '*') {
+      const closeIdx = line.indexOf('*/', i + 2);
+      if (closeIdx !== -1) {
+        return { commentText: line.slice(i, closeIdx + 2), nextInBlock: false };
+      }
+      return { commentText: line.slice(i), nextInBlock: true };
+    }
+  }
+
+  return { commentText: '', nextInBlock: false };
+}
+
+/**
+ * @purpose Scans a source file's comments for active legacy branch markers and flags modules reaching the sunset threshold.
+ * @primitive ArchSunsetScanResult (Domain: OS)
+ * @invariant Counts at most one legacy branch per comment line and ignores string literals / code tokens.
+ */
+export function scanArchSunsetBranches(content, options = {}) {
+  const threshold =
+    typeof options.threshold === 'number' && options.threshold > 0 ? options.threshold : 3;
+  const filePath = options.filePath || null;
+
+  if (typeof content !== 'string' || !content) {
+    return {
+      filePath,
+      count: 0,
+      threshold,
+      exceedsThreshold: false,
+      matches: [],
+    };
+  }
+
+  const lines = content.split(/\r?\n/);
+  const matches = [];
+  let inBlockComment = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const { commentText, nextInBlock } = extractCommentFromLine(lines[i], inBlockComment);
+    inBlockComment = nextInBlock;
+    if (!commentText) continue;
+
+    const match = commentText.match(ARCH_SUNSET_COMMENT_RE);
+    if (match) {
+      matches.push({
+        line: i + 1,
+        marker: match[0],
+        text: commentText.trim(),
+      });
+    }
+  }
+
+  return {
+    filePath,
+    count: matches.length,
+    threshold,
+    exceedsThreshold: matches.length >= threshold,
+    matches,
+  };
+}
+
+/**
+ * @purpose Audits a test file containing legacy fixture markers for Schema Migration §8 explicit undefined assertions on omitted modern FK keys.
+ * @primitive MigrationTestLintResult (Domain: OS)
+ * @invariant Passes automatically when no legacy fixture markers appear; when legacy markers appear, requires strictEqual(..., undefined), === undefined, or toBeUndefined().
+ */
+export function lintLegacyMigrationTestFile(content, options = {}) {
+  const filePath = options.filePath || null;
+  if (typeof content !== 'string' || !content) {
+    return {
+      filePath,
+      isLegacyTest: false,
+      matchedMarkers: [],
+      hasExplicitUndefinedAssertion: false,
+      passed: true,
+    };
+  }
+
+  const found = new Set();
+  const ciRe = new RegExp(LEGACY_TEST_MARKER_CI_RE.source, LEGACY_TEST_MARKER_CI_RE.flags);
+  let m = ciRe.exec(content);
+  while (m !== null) {
+    const raw = m[1];
+    if (/^itemizedbreakdown$/i.test(raw)) found.add('itemizedBreakdown');
+    else if (/^pass[\s-]2$/i.test(raw)) found.add('Pass-2');
+    else found.add(raw.toLowerCase());
+    m = ciRe.exec(content);
+  }
+
+  const codeRe = new RegExp(LEGACY_TEST_STATE_CODE_RE.source, LEGACY_TEST_STATE_CODE_RE.flags);
+  m = codeRe.exec(content);
+  while (m !== null) {
+    found.add(m[1]);
+    m = codeRe.exec(content);
+  }
+
+  const matchedMarkers = [...found];
+  if (matchedMarkers.length === 0) {
+    return {
+      filePath,
+      isLegacyTest: false,
+      matchedMarkers: [],
+      hasExplicitUndefinedAssertion: false,
+      passed: true,
+    };
+  }
+
+  const hasExplicitUndefinedAssertion = EXPLICIT_UNDEFINED_ASSERTION_PATTERNS.some((pattern) =>
+    pattern.test(content)
+  );
+
+  return {
+    filePath,
+    isLegacyTest: true,
+    matchedMarkers,
+    hasExplicitUndefinedAssertion,
+    passed: hasExplicitUndefinedAssertion,
+  };
+}
+
+/**
+ * @purpose Discovers modified, untracked, or topic-branch-changed test files in a git repository relative to projectPath.
+ * @sideEffects Executes read-only git status/diff commands in projectPath.
+ */
+function discoverGitModifiedTestFiles(projectPath) {
+  try {
+    const gitRootRaw = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: projectPath,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (!gitRootRaw) {
+      return { available: false, files: [] };
+    }
+
+    const gitRoot = path.resolve(gitRootRaw);
+    const changed = new Set();
+
+    const addGitRelPath = (gitRel) => {
+      if (!gitRel) return;
+      const cleaned = gitRel.trim().replace(/^"(.*)"$/, '$1');
+      if (!cleaned) return;
+      const absPath = path.resolve(gitRoot, cleaned);
+      const relToProject = path.relative(projectPath, absPath).replace(/\\/g, '/');
+      if (!relToProject.startsWith('..') && isTestFile(relToProject)) {
+        changed.add(relToProject);
+      }
+    };
+
+    const statusOut = execFileSync('git', ['status', '--porcelain', '-uall'], {
+      cwd: projectPath,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    for (const line of statusOut.split(/\r?\n/)) {
+      if (line.length < 4) continue;
+      let filePart = line.slice(3).trim();
+      if (filePart.includes(' -> ')) {
+        filePart = filePart.split(' -> ').pop().trim();
+      }
+      addGitRelPath(filePart);
+    }
+
+    try {
+      const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd: projectPath,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (branch && branch !== 'main' && branch !== 'master' && branch !== 'HEAD') {
+        let diffOut = '';
+        try {
+          diffOut = execFileSync('git', ['diff', '--name-only', 'main...HEAD'], {
+            cwd: projectPath,
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'ignore'],
+          });
+        } catch {
+          try {
+            diffOut = execFileSync('git', ['diff', '--name-only', 'master...HEAD'], {
+              cwd: projectPath,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+            });
+          } catch {
+            diffOut = '';
+          }
+        }
+        for (const diffFile of diffOut.split(/\r?\n/)) {
+          addGitRelPath(diffFile);
+        }
+      }
+    } catch {
+      // Ignore branch diff lookup failures
+    }
+
+    return { available: true, files: [...changed] };
+  } catch {
+    return { available: false, files: [] };
+  }
+}
 
 /**
  * @purpose Deterministically counts total lines, executable code lines, comment/docstring
@@ -284,6 +546,14 @@ export function auditProjectMaintainability(projectPath, options = {}) {
 
   const softCapViolations = [];
   const docstringGaps = [];
+  const archSunsetFiles = [];
+  const archSunsetWarnings = [];
+  const migrationTestWarnings = [];
+  const discoveredTestFiles = [];
+  const archSunsetThreshold =
+    typeof options.archSunsetThreshold === 'number' && options.archSunsetThreshold > 0
+      ? options.archSunsetThreshold
+      : 3;
   let totalFiles = 0;
   let totalCodeLines = 0;
   let totalCommentAndDocLines = 0;
@@ -303,10 +573,18 @@ export function auditProjectMaintainability(projectPath, options = {}) {
       totalBlankLines: 0,
       softCapViolations: [],
       docstringGaps: [],
+      archSunsetFiles: [],
+      archSunsetWarnings: [],
+      migrationTestScanMode: options.scanAllTests ? 'all' : 'fallback-all',
+      migrationTestFilesChecked: 0,
+      migrationTestWarnings: [],
       summary: {
         docstringCoveragePercent: 100,
         softCapViolationCount: 0,
         healthyFilesCount: 0,
+        archSunsetFileCount: 0,
+        archSunsetWarningCount: 0,
+        migrationTestWarningCount: 0,
       },
     };
   }
@@ -379,6 +657,35 @@ export function auditProjectMaintainability(projectPath, options = {}) {
     if (!hasViolation && !hasGap) {
       healthyFilesCount++;
     }
+
+    if (isTestFile(relPath)) {
+      discoveredTestFiles.push({ relPath, content });
+    } else {
+      const sunsetScan = scanArchSunsetBranches(content, {
+        filePath: relPath,
+        threshold: archSunsetThreshold,
+      });
+      if (sunsetScan.count > 0) {
+        archSunsetFiles.push({
+          filePath: relPath,
+          count: sunsetScan.count,
+          threshold: sunsetScan.threshold,
+          exceedsThreshold: sunsetScan.exceedsThreshold,
+          matches: sunsetScan.matches,
+        });
+      }
+      if (sunsetScan.exceedsThreshold) {
+        archSunsetWarnings.push({
+          code: 'ARCH_SUNSET_THRESHOLD',
+          severity: 'warning',
+          filePath: relPath,
+          legacyBranchCount: sunsetScan.count,
+          threshold: sunsetScan.threshold,
+          lines: sunsetScan.matches.map((m) => m.line),
+          message: `[ARCH-SUNSET] ${relPath} has ${sunsetScan.count} active legacy fallback branches (threshold: >= ${sunsetScan.threshold}). Schedule a Dual-Audit sunset pass before adding more compatibility paths.`,
+        });
+      }
+    }
   }
 
   function walk(currentDir) {
@@ -405,6 +712,46 @@ export function auditProjectMaintainability(projectPath, options = {}) {
 
   walk(projectPath);
 
+  let migrationTestScanMode = 'fallback-all';
+  let testFilesToLint = discoveredTestFiles;
+
+  if (options.scanAllTests) {
+    migrationTestScanMode = 'all';
+    testFilesToLint = discoveredTestFiles;
+  } else if (Array.isArray(options.changedFiles)) {
+    migrationTestScanMode = 'changed-files';
+    const normalizedSet = new Set(
+      options.changedFiles.map((f) => String(f).replace(/\\/g, '/').replace(/^\.\//, ''))
+    );
+    testFilesToLint = discoveredTestFiles.filter((t) => normalizedSet.has(t.relPath));
+  } else {
+    const gitTarget = fs.statSync(projectPath).isDirectory()
+      ? projectPath
+      : path.dirname(projectPath);
+    const gitMod = discoverGitModifiedTestFiles(gitTarget);
+    if (gitMod.available) {
+      migrationTestScanMode = 'git-diff';
+      const modSet = new Set(gitMod.files);
+      testFilesToLint = discoveredTestFiles.filter((t) => modSet.has(t.relPath));
+    } else {
+      migrationTestScanMode = 'fallback-all';
+      testFilesToLint = discoveredTestFiles;
+    }
+  }
+
+  for (const testEntry of testFilesToLint) {
+    const lint = lintLegacyMigrationTestFile(testEntry.content, { filePath: testEntry.relPath });
+    if (lint.isLegacyTest && !lint.passed) {
+      migrationTestWarnings.push({
+        code: 'MIGRATION_TEST_MISSING_UNDEFINED_ASSERTION',
+        severity: 'warning',
+        filePath: testEntry.relPath,
+        matchedMarkers: lint.matchedMarkers,
+        message: `[SCHEMA MIGRATION §8] ${testEntry.relPath} references legacy fixture markers (${lint.matchedMarkers.join(', ')}) but lacks an explicit undefined assertion (strictEqual(..., undefined), === undefined, or toBeUndefined()) for omitted modern FK keys.`,
+      });
+    }
+  }
+
   const docstringCoveragePercent =
     totalSymbolsAll > 0
       ? Number(((documentedSymbolsAll / totalSymbolsAll) * 100).toFixed(1))
@@ -422,10 +769,18 @@ export function auditProjectMaintainability(projectPath, options = {}) {
     totalBlankLines,
     softCapViolations,
     docstringGaps,
+    archSunsetFiles,
+    archSunsetWarnings,
+    migrationTestScanMode,
+    migrationTestFilesChecked: testFilesToLint.length,
+    migrationTestWarnings,
     summary: {
       docstringCoveragePercent,
       softCapViolationCount: softCapViolations.length,
       healthyFilesCount,
+      archSunsetFileCount: archSunsetFiles.length,
+      archSunsetWarningCount: archSunsetWarnings.length,
+      migrationTestWarningCount: migrationTestWarnings.length,
     },
   };
 }
@@ -544,7 +899,37 @@ export function formatMaintainabilityReport(auditResult, slicedRoadmap = null) {
   lines.push(`| Docstring Coverage | ${auditResult.summary.docstringCoveragePercent}% |`);
   lines.push(`| Soft-Cap Violations (>500 lines) | ${auditResult.summary.softCapViolationCount} |`);
   lines.push(`| Healthy Files | ${auditResult.summary.healthyFilesCount} |`);
+  lines.push(
+    `| [ARCH-SUNSET] Legacy Branch Warnings (>=3) | ${auditResult.summary.archSunsetWarningCount ?? (auditResult.archSunsetWarnings?.length || 0)} |`
+  );
+  lines.push(
+    `| Schema Migration §8 Test Warnings | ${auditResult.summary.migrationTestWarningCount ?? (auditResult.migrationTestWarnings?.length || 0)} |`
+  );
   lines.push('');
+
+  if (auditResult.archSunsetWarnings && auditResult.archSunsetWarnings.length > 0) {
+    lines.push('## [ARCH-SUNSET] Active Legacy Branch Warnings (>=3)');
+    lines.push('| File Path | Legacy Branches | Threshold | Lines |');
+    lines.push('|---|---|---|---|');
+    for (const w of auditResult.archSunsetWarnings) {
+      lines.push(
+        `| \`${w.filePath}\` | ${w.legacyBranchCount} | >= ${w.threshold} | ${(w.lines || []).join(', ')} |`
+      );
+    }
+    lines.push('');
+  }
+
+  if (auditResult.migrationTestWarnings && auditResult.migrationTestWarnings.length > 0) {
+    lines.push('## Schema Migration §8 Legacy Test Warnings');
+    lines.push('| Test File | Matched Legacy Markers | Remediation |');
+    lines.push('|---|---|---|');
+    for (const w of auditResult.migrationTestWarnings) {
+      lines.push(
+        `| \`${w.filePath}\` | ${(w.matchedMarkers || []).join(', ')} | Add explicit \`strictEqual(..., undefined)\` / \`=== undefined\` / \`toBeUndefined()\` assertion for omitted modern FK keys |`
+      );
+    }
+    lines.push('');
+  }
 
   if (auditResult.softCapViolations && auditResult.softCapViolations.length > 0) {
     lines.push('## Soft-Cap Violations (>500 Executable Code Lines)');

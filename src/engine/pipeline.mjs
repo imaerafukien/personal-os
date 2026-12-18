@@ -11,6 +11,9 @@ function writeFileAtomically(filePath, content) {
   fs.renameSync(tempPath, filePath);
 }
 
+/**
+ * @purpose Reads a ticket's Research Funnel pipeline manifest from disk or returns an initialized default manifest.
+ */
 export function getPipelineManifest(stateDir, ticketId) {
   const manifestPath = path.join(stateDir, 'pipeline', ticketId, 'manifest.json');
   if (fs.existsSync(manifestPath)) {
@@ -66,6 +69,116 @@ export function checkProofPublishingGate(stateDir, ticketId, manifest = null) {
   return { required: true, pendingScreenshots: pngFiles, warning };
 }
 
+/**
+ * @purpose Case-insensitive word-boundary regex matching bug-fix signals in ticket titles, summaries, and Stage 1/2 headings.
+ */
+export const BUG_SIGNAL_PATTERN =
+  /\b(fix|fixes|fixed|hotfix|bug|bugfix|broken|regression|ghost|locked|corruption|corrupt|crash|crashes|defect|overstatement|drift|incident)\b/gi;
+
+/**
+ * @purpose Extracts the first Markdown H1 heading from Stage 1/2 pipeline artifacts if present on disk.
+ */
+function readTicketArtifactHeadings(stateDir, ticketId) {
+  if (!stateDir || !ticketId) return [];
+  const ticketDir = path.join(stateDir, 'pipeline', ticketId);
+  const headings = [];
+  for (const fileName of ['01-context-enrichment.md', '02-proposal-spec.md']) {
+    const filePath = path.join(ticketDir, fileName);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      const text = fs.readFileSync(filePath, 'utf8').slice(0, 1024);
+      const match = text.match(/^#\s+(.+)$/m);
+      if (match && match[1]) {
+        headings.push(match[1].trim());
+      }
+    } catch {
+      // ignore unreadable artifact
+    }
+  }
+  return headings;
+}
+
+/**
+ * @purpose Evaluates whether a ticket reaching Stage 6 release or MERGED represents a bug fix and builds the recommended self-healer post-mortem dispatch hook.
+ * @primitive PostMortemTrigger
+ * @invariant Triggers on explicit `isBug` (`--bug`) or word-boundary bug-signal heuristics across ticket title, summary, stage history, or Stage 1/2 headings; never triggers on clean feature summaries.
+ */
+export function evaluatePostMortemTrigger({
+  stateDir = null,
+  ticketId,
+  manifest = null,
+  isBug = false,
+  title = null,
+  summary = '',
+} = {}) {
+  const effectiveManifest =
+    manifest || (stateDir && ticketId ? getPipelineManifest(stateDir, ticketId) : {});
+
+  const explicitBug = Boolean(isBug || effectiveManifest.isBug);
+  const matchedSignals = [];
+  if (explicitBug) {
+    matchedSignals.push('--bug');
+  } else {
+    const stageSummaries = Object.values(effectiveManifest.stages || {})
+      .map((s) => (s && typeof s.summary === 'string' ? s.summary : ''))
+      .filter(Boolean);
+    const artifactHeadings = readTicketArtifactHeadings(stateDir, ticketId);
+    const corpus = [
+      title || '',
+      effectiveManifest.title || '',
+      summary || '',
+      ...stageSummaries,
+      ...artifactHeadings,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const seen = new Set();
+    const regex = new RegExp(BUG_SIGNAL_PATTERN.source, BUG_SIGNAL_PATTERN.flags);
+    let m = regex.exec(corpus);
+    while (m !== null) {
+      const token = m[1].toLowerCase();
+      if (!seen.has(token)) {
+        seen.add(token);
+        matchedSignals.push(token);
+      }
+      m = regex.exec(corpus);
+    }
+  }
+
+  if (matchedSignals.length === 0) {
+    return {
+      required: false,
+      isBug: false,
+      matchedSignals: [],
+      reason: null,
+      hook: null,
+    };
+  }
+
+  const domainHint = effectiveManifest.domainId || 'OS';
+  const reason = explicitBug
+    ? 'Explicit --bug flag'
+    : `Bug-signal heuristic matched (${matchedSignals.join(', ')})`;
+  const hook =
+    `node bin/mise.mjs dispatch --worker self-healer --domain ${domainHint} --ticket ${ticketId} ` +
+    `--intent "Enforcement-first post-mortem on bug ticket ${ticketId} (gemini-4-neon-high)" ` +
+    `--prompt "Run an Enforcement-First Post-Mortem for ${ticketId} (${domainHint}). Inspect .state/pipeline/${ticketId}/ artifacts and live main, audit sibling surfaces/tiers for latent defects, and propose Tier 1-2 structural/automated gates before Tier 4 lessons."`;
+
+  return {
+    required: true,
+    isBug: true,
+    matchedSignals,
+    reason,
+    hook,
+  };
+}
+
+/**
+ * @purpose Advances a ticket's Research Funnel stage manifest, enforcing Fresh-Eyes Isolation, Proof-Publishing Gate, and Stage 6 / MERGED bug-fix Post-Mortem trigger.
+ * @primitive PipelineManifest
+ * @invariant Writer != Reviewer != Verifier; Stage 6 / MERGED bug tickets automatically stamp `postMortemRequired: true` and `postMortemHook`.
+ */
 export function advancePipelineStage({
   stateDir,
   ticketId,
@@ -73,6 +186,8 @@ export function advancePipelineStage({
   stageId,
   status = 'COMPLETED',
   summary = '',
+  title = null,
+  isBug = false,
   artifactContent = null,
   agentId = null,
   modelTier = null,
@@ -91,6 +206,12 @@ export function advancePipelineStage({
   const manifest = getPipelineManifest(stateDir, ticketId);
   if (domainId && !manifest.domainId) {
     manifest.domainId = domainId;
+  }
+  if (title && typeof title === 'string' && title.trim()) {
+    manifest.title = title.trim();
+  }
+  if (isBug) {
+    manifest.isBug = true;
   }
 
   // 1. Fresh-Eyes Isolation check: Writer != Reviewer != Verifier
@@ -176,7 +297,12 @@ export function advancePipelineStage({
     manifest.executiveGate = 'L4_PRODUCTION_RELEASE_GATE';
     manifest.nextStage = null;
   } else if (stageId === 'STAGE_6_RELEASE') {
-    manifest.currentStage = 'COMPLETED';
+    manifest.currentStage = status === 'MERGED' ? 'MERGED' : 'COMPLETED';
+    manifest.awaitingExecutiveDecision = false;
+    manifest.executiveGate = null;
+    manifest.nextStage = null;
+  } else if (status === 'MERGED') {
+    manifest.currentStage = 'MERGED';
     manifest.awaitingExecutiveDecision = false;
     manifest.executiveGate = null;
     manifest.nextStage = null;
@@ -210,6 +336,33 @@ export function advancePipelineStage({
     }
   }
 
+  // 7. Automatic Stage 6 / MERGED Post-Mortem trigger for bug-fix tickets
+  const reachedReleaseOrMerged =
+    stageId === 'STAGE_6_RELEASE' ||
+    status === 'MERGED' ||
+    manifest.currentStage === 'STAGE_6_RELEASE' ||
+    manifest.currentStage === 'MERGED';
+  if (reachedReleaseOrMerged) {
+    const pm = evaluatePostMortemTrigger({
+      stateDir,
+      ticketId,
+      manifest,
+      isBug,
+      title,
+      summary,
+    });
+    if (pm.required) {
+      manifest.isBug = true;
+      manifest.postMortemRequired = true;
+      manifest.postMortemReason = pm.reason;
+      manifest.postMortemHook = pm.hook;
+    } else if (!manifest.postMortemRequired) {
+      manifest.postMortemRequired = false;
+      manifest.postMortemReason = null;
+      manifest.postMortemHook = null;
+    }
+  }
+
   writeFileAtomically(
     path.join(ticketDir, 'manifest.json'),
     JSON.stringify(manifest, null, 2)
@@ -218,6 +371,9 @@ export function advancePipelineStage({
   return manifest;
 }
 
+/**
+ * @purpose Records an executive gate decision for a ticket, appends to executive-decisions.md, and advances the pipeline stage.
+ */
 export function recordExecutiveDecision({
   stateDir,
   ticketId,
@@ -245,6 +401,18 @@ export function recordExecutiveDecision({
     manifest.currentStage === 'STAGE_6_RELEASE'
   ) {
     manifest.currentStage = 'COMPLETED';
+    const pm = evaluatePostMortemTrigger({
+      stateDir,
+      ticketId,
+      manifest,
+      summary: decisionSummary,
+    });
+    if (pm.required) {
+      manifest.isBug = true;
+      manifest.postMortemRequired = true;
+      manifest.postMortemReason = pm.reason;
+      manifest.postMortemHook = pm.hook;
+    }
   }
 
   manifest.executiveGate = null;
@@ -285,6 +453,9 @@ export function recordExecutiveDecision({
   return manifest;
 }
 
+/**
+ * @purpose Lists all persisted Research Funnel pipeline manifests under .state/pipeline/.
+ */
 export function listPipelineManifests(stateDir) {
   const pipelineDir = path.join(stateDir, 'pipeline');
   if (!fs.existsSync(pipelineDir)) {

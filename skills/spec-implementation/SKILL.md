@@ -16,7 +16,8 @@ flowchart TD
     InScope -->|No / Missing Contract| Bounce["UPWARD BOUNCE\n(status: BOUNCED_TO_SPEC)"]
     Bounce --> BackToSpec["Return to STAGE_2_SPEC\n(Do NOT improvise workarounds)"]
     InScope -->|Yes| Verify["Run Verification Command"]
-    Verify --> Review["Advance to STAGE_4_REVIEW\n(Different Agent Required)"]
+    Verify --> Gate35["Stage 3.5 Pre-Handoff Gate\n(mise maintain, §8 undefined, preview=commit)"]
+    Gate35 --> Review["Advance to STAGE_4_REVIEW\n(Different Agent Required)"]
 ```
 
 ---
@@ -65,6 +66,22 @@ node bin/mise.mjs pipeline --ticket <TICKET_ID> --stage STAGE_3_IMPLEMENTATION -
 ```
 
 This returns the ticket to `STAGE_2_SPEC` so the architect agent can resolve the specification deficit.
+
+---
+
+### 3.5. Stage 3.5 Pre-Handoff Verification Gate (Mandatory Before Advancing)
+
+Before advancing `STAGE_3_IMPLEMENTATION` to `STAGE_4_REVIEW`, execute this deterministic self-gate to prevent avoidable Stage 4 Round-1 bounces:
+
+1. **Governance Scanner Check (`mise maintain`)**:
+   Run `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs maintain --domain <DOMAIN> --json` and inspect:
+   - `docstringGaps`: zero missing `@purpose` docstrings on any created or modified file.
+   - `archSunsetWarnings`: check whether any modified source file hit `>= 3` active legacy fallback branches (`[ARCH-SUNSET]`, `Pass 2`, `Legacy fallback`); if triggered, document the `[ARCH-SUNSET]` Dual-Audit follow-up in `03-implementation-log.md` (or upward-bounce to `STAGE_2_SPEC` if adding an unapproved legacy branch).
+   - `migrationTestWarnings`: must be **0** on all modified and newly created test files.
+2. **Schema Migration §8 Legacy Test Assertion Audit**:
+   Confirm **every modified and newly created** legacy fixture test file (containing `legacy`, `L1`–`L4`, `P2`, `P3`, `itemizedBreakdown`, or `Pass-2` fixtures) explicitly asserts `omittedFk === undefined` (`assert.strictEqual(fixture.omittedFk, undefined)`, `=== undefined`, or `toBeUndefined()`) so Pass-2 / fallback tests cannot silently pass through Pass-1 matchers.
+3. **Single-Source UI Preview-to-Commit Parity**:
+   Verify that every displayed financial preview total, CTA button label, validation badge, or category chip derives from the **exact same pure calculation/view-model helper** that constructs the commit/persistence payload—never duplicate rounding or filter math inline in JSX.
 
 ---
 

@@ -52,6 +52,7 @@ import {
   recordExecutiveDecision,
   listPipelineManifests,
   checkProofPublishingGate,
+  evaluatePostMortemTrigger,
   graduateLesson,
   EFFORT_LADDER,
   DEFAULT_MODEL_FAMILIES,
@@ -62,6 +63,9 @@ import {
   WORKER_POOL,
   ROLE_MODEL_POOLS,
   countFileLinesAndDocstrings,
+  isTestFile,
+  scanArchSunsetBranches,
+  lintLegacyMigrationTestFile,
   auditProjectMaintainability,
   sliceMaintainabilityTickets,
   formatMaintainabilityReport,
@@ -170,8 +174,8 @@ describe('Domain and Worker Registry Invariants', () => {
     assert.equal(WORKER_REGISTRY['app-verifier'].pinnedSlug, 'gemini-4-neon-low');
     assert.equal(WORKER_REGISTRY['flash-scanner'].targetEffort, 'low');
     assert.equal(WORKER_REGISTRY['flash-scanner'].pinnedSlug, 'gemini-4-neon-low');
-    assert.equal(WORKER_REGISTRY['self-healer'].targetEffort, 'low');
-    assert.equal(WORKER_REGISTRY['self-healer'].pinnedSlug, 'gemini-4-neon-low');
+    assert.equal(WORKER_REGISTRY['self-healer'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['self-healer'].pinnedSlug, 'gemini-4-neon-high');
     assert.equal(WORKER_REGISTRY['flash-implementer'].targetEffort, 'low');
     assert.equal(WORKER_REGISTRY['flash-implementer'].pinnedSlug, 'gemini-4-neon-low');
     assert.deepEqual(PROPOSAL_KINDS, ['rule', 'skill', 'agent', 'code', 'lesson']);
@@ -5594,7 +5598,7 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
     const neonLowWorkers = Object.values(WORKER_REGISTRY).filter(
       (w) => typeof w.pinnedSlug === 'string' && w.pinnedSlug === 'gemini-4-neon-low'
     );
-    assert.equal(neonLowWorkers.length, 8);
+    assert.equal(neonLowWorkers.length, 7);
     for (const worker of neonLowWorkers) {
       assert.equal(worker.modelTier, 'pro');
       assert.equal(worker.targetEffort, 'low');
@@ -7305,6 +7309,299 @@ describe('AGE-12 Production Hooks: mise-policy-guard.js & mise-decision-capture.
       // Fail-open exit 0 on malformed JSON
       const badRes = runHook(decisionCaptureScript, '{not-json', { MISE_STATE_DIR: tempStateDir });
       assert.equal(badRes.status, 0);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Bundle 1 & Bundle 2: Self-Healer High Pin, Stage 6 Bug Post-Mortem Trigger & mise maintain Governance Scanners', () => {
+  it('pins self-healer to gemini-4-neon-high (high) while keeping retrospect on gemini-4-neon-low (low)', () => {
+    const repoRoot = path.resolve(
+      path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+      '..'
+    );
+
+    assert.equal(WORKER_REGISTRY['self-healer'].modelTier, 'pro');
+    assert.equal(WORKER_REGISTRY['self-healer'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['self-healer'].pinnedSlug, 'gemini-4-neon-high');
+
+    assert.equal(WORKER_REGISTRY.retrospect.modelTier, 'pro');
+    assert.equal(WORKER_REGISTRY.retrospect.targetEffort, 'low');
+    assert.equal(WORKER_REGISTRY.retrospect.pinnedSlug, 'gemini-4-neon-low');
+
+    const selfHealerMd = fs.readFileSync(path.join(repoRoot, 'agents', 'self-healer.md'), 'utf8');
+    assert.equal(selfHealerMd.includes('# pinnedSlug: gemini-4-neon-high'), true);
+    assert.equal(selfHealerMd.includes('# targetEffort: high'), true);
+    assert.equal(selfHealerMd.includes('Enforcement-First Post-Mortem Mode'), true);
+
+    const retrospectMd = fs.readFileSync(path.join(repoRoot, 'agents', 'retrospect.md'), 'utf8');
+    assert.equal(retrospectMd.includes('# pinnedSlug: gemini-4-neon-low'), true);
+    assert.equal(retrospectMd.includes('# targetEffort: low'), true);
+
+    const availableSlugs = [
+      'gemini-4-neon-high',
+      'gemini-4-neon-medium',
+      'gemini-4-neon-low',
+      'gemini-4-hydrogen-high',
+    ];
+    const resolvedHealer = resolveModelWithFallback({
+      workerId: 'self-healer',
+      targetEffort: WORKER_REGISTRY['self-healer'].targetEffort,
+      availableSlugs,
+    });
+    assert.equal(resolvedHealer.resolvedSlug, 'gemini-4-neon-high');
+    assert.equal(resolvedHealer.resolvedEffort, 'high');
+
+    const resolvedRetro = resolveModelWithFallback({
+      workerId: 'retrospect',
+      targetEffort: WORKER_REGISTRY.retrospect.targetEffort,
+      availableSlugs,
+    });
+    assert.equal(resolvedRetro.resolvedSlug, 'gemini-4-neon-low');
+    assert.equal(resolvedRetro.resolvedEffort, 'low');
+
+    const audit = validateAgentRegistry({ repoRoot, stateDir: path.join(repoRoot, '.state') });
+    assert.equal(audit.valid, true, `Expected valid registry, got errors: ${audit.errors.join('; ')}`);
+  });
+
+  it('automatically records postMortemRequired and self-healer dispatch hook for bug tickets reaching STAGE_6_RELEASE or MERGED', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-pm-trigger-'));
+    try {
+      const stateDir = path.join(tempDir, '.state');
+
+      // 1. Explicit --bug flag via CLI reaching STAGE_6_RELEASE
+      const cliExit = await runCli([
+        'pipeline',
+        '--repo-root',
+        tempDir,
+        '--ticket',
+        'AGE-901',
+        '--domain',
+        'EXP',
+        '--stage',
+        'STAGE_6_RELEASE',
+        '--bug',
+        '--summary',
+        'Shipped pool category update to prod',
+      ]);
+      assert.equal(cliExit, 0);
+      const explicitBugManifest = getPipelineManifest(stateDir, 'AGE-901');
+      assert.equal(explicitBugManifest.isBug, true);
+      assert.equal(explicitBugManifest.postMortemRequired, true);
+      assert.equal(explicitBugManifest.postMortemReason, 'Explicit --bug flag');
+      assert.equal(
+        explicitBugManifest.postMortemHook.includes('mise.mjs dispatch --worker self-healer'),
+        true
+      );
+      assert.equal(explicitBugManifest.postMortemHook.includes('--domain EXP'), true);
+      assert.equal(explicitBugManifest.postMortemHook.includes('--ticket AGE-901'), true);
+
+      // 2. Bug-signal title heuristics (fix, bug, broken, regression, ghost, locked, corruption) on MERGED / Stage 5->6
+      const heuristicCases = [
+        { ticket: 'AGE-902', title: 'Fix ghost duplicate debt_records on receipt save', stageId: 'STAGE_5_VERIFICATION', status: 'COMPLETED', expectedStage: 'STAGE_6_RELEASE' },
+        { ticket: 'AGE-903', title: 'Broken escrow locked settlement state corruption regression', stageId: 'STAGE_6_RELEASE', status: 'MERGED', expectedStage: 'MERGED' },
+        { ticket: 'AGE-904', title: 'User-reported bug in category picker', stageId: 'STAGE_6_RELEASE', status: 'COMPLETED', expectedStage: 'COMPLETED' },
+      ];
+      for (const tc of heuristicCases) {
+        const m = advancePipelineStage({
+          stateDir,
+          ticketId: tc.ticket,
+          domainId: 'EXP',
+          stageId: tc.stageId,
+          status: tc.status,
+          title: tc.title,
+          summary: 'Verified and shipped',
+        });
+        assert.equal(m.currentStage, tc.expectedStage);
+        assert.equal(m.postMortemRequired, true, `Expected postMortemRequired for ${tc.title}`);
+        assert.equal(
+          typeof m.postMortemHook === 'string' &&
+            m.postMortemHook.includes('dispatch --worker self-healer') &&
+            m.postMortemHook.includes(tc.ticket),
+          true
+        );
+      }
+
+      // 3. Non-bug feature ticket reaching STAGE_6_RELEASE must NOT trigger postMortemRequired
+      const featureManifest = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-905',
+        domainId: 'GAME',
+        stageId: 'STAGE_6_RELEASE',
+        status: 'COMPLETED',
+        title: 'Add procedural hitstop shader preview',
+        summary: 'Successfully released to production behind feature flag',
+      });
+      assert.equal(featureManifest.postMortemRequired, false);
+      assert.equal(featureManifest.postMortemHook, null);
+
+      // 4. Pure helper sanity check
+      const directEval = evaluatePostMortemTrigger({
+        ticketId: 'AGE-906',
+        manifest: { domainId: 'EXP' },
+        title: 'Resolve locked row regression',
+      });
+      assert.equal(directEval.required, true);
+      assert.equal(directEval.matchedSignals.includes('locked'), true);
+      assert.equal(directEval.matchedSignals.includes('regression'), true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('detects [ARCH-SUNSET] >= 3 active legacy branches and Schema Migration §8 legacy test assertion gaps in maintainer.mjs', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-maint-enforcer-'));
+    try {
+      fs.mkdirSync(path.join(tempDir, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(tempDir, 'test'), { recursive: true });
+
+      // Source file with 2 legacy branches (< 3): tracked in archSunsetFiles, zero warnings
+      fs.writeFileSync(
+        path.join(tempDir, 'src', 'twoBranches.ts'),
+        [
+          '/**',
+          ' * @purpose Two legacy branches module',
+          ' */',
+          'export function resolveTwo(doc: any) {',
+          '  // Pass 2 [ARCH-SUNSET]: combined markers on one line count once',
+          '  if (!doc.categoryId) return doc.category;',
+          '  // legacy fallback: historical string match',
+          '  return doc.categoryId;',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Source file with 3 active legacy branches (>= 3): triggers archSunsetWarnings
+      fs.writeFileSync(
+        path.join(tempDir, 'src', 'threeBranches.ts'),
+        [
+          '/**',
+          ' * @purpose Three legacy branches module',
+          ' */',
+          'export function resolveThree(doc: any) {',
+          '  const note = "// [ARCH-SUNSET] inside string literal must be ignored";',
+          '  // [ARCH-SUNSET] Branch 1: old pool name lookup',
+          '  if (!doc.defaultCategoryId) return doc.category;',
+          '  // pass 2: historical itemizedBreakdown check',
+          '  if (doc.itemizedBreakdown) return doc.itemizedBreakdown;',
+          '  /* Legacy Fallback: pre-escrow ledger reverse */',
+          '  return note;',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Legacy test file MISSING explicit undefined assertion -> triggers migrationTestWarnings
+      fs.writeFileSync(
+        path.join(tempDir, 'test', 'legacyMissingUndefined.test.mjs'),
+        [
+          'import assert from "node:assert/strict";',
+          'const fixture = { id: "L3", itemizedBreakdown: [{ amount: 100 }] };',
+          '// Pass-2 legacy receipt test',
+          'assert.equal(fixture.id, "L3");',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Legacy test file WITH explicit strictEqual(..., undefined) -> passes
+      fs.writeFileSync(
+        path.join(tempDir, 'test', 'legacyStrictEqualOk.test.mjs'),
+        [
+          'import assert from "node:assert/strict";',
+          'const fixture = { id: "P2", category: "Subscriptions" };',
+          'assert.strictEqual(fixture.defaultCategoryId, undefined);',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Legacy test file WITH === undefined -> passes
+      fs.writeFileSync(
+        path.join(tempDir, 'test', 'legacyTripleEqOk.test.mjs'),
+        [
+          'import assert from "node:assert/strict";',
+          'const legacyDoc = { id: "L1", itemizedBreakdown: [] };',
+          'assert.ok(legacyDoc.categorySplits === undefined);',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Legacy test file WITH toBeUndefined() -> passes
+      fs.writeFileSync(
+        path.join(tempDir, 'test', 'legacyExpectOk.test.mjs'),
+        [
+          'const legacyDoc = { id: "P3" };',
+          'expect(legacyDoc.defaultCategoryId).toBeUndefined();',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Non-legacy test file -> passes without undefined assertion
+      fs.writeFileSync(
+        path.join(tempDir, 'test', 'modernOnly.test.mjs'),
+        [
+          'import assert from "node:assert/strict";',
+          'assert.strictEqual(1 + 1, 2);',
+        ].join('\n'),
+        'utf8'
+      );
+
+      // Pure unit checks
+      assert.equal(isTestFile('test/legacyMissingUndefined.test.mjs'), true);
+      assert.equal(isTestFile('src/threeBranches.ts'), false);
+      const twoScan = scanArchSunsetBranches(
+        fs.readFileSync(path.join(tempDir, 'src', 'twoBranches.ts'), 'utf8'),
+        { filePath: 'src/twoBranches.ts' }
+      );
+      assert.equal(twoScan.count, 2);
+      assert.equal(twoScan.exceedsThreshold, false);
+
+      const threeScan = scanArchSunsetBranches(
+        fs.readFileSync(path.join(tempDir, 'src', 'threeBranches.ts'), 'utf8'),
+        { filePath: 'src/threeBranches.ts' }
+      );
+      assert.equal(threeScan.count, 3);
+      assert.equal(threeScan.exceedsThreshold, true);
+
+      const badLint = lintLegacyMigrationTestFile(
+        fs.readFileSync(path.join(tempDir, 'test', 'legacyMissingUndefined.test.mjs'), 'utf8'),
+        { filePath: 'test/legacyMissingUndefined.test.mjs' }
+      );
+      assert.equal(badLint.isLegacyTest, true);
+      assert.equal(badLint.hasExplicitUndefinedAssertion, false);
+      assert.equal(badLint.passed, false);
+
+      // Full project audit in fallback mode (non-git tempDir -> scans all test files)
+      const audit = auditProjectMaintainability(tempDir, { domainId: 'EXP' });
+      assert.equal(audit.archSunsetFiles.length, 2);
+      assert.equal(audit.archSunsetWarnings.length, 1);
+      assert.equal(audit.archSunsetWarnings[0].filePath, 'src/threeBranches.ts');
+      assert.equal(audit.archSunsetWarnings[0].legacyBranchCount, 3);
+      assert.equal(audit.summary.archSunsetWarningCount, 1);
+
+      assert.equal(audit.migrationTestScanMode, 'fallback-all');
+      assert.equal(audit.migrationTestWarnings.length, 1);
+      assert.equal(audit.migrationTestWarnings[0].filePath, 'test/legacyMissingUndefined.test.mjs');
+      assert.equal(audit.migrationTestWarnings[0].matchedMarkers.includes('L3'), true);
+      assert.equal(audit.migrationTestWarnings[0].matchedMarkers.includes('itemizedBreakdown'), true);
+      assert.equal(audit.summary.migrationTestWarningCount, 1);
+
+      // Scoped changedFiles mode skips unmodified test files
+      const scopedAudit = auditProjectMaintainability(tempDir, {
+        domainId: 'EXP',
+        changedFiles: ['test/legacyStrictEqualOk.test.mjs'],
+      });
+      assert.equal(scopedAudit.migrationTestScanMode, 'changed-files');
+      assert.equal(scopedAudit.migrationTestFilesChecked, 1);
+      assert.equal(scopedAudit.migrationTestWarnings.length, 0);
+
+      // Formatted Markdown report includes both warning sections
+      const mdReport = formatMaintainabilityReport(audit);
+      assert.equal(mdReport.includes('[ARCH-SUNSET]'), true);
+      assert.equal(mdReport.includes('src/threeBranches.ts'), true);
+      assert.equal(mdReport.includes('Schema Migration §8 Legacy Test Warnings'), true);
+      assert.equal(mdReport.includes('test/legacyMissingUndefined.test.mjs'), true);
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
