@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-18T12:59:12.202Z",
-  "approvedByDecisionId": "dec-1797598475-155691",
-  "reason": "Bundle 1: Elevate self-healer to gemini-4-neon-high (high) for enforcement-first post-mortems",
+  "approvedAt": "2026-12-18T13:40:22.203Z",
+  "approvedByDecisionId": "dec-1797600290-65bb81",
+  "reason": "Operator-approved policy lock update",
   "workers": {
     "app-verifier": {
       "modelTier": "pro",
@@ -126,6 +126,40 @@
         "modelTier": "pro",
         "pinnedSlug": "gemini-4-neon-low",
         "targetEffort": "low"
+      }
+    },
+    "game-dev-worker": {
+      "modelTier": "flash",
+      "pinnedSlug": "gemini-4-hydrogen-high",
+      "targetEffort": "high",
+      "strictPin": true,
+      "rolePool": "hydrogen",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "read_url_content",
+        "search_web",
+        "write_file",
+        "edit_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [
+        "godot-mcp",
+        "blender-mcp"
+      ],
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "flash",
+        "pinnedSlug": "gemini-4-hydrogen-high",
+        "targetEffort": "high"
       }
     },
     "hydrogen-high-implementer": {

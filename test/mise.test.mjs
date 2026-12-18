@@ -4977,6 +4977,104 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
     }
   });
 
+  it('wires agents define --mcp into definePinnedAgent, writes YAML - name entries, and passes validateAgentRegistry', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-mcp-agent-repo-'));
+    const tempGlobal = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-mcp-agent-global-'));
+    const stateDir = path.join(tempRepo, '.state');
+    const agentsDir = path.join(tempRepo, 'agents');
+
+    const origLog = console.log;
+    const captured = [];
+    console.log = (...args) => captured.push(args.join(' '));
+
+    try {
+      // Seed minimal valid built-in agent files so validateAgentRegistry can audit the full registry
+      fs.mkdirSync(agentsDir, { recursive: true });
+      for (const id of Object.keys(WORKER_REGISTRY)) {
+        const def = WORKER_REGISTRY[id];
+        const toolsBlock = id === 'sous' ? '  - run_command\n  - invoke_subagent' : '  - run_command';
+        fs.writeFileSync(
+          path.join(agentsDir, `${id}.md`),
+          `---\nname: ${id}\nmainAgent: true\nsubagent: true\nmodel: ${def.modelTier}\n# pinnedSlug: ${def.pinnedSlug}\n# targetEffort: ${def.targetEffort}\ninheritCustomizations: false\ninheritMcp: false\nmcpServers: []\ntools:\n${toolsBlock}\n---\n# ${id}\n`,
+          'utf8'
+        );
+      }
+
+      // 1. CLI --help documents --mcp flag
+      const helpExit = await runCli(['agents', '--help']);
+      assert.equal(helpExit, 0);
+      assert.equal(captured.join('\n').includes('--mcp'), true);
+
+      // 2. CLI agents define --mcp parses comma-separated servers and passes mcpServers into definePinnedAgent
+      captured.length = 0;
+      const cliExit = await runCli([
+        'agents',
+        'define',
+        '--id',
+        'game-dev-mcp-test',
+        '--slug',
+        'gemini-4-hydrogen-high',
+        '--mcp',
+        'godot-mcp, blender-mcp',
+        '--role',
+        'Godot and Blender MCP Game Dev Worker',
+        '--skills',
+        'tdd,lookdev-rhythm-video',
+        '--repo-root',
+        tempRepo,
+        '--allow-unlisted',
+        '--dry-run',
+        '--json',
+      ]);
+      assert.equal(cliExit, 0);
+      const cliResult = JSON.parse(captured.join('\n'));
+      assert.equal(cliResult.dryRun, true);
+      assert.equal(cliResult.agent.inheritMcp, false);
+      assert.deepEqual(cliResult.agent.mcpServers, ['godot-mcp', 'blender-mcp']);
+
+      // 3. definePinnedAgent writes valid '- name: <server>' YAML list entries and passes validateAgentRegistry
+      const defined = definePinnedAgent({
+        id: 'game-dev-mcp-test',
+        slug: 'gemini-4-hydrogen-high',
+        role: 'Godot and Blender MCP Game Dev Worker',
+        skills: ['tdd', 'lookdev-rhythm-video'],
+        mcpServers: cliResult.agent.mcpServers,
+        repoRoot: tempRepo,
+        stateDir,
+        globalConfigDir: tempGlobal,
+        allowUnlisted: true,
+      });
+      assert.equal(defined.defined, true);
+      assert.deepEqual(defined.agent.mcpServers, ['godot-mcp', 'blender-mcp']);
+
+      const writtenMd = fs.readFileSync(path.join(agentsDir, 'game-dev-mcp-test.md'), 'utf8');
+      assert.equal(writtenMd.includes('inheritMcp: false'), true);
+      assert.equal(
+        writtenMd.includes('mcpServers:\n  - name: godot-mcp\n  - name: blender-mcp'),
+        true,
+        `Expected YAML list entries in agents/game-dev-mcp-test.md, got:\n${writtenMd}`
+      );
+
+      const validation = validateAgentRegistry({
+        repoRoot: tempRepo,
+        stateDir,
+        globalConfigDir: tempGlobal,
+      });
+      assert.equal(
+        validation.valid,
+        true,
+        `Expected validateAgentRegistry to pass, got errors: ${validation.errors.join('; ')}`
+      );
+      assert.deepEqual(validation.errors, []);
+      assert.deepEqual(validation.warnings, []);
+      assert.equal(validation.customCount, 1);
+    } finally {
+      console.log = origLog;
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempGlobal, { recursive: true, force: true });
+    }
+  });
+
   it('rejects unregistered agent files and banned define_subagent tool in validateAgentRegistry and dispatchWorkerJob', async () => {
     const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-validate-repo-'));
     const stateDir = path.join(tempRepo, '.state');

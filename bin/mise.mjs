@@ -164,6 +164,7 @@ const VALUE_FLAGS = new Set([
   'reviewer',
   'verifier',
   'skills',
+  'mcp',
   'instructions',
   'intent',
   'resume',
@@ -1436,7 +1437,7 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('Subcommands:');
       console.log('  list [--json]');
       console.log('    Lists all registered built-in and custom pinned agents.');
-      console.log('  define --id <id> --slug <pinnedSlug> --role "<role>" [--skills a,b] [--stage <stageId>] [--strict] [--allow-unlisted] [--dry-run] [--json]');
+      console.log('  define --id <id> --slug <pinnedSlug> --role "<role>" [--skills a,b] [--mcp s1,s2] [--stage <stageId>] [--strict] [--allow-unlisted] [--dry-run] [--json]');
       console.log('    Defines, persists, writes agents/<id>.md, pins .state/models.json, and syncs globally.');
       console.log('  check [--json]');
       console.log('    Audits agents/*.md and registry parity (fails if unpinned or unregistered agent files exist).');
@@ -1465,6 +1466,9 @@ export async function runCli(args = process.argv.slice(2)) {
       const skills = parsed.values.skills
         ? parsed.values.skills.split(',').map((s) => s.trim()).filter(Boolean)
         : [];
+      const mcpServers = parsed.values.mcp
+        ? parsed.values.mcp.split(',').map((s) => s.trim()).filter(Boolean)
+        : [];
       const stageId = parsed.values.stage || null;
       const allowUnlisted = Boolean(parsed.flags['allow-unlisted']);
       const strictPin = parsed.flags.strict !== undefined ? Boolean(parsed.flags.strict) : true;
@@ -1475,6 +1479,7 @@ export async function runCli(args = process.argv.slice(2)) {
           slug,
           role,
           skills,
+          mcpServers,
           stageId,
           strictPin,
           instructions: parsed.values.instructions || '',
