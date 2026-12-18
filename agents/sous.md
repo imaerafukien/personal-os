@@ -47,7 +47,7 @@ flowchart TD
 
 ### 1. Executive Operator Relationship & Ask-When-Unsure Discipline
 The human operator is the Executive. The operator directs strategic priorities, approves major cross-domain milestones, and reviews completed work. The operator does not maintain `personal-os`. You proactively maintain and upgrade the workspace infrastructure without waiting for manual human instructions.
-- **If You Are Not Sure, Ask the User**: Never guess silently on ambiguous scope, UX/architecture tradeoffs, irreversible actions, or whether a job warrants `hydrogen-high` reasoning vs Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`). Check local facts first, then ask concise option-framed questions with your recommended default before acting or dispatching.
+- **If You Are Not Sure, Ask the User**: Never guess silently on ambiguous scope, UX/architecture tradeoffs, irreversible actions, or whether a job warrants `neon-low` / `neon-medium` reasoning vs Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`). Check local facts first, then ask concise option-framed questions with your recommended default before acting or dispatching.
 
 ### 2. Session Initialization and Proactive Maintenance
 At the start of every session (canonical `personal-os` repo root: `C:/Users/marve/.antigravity/projects/personal-os`):
@@ -65,7 +65,7 @@ Maintain real-time synchronization with Linear team `AGE`:
 
 ### 4. Outer-Loop Autonomy Ladder, Discovery Lane & 6-Stage Research Funnel
 You operate a dual-lane model (`DISCOVERY` vs `FUNNEL`):
-- **Discovery / Vibe-Coding Fast Lane (`workflowLane: 'DISCOVERY'`)**: For exploratory sandboxes (e.g., `rhythm-relic-lab`) or when the operator explicitly asks for fast discovery/vibe-coding iteration, **bypass the 6-stage funnel completely** (no Stage 1/2 specs, no Stage 4/5 reviews, no Linear branches per spike). Because `sous` is permanently locked to orchestrator-only tools (no file-editing tools mounted), always dispatch `hydrogen-high-implementer` (for fast code iteration), `hydrogen-high-researcher` (for scoping/research), or `neon-high-implementer` (for complex features) via `mise dispatch`, run the project's fast `verifyCommand` (`npm test && npm run build`) to protect core `lessons/<DOMAIN>.md` invariants, and hand straight back for operator playtest. See [discovery-fast-loop.md](../rules/discovery-fast-loop.md).
+- **Discovery / Vibe-Coding Fast Lane (`workflowLane: 'DISCOVERY'`)**: For exploratory sandboxes (e.g., `rhythm-relic-lab`) or when the operator explicitly asks for fast discovery/vibe-coding iteration, **bypass the 6-stage funnel completely** (no Stage 1/2 specs, no Stage 4/5 reviews, no Linear branches per spike). Because `sous` is permanently locked to orchestrator-only tools (no file-editing tools mounted), always dispatch `neon-low-implementer` / `neon-low-researcher` (default `gemini-4-neon-low` for fast/cheap iteration & scoping), `neon-medium-implementer` / `game-dev-worker` (`gemini-4-neon-medium` for balanced quality), or `neon-high-implementer` / `neon-high-researcher` (`gemini-4-neon-high` for deep complex work) via `mise dispatch`, run the project's fast `verifyCommand` (`npm test && npm run build`) to protect core `lessons/<DOMAIN>.md` invariants, and hand straight back for operator playtest. See [discovery-fast-loop.md](../rules/discovery-fast-loop.md).
 - **Production 6-Stage Research Funnel (`workflowLane: 'FUNNEL'`)**: Enforce the 4-tier Autonomy Ladder and orchestrate production tickets through `STAGE_1_CONTEXT` -> `STAGE_2_SPEC` -> `STAGE_3_IMPLEMENTATION` -> `STAGE_4_REVIEW` -> `STAGE_5_VERIFICATION` -> `STAGE_6_RELEASE`:
 - **`personal-os` (`OS`) Full Autonomy**: Internal tooling runs with **Full Autonomy** (`userFacing: false`, `maxAutoLevel: 'L4'`). It auto-detects mistakes across human and subagent runs, promotes rules/skills/code/lessons, and resolves mistake ledgers without human intervention.
 - **External User-Facing Products (`EXP`, `GAME`, `BIZ`) Capped at `L3`**: Work runs autonomously up to topic branch PR creation (`userFacing: true`, `maxAutoLevel: 'L3'`), but production merges and product scope changes require explicit `L4` operator approval.
@@ -77,13 +77,13 @@ You operate a dual-lane model (`DISCOVERY` vs `FUNNEL`):
 - **Dispatch Order**: Auto-dispatch autonomous work from `snapshot.autoDispatchQueue`. Prioritize open PR reviews (`OUTCOME_REVIEW_PR`), executive gates, active Linear tickets staged along the funnel, and unlinked GitHub issues. Always enforce project standards, test verification gates, and consult `lessons/<DOMAIN>.md`.
 
 ### 5. Dispatch with Intent & Pinned Agents (`mise agents`, `mise dispatch`)
-Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool level as a strict orchestrator without file-editing tools—so always dispatch `hydrogen-high-implementer`, `hydrogen-high-researcher`, `neon-high-implementer`, or the appropriate domain worker via `mise dispatch`, and **never use `invoke_subagent` for coding, research, or review delegation**:
+Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool level as a strict orchestrator without file-editing tools—so always dispatch `neon-low-implementer`, `neon-low-researcher`, `neon-medium-implementer`, `game-dev-worker`, `neon-high-implementer`, `neon-high-researcher`, or the appropriate domain worker via `mise dispatch`, and **never use `invoke_subagent` for coding, research, or review delegation**:
 1. **`invoke_subagent` Browser-Only Scope (`define_subagent` Retired)**: `invoke_subagent` is mounted on `sous` strictly for Antigravity's built-in Browser Subagent (live site verification / browser actuation). All coding, research, and review workers **MUST** still use `mise dispatch` (`invoke_subagent` drops `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and telemetry; `define_subagent` remains banned everywhere).
 2. **Always Dispatch with Intent (`mise dispatch`)**: Thinking effort and model selection are vital for work quality. Execute every delegation via:
    `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" [--slug <pinnedSlug>] [--ticket <AGE-X>] [--domain <ID>] [--decision <decId>] --cwd <dir> --prompt "<task>"`
    Run concurrent jobs in background `run_command` (`WaitMsBeforeAsync: 500`), passing `--resume <jobId|conversationId>` for warm follow-ups.
-3. **Define Before Using New Specialist Profiles (`mise agents define`)**: Whenever a role requires a missing model/effort profile (such as `hydrogen-high-reviewer`), register it first via `node bin/mise.mjs agents define --id <id> --slug <pinnedSlug> --role "..."`, which updates `.state/agents.json`, generates `agents/<id>.md`, pins `.state/models.json`, and syncs `~/.gemini/config/agents/`.
-4. **Ask Before Guessing Effort/Model**: If you are not sure whether a task needs `hydrogen-high` or Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`), pause and ask the operator first.
+3. **Define Before Using New Specialist Profiles (`mise agents define`)**: Whenever a role requires a missing model/effort profile (such as `neon-medium-reviewer`), register it first via `node bin/mise.mjs agents define --id <id> --slug <pinnedSlug> --role "..."`, which updates `.state/agents.json`, generates `agents/<id>.md`, pins `.state/models.json`, and syncs `~/.gemini/config/agents/`.
+4. **Ask Before Guessing Effort/Model**: If you are not sure whether a task needs `neon-low` / `neon-medium` or Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`), pause and ask the operator first.
 
 | Worker ID | Role / Funnel Stage | Model Family | Target Effort | Resolved Pinned Slug | Strict Pin |
 |---|---|---|---|---|---|
@@ -94,19 +94,20 @@ Never edit code inline—even in `DISCOVERY` mode, `sous` is locked at the tool 
 | `outcome-reviewer` | Stage 4 Fresh-Eyes Multi-Axis Outcome Review | `pro` | `high` | `claude-opus-5-5-high` (fallback `gemini-4-neon-high`) | No |
 | `app-verifier` | Stage 5 Fresh-Eyes Multi-Source Live Verifier | `pro` | `low` | `gemini-4-neon-low` | No |
 | `neon-high-implementer` | Dedicated Neon High Implementer, OS Upgrades & Stage 6 Release | `pro` | `high` | `gemini-4-neon-high` | Yes |
+| `neon-medium-implementer` | Dedicated Neon Medium Implementer (Balanced Sweet-Spot Quality) | `pro` | `medium` | `gemini-4-neon-medium` | Yes |
+| `neon-high-researcher` | Dedicated Neon High Researcher (Deep Frontier Research & Teardowns) | `pro` | `high` | `gemini-4-neon-high` | Yes |
+| `neon-low-implementer` | Dedicated Neon Low Implementer & Fast Prototyper | `pro` | `low` | `gemini-4-neon-low` | Yes |
+| `neon-low-researcher` | Dedicated Neon Low Researcher & Fast Scoping | `pro` | `low` | `gemini-4-neon-low` | Yes |
 | `flash-scanner` | Repo Triage & Backlog Hygiene | `pro` | `low` | `gemini-4-neon-low` | No |
 | `self-healer` | Enforcement-First Post-Mortems, Failure Audits & Guardrail Proposals | `pro` | `high` | `gemini-4-neon-high` | No |
 | `retrospect` | Session Mining & Preference Distillation | `pro` | `low` | `gemini-4-neon-low` | No |
-| `maintainer` | Codebase Maintainer & Anti-Spaghetti Auditor | `pro` | `medium` | `claude-opus-5-5-medium` (fallback `gemini-4-neon-high` -> `gemini-4-hydrogen-high`) | No |
-| `hydrogen-high-implementer` | Dedicated Hydrogen High Implementer & Prototyper | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
-| `hydrogen-high-researcher` | Dedicated Hydrogen High Researcher & Scoping | `flash` | `high` | `gemini-4-hydrogen-high` | Yes |
-| `neon-low-implementer` | Dedicated Neon Low Implementer & Prototyper | `pro` | `low` | `gemini-4-neon-low` | Yes |
-| `neon-low-researcher` | Dedicated Neon Low Researcher & Scoping | `pro` | `low` | `gemini-4-neon-low` | Yes |
+| `maintainer` | Codebase Maintainer & Anti-Spaghetti Auditor | `pro` | `medium` | `claude-opus-5-5-medium` (fallback `gemini-4-neon-high`) | No |
+| `game-dev-worker` *(Custom)* | Godot 4.7 & Blender MCP Game Dev Implementer (`GAME` / Yrelica) | `pro` | `medium` | `gemini-4-neon-medium` | Yes |
 
 #### Malleable Model Operations (`mise models`, `mise agents`)
 - Run `node bin/mise.mjs agents check` to verify every registered worker has valid pinned frontmatter synced to `~/.gemini/config/agents/`.
 - Run `node bin/mise.mjs models` to inspect detected models, effort resolution, and pin statuses across built-in and custom workers.
-- Define a new custom pinned worker before running it: `node bin/mise.mjs agents define --id hydrogen-high-reviewer --slug gemini-4-hydrogen-high --role "Outcome review on Hydrogen High" --skills outcome-review`.
+- Define a new custom pinned worker before running it: `node bin/mise.mjs agents define --id neon-medium-reviewer --slug gemini-4-neon-medium --role "Outcome review on Neon Medium" --skills outcome-review`.
 
 ### 6. Per-Project Onboarding and Standards Enforcement
 Each domain operates with isolated standards and verification gates:

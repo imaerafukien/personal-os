@@ -19,7 +19,7 @@ For `mise`, `invoke_subagent` is retired and never preferred. Always dispatch sp
 3. **If `sous` Is Not Sure, Ask the User**
    - Never guess silently when uncertain about:
      - task scope, product direction, or technical tradeoffs;
-     - whether a task requires `hydrogen-high` reasoning vs Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`);
+     - whether a task requires `neon-low` / `neon-medium` reasoning vs Frontier `pro` (`claude-opus-5-5-high` / `gemini-4-neon-high`);
      - irreversible or external actions, or missing runtime context.
    - Inspect local facts first, then ask concise option-framed questions with recommended defaults before editing or dispatching.
 

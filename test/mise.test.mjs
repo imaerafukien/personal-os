@@ -139,22 +139,30 @@ describe('Domain and Worker Registry Invariants', () => {
       'outcome-reviewer',
       'app-verifier',
       'neon-high-implementer',
+      'neon-medium-implementer',
+      'neon-high-researcher',
       'flash-scanner',
       'self-healer',
       'retrospect',
       'maintainer',
-      'hydrogen-high-implementer',
-      'hydrogen-high-researcher',
       'neon-low-implementer',
       'neon-low-researcher',
     ]);
     assert.equal(WORKER_REGISTRY['pro-coder'], undefined);
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'], undefined);
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'], undefined);
     assert.equal(WORKER_REGISTRY['neon-high-implementer'].pinnedSlug, 'gemini-4-neon-high');
     assert.equal(WORKER_REGISTRY['neon-high-implementer'].strictPin, true);
-    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
-    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].strictPin, true);
-    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].pinnedSlug, 'gemini-4-hydrogen-high');
-    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].pinnedSlug, 'gemini-4-neon-medium');
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].rolePool, 'neon');
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].stageId, 'STAGE_3_IMPLEMENTATION');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].pinnedSlug, 'gemini-4-neon-high');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].rolePool, 'neon');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].stageId, 'STAGE_1_CONTEXT');
     assert.equal(WORKER_REGISTRY['neon-low-implementer'].pinnedSlug, 'gemini-4-neon-low');
     assert.equal(WORKER_REGISTRY['neon-low-implementer'].strictPin, true);
     assert.equal(WORKER_REGISTRY['neon-low-implementer'].targetEffort, 'low');
@@ -4952,13 +4960,14 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
           'gemini-4-hydrogen-xhigh',
           'gemini-4-hydrogen-high',
           'gemini-4-neon-high',
+          'gemini-4-neon-medium',
           'gemini-4-neon-low',
           'claude-opus-5-5-high',
         ],
       });
       assert.equal(resolved.workers['hydrogen-xhigh-reviewer'].resolvedSlug, 'gemini-4-hydrogen-xhigh');
-      assert.equal(resolved.workers['hydrogen-high-implementer'].resolvedSlug, 'gemini-4-hydrogen-high');
-      assert.equal(resolved.workers['hydrogen-high-researcher'].resolvedSlug, 'gemini-4-hydrogen-high');
+      assert.equal(resolved.workers['neon-medium-implementer'].resolvedSlug, 'gemini-4-neon-medium');
+      assert.equal(resolved.workers['neon-high-researcher'].resolvedSlug, 'gemini-4-neon-high');
       assert.equal(resolved.workers['neon-low-implementer'].resolvedSlug, 'gemini-4-neon-low');
       assert.equal(resolved.workers['neon-low-researcher'].resolvedSlug, 'gemini-4-neon-low');
       assert.equal(resolved.workers['neon-high-implementer'].resolvedSlug, 'gemini-4-neon-high');
@@ -5106,14 +5115,14 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         /Unknown or unpinned workerId/
       );
 
-      // Strict pin must not silently fall back to neon/opus when configured strictly on hydrogen
+      // Strict pin must not silently fall back to other models when configured strictly on neon-medium
       fs.writeFileSync(
-        path.join(agentsDir, 'hydrogen-high-implementer.md'),
-        '---\nname: hydrogen-high-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-high\n# targetEffort: high\n---\n# Test'
+        path.join(agentsDir, 'neon-medium-implementer.md'),
+        '---\nname: neon-medium-implementer\nmainAgent: true\nsubagent: true\nmodel: pro\n# pinnedSlug: gemini-4-neon-medium\n# targetEffort: medium\n---\n# Test'
       );
       const triedModels = [];
       const failJob = dispatchWorkerJob({
-        workerId: 'hydrogen-high-implementer',
+        workerId: 'neon-medium-implementer',
         prompt: 'Strict pin check',
         repoRoot: tempRepo,
         stateDir,
@@ -5121,11 +5130,11 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
           const mIdx = args.indexOf('--model');
           const eIdx = args.indexOf('--effort');
           triedModels.push(`${args[mIdx + 1]}-${args[eIdx + 1]}`);
-          return { status: 1, stderr: 'RESOURCE_EXHAUSTED: hydrogen cooldown' };
+          return { status: 1, stderr: 'RESOURCE_EXHAUSTED: neon cooldown' };
         },
       });
       assert.equal(failJob.status, 'FAILED');
-      assert.deepEqual(triedModels, ['gemini-4-hydrogen-high']);
+      assert.deepEqual(triedModels, ['gemini-4-neon-medium']);
 
       // Honors models.json worker override cleanly
       fs.writeFileSync(
@@ -5250,7 +5259,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
       assert.throws(
         () =>
           dispatchWorkerJob({
-            workerId: 'hydrogen-high-implementer',
+            workerId: 'neon-medium-implementer',
             intent: 'Attempt downgrade',
             effort: 'low',
             prompt: 'Test',
@@ -5444,8 +5453,10 @@ describe('Discovery Fast-Iteration Lane (DISCOVERY vs FUNNEL)', () => {
       assert.equal(queue[0].workflowLane, 'DISCOVERY');
       assert.equal(queue[0].stageId, null);
       assert.equal(queue[0].worker, 'sous');
-      assert.equal(queue[0].pinnedSlug, 'gemini-4-hydrogen-high');
-      assert.equal(queue[0].thinkingEffort, 'high');
+      assert.equal(queue[0].pinnedSlug, 'gemini-4-neon-low');
+      assert.equal(queue[0].modelTier, 'pro');
+      assert.equal(queue[0].thinkingEffort, 'low');
+      assert.equal(queue[0].preferredModelSeries, 'neon');
 
       const briefing = renderBriefingMarkdown(
         reduceStationSnapshot({
@@ -5611,24 +5622,30 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
     assert.equal(carbonHighPlan.requestedSlug, 'gemini-4-carbon-high');
   });
 
-  it('defines neon-high-implementer, hydrogen-high-*, neon-low-* with strictPin and removes pro-coder', () => {
+  it('defines neon-high-*, neon-medium-implementer, neon-low-* with strictPin and purges hydrogen-high-* and pro-coder', () => {
     assert.equal(Object.keys(WORKER_REGISTRY).length, 15);
     assert.equal(WORKER_REGISTRY['pro-coder'], undefined);
     assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'], undefined);
     assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'], undefined);
+    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'], undefined);
+    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'], undefined);
 
     assert.equal(WORKER_REGISTRY['neon-high-implementer'].pinnedSlug, 'gemini-4-neon-high');
     assert.equal(WORKER_REGISTRY['neon-high-implementer'].rolePool, 'neon');
     assert.equal(WORKER_REGISTRY['neon-high-implementer'].strictPin, true);
     assert.equal(WORKER_REGISTRY['neon-high-implementer'].stageId, 'STAGE_6_RELEASE');
 
-    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].pinnedSlug, 'gemini-4-hydrogen-high');
-    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].rolePool, 'hydrogen');
-    assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].pinnedSlug, 'gemini-4-neon-medium');
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].targetEffort, 'medium');
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].rolePool, 'neon');
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-medium-implementer'].stageId, 'STAGE_3_IMPLEMENTATION');
 
-    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].pinnedSlug, 'gemini-4-hydrogen-high');
-    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].rolePool, 'hydrogen');
-    assert.equal(WORKER_REGISTRY['hydrogen-high-researcher'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].pinnedSlug, 'gemini-4-neon-high');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].targetEffort, 'high');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].rolePool, 'neon');
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].strictPin, true);
+    assert.equal(WORKER_REGISTRY['neon-high-researcher'].stageId, 'STAGE_1_CONTEXT');
 
     assert.equal(WORKER_REGISTRY['neon-low-implementer'].pinnedSlug, 'gemini-4-neon-low');
     assert.equal(WORKER_REGISTRY['neon-low-implementer'].targetEffort, 'low');
@@ -5643,6 +5660,7 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
     assert.equal(WORKER_REGISTRY['neon-low-researcher'].stageId, 'STAGE_1_CONTEXT');
 
     assert.equal(parsePinnedSlug('gemini-4-neon-high').rolePool, 'neon');
+    assert.equal(parsePinnedSlug('gemini-4-neon-medium').rolePool, 'neon');
     assert.equal(parsePinnedSlug('gemini-4-neon-low').rolePool, 'neon');
     assert.equal(parsePinnedSlug('gemini-4-hydrogen-high').rolePool, 'hydrogen');
   });
@@ -5659,7 +5677,7 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
     assert.deepEqual(mapQuotaBucketToModels('Gemini 4 Argon', 'gemini-argon-wtu-weekly'), ['gemini-4-argon']);
   });
 
-  it('enforces Neon Low migration invariant on role workers & Stage 1/3/5 while keeping Hydrogen High explicit workers intact', () => {
+  it('enforces Full Neon Cleanup invariant (zero active hydrogen-high built-in workers, Neon low/medium/high pins aligned with agents/*.md)', () => {
     const repoRoot = path.resolve(
       path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
       '..'
@@ -5668,23 +5686,45 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
     const hydrogenWorkers = Object.values(WORKER_REGISTRY).filter(
       (w) => typeof w.pinnedSlug === 'string' && w.pinnedSlug.startsWith('gemini-4-hydrogen')
     );
-    assert.equal(hydrogenWorkers.length, 2);
-    for (const worker of hydrogenWorkers) {
-      assert.equal(
-        worker.targetEffort,
-        'high',
-        `Worker '${worker.id}' using gemini-4-hydrogen must have targetEffort === 'high' (never 'medium')`
-      );
-      assert.equal(
-        worker.pinnedSlug,
-        'gemini-4-hydrogen-high',
-        `Worker '${worker.id}' must pin 'gemini-4-hydrogen-high'`
-      );
+    assert.equal(hydrogenWorkers.length, 0);
+    assert.equal(fs.existsSync(path.join(repoRoot, 'agents', 'hydrogen-high-implementer.md')), false);
+    assert.equal(fs.existsSync(path.join(repoRoot, 'agents', 'hydrogen-high-researcher.md')), false);
+
+    const neonMediumWorkers = Object.values(WORKER_REGISTRY).filter(
+      (w) => typeof w.pinnedSlug === 'string' && w.pinnedSlug === 'gemini-4-neon-medium'
+    );
+    assert.equal(neonMediumWorkers.length, 1);
+    for (const worker of neonMediumWorkers) {
+      assert.equal(worker.modelTier, 'pro');
+      assert.equal(worker.targetEffort, 'medium');
       const agentMd = fs.readFileSync(path.join(repoRoot, 'agents', `${worker.id}.md`), 'utf8');
+      assert.equal(agentMd.includes('model: pro'), true, `agents/${worker.id}.md must declare model: pro`);
       assert.equal(
-        agentMd.includes('# pinnedSlug: gemini-4-hydrogen-high'),
+        agentMd.includes('# pinnedSlug: gemini-4-neon-medium'),
         true,
-        `agents/${worker.id}.md must declare # pinnedSlug: gemini-4-hydrogen-high`
+        `agents/${worker.id}.md must declare # pinnedSlug: gemini-4-neon-medium`
+      );
+      assert.equal(
+        agentMd.includes('# targetEffort: medium'),
+        true,
+        `agents/${worker.id}.md must declare # targetEffort: medium`
+      );
+    }
+
+    const neonHighWorkers = Object.values(WORKER_REGISTRY).filter(
+      (w) => typeof w.pinnedSlug === 'string' && w.pinnedSlug === 'gemini-4-neon-high'
+    );
+    assert.equal(neonHighWorkers.length, 6);
+    assert.equal(neonHighWorkers.some((w) => w.id === 'neon-high-researcher'), true);
+    for (const worker of neonHighWorkers) {
+      assert.equal(worker.modelTier, 'pro');
+      assert.equal(worker.targetEffort, 'high');
+      const agentMd = fs.readFileSync(path.join(repoRoot, 'agents', `${worker.id}.md`), 'utf8');
+      assert.equal(agentMd.includes('model: pro'), true, `agents/${worker.id}.md must declare model: pro`);
+      assert.equal(
+        agentMd.includes('# pinnedSlug: gemini-4-neon-high'),
+        true,
+        `agents/${worker.id}.md must declare # pinnedSlug: gemini-4-neon-high`
       );
       assert.equal(
         agentMd.includes('# targetEffort: high'),
@@ -6241,7 +6281,16 @@ describe('AGE-12 Layer A: Protected-Policy Lock, Sync/Registry Enforcement & Mod
     assert.equal(snapshot.workers['context-enricher'].targetEffort, 'low');
     assert.equal(snapshot.workers['context-enricher'].registry.targetEffort, 'low');
     assert.equal(snapshot.workers['context-enricher'].agent.targetEffort, 'low');
-    assert.equal(snapshot.workers['hydrogen-high-implementer'].strictPin, true);
+    assert.equal(snapshot.workers['hydrogen-high-implementer'], undefined);
+    assert.equal(snapshot.workers['hydrogen-high-researcher'], undefined);
+    assert.equal(snapshot.workers['neon-medium-implementer'].strictPin, true);
+    assert.equal(snapshot.workers['neon-medium-implementer'].pinnedSlug, 'gemini-4-neon-medium');
+    assert.equal(snapshot.workers['neon-high-researcher'].strictPin, true);
+    assert.equal(snapshot.workers['neon-high-researcher'].pinnedSlug, 'gemini-4-neon-high');
+    if (snapshot.workers['game-dev-worker']) {
+      assert.equal(snapshot.workers['game-dev-worker'].pinnedSlug, 'gemini-4-neon-medium');
+      assert.equal(snapshot.workers['game-dev-worker'].targetEffort, 'medium');
+    }
     assert.deepEqual(snapshot.workers['app-verifier'].mcpServers, [
       'chrome-devtools-mcp',
       'firebase-mcp-server',
@@ -7061,9 +7110,9 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       let capturedSpawnPrompt = '';
       let capturedSpawnEnv = null;
       const job = dispatchWorkerJob({
-        workerId: 'hydrogen-high-implementer',
+        workerId: 'neon-medium-implementer',
         prompt: 'Implement approved scope for AGE-12.',
-        intent: 'Narrow verified spec implementation on Hydrogen High',
+        intent: 'Balanced verified spec implementation on Neon Medium',
         requireIntent: true,
         ticketId: 'AGE-12',
         domainId: 'OS',
@@ -7111,7 +7160,7 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       assert.throws(
         () =>
           dispatchWorkerJob({
-            workerId: 'hydrogen-high-implementer',
+            workerId: 'neon-medium-implementer',
             prompt: 'Should fail',
             intent: 'Test missing decision rejection',
             requireIntent: true,
@@ -7132,7 +7181,7 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       assert.throws(
         () =>
           dispatchWorkerJob({
-            workerId: 'hydrogen-high-implementer',
+            workerId: 'neon-medium-implementer',
             prompt: 'Should fail on tamper',
             intent: 'Test tampered decision rejection',
             requireIntent: true,
@@ -7165,7 +7214,7 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       assert.equal(inferDomainFromPath(tempRepo, { stateDir }), 'OS');
 
       const expJob = dispatchWorkerJob({
-        workerId: 'hydrogen-high-implementer',
+        workerId: 'neon-medium-implementer',
         prompt: 'Check EXP inference',
         intent: 'Test EXP cwd inference',
         requireIntent: true,
@@ -7177,7 +7226,7 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       assert.equal(expJob.domainId, 'EXP');
 
       const gameJob = dispatchWorkerJob({
-        workerId: 'hydrogen-high-implementer',
+        workerId: 'neon-medium-implementer',
         prompt: 'Check GAME inference',
         intent: 'Test GAME projects.json cwd inference',
         requireIntent: true,
@@ -7192,7 +7241,7 @@ describe('AGE-12 Layer B: Immutable Decision-ID Loop, Contract Injection & CWD D
       const explicitCode = await runCli([
         'dispatch',
         '--worker',
-        'hydrogen-high-implementer',
+        'neon-medium-implementer',
         '--intent',
         'Test explicit domain flag',
         '--domain',

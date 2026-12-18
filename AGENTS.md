@@ -33,11 +33,12 @@ The `sous` agent conducts interactive sessions. It reads the station briefing, r
 
 ### 3. Background Workers
 Workers execute long tasks in the background without blocking the operator:
-- `neon-high-implementer`: Strictly pinned to `gemini-4-neon-high` (`pro` tier) for deep implementation, OS upgrades, domain bootstrapping, and Stage 6 release.
-- `hydrogen-high-implementer` / `hydrogen-high-researcher`: Strictly pinned to `gemini-4-hydrogen-high` (`flash` tier) for narrow specs, exploratory prototyping, and broad context research.
-- `flash-scanner`: Pinned to the `flash` model tier (`gemini-4-hydrogen-high`) for fast repository triage, receipt scanning, and backlog hygiene.
-- `self-healer`: Pinned to the `flash` model tier (`gemini-4-hydrogen-high`) for failure audits and tool repairs.
-- `retrospect`: Pinned to the `flash` model tier (`gemini-4-hydrogen-high`) for mining session transcripts and drafting improvements from operator feedback.
+- `neon-high-implementer` / `neon-high-researcher`: Strictly pinned to `gemini-4-neon-high` (`pro` tier) for deep implementation, OS upgrades, domain bootstrapping, frontier research, and Stage 6 release.
+- `neon-medium-implementer` / `game-dev-worker`: Strictly pinned to `gemini-4-neon-medium` (`pro` tier) for balanced sweet-spot engineering and Godot/Blender game development.
+- `neon-low-implementer` / `neon-low-researcher`: Strictly pinned to `gemini-4-neon-low` (`pro` tier) for narrow specs, fast prototyping, and broad context research.
+- `flash-scanner`: Pinned to `gemini-4-neon-low` (`pro` tier) for fast repository triage, receipt scanning, and backlog hygiene.
+- `self-healer`: Pinned to `gemini-4-neon-high` (`pro` tier) for enforcement-first post-mortems, failure audits, and tool repairs.
+- `retrospect`: Pinned to `gemini-4-neon-low` (`pro` tier) for mining session transcripts and drafting improvements from operator feedback.
 
 ### 4. Proactive Self-Healing Promotion Loop
 Workers submit proposals across four kinds: `rule`, `skill`, `agent`, and `code`. Proposals save to isolated envelopes under `.state/reports/`. The `mise` station engine and `sous` agent auto-promote safe proposals and test-verify code proposals, keeping the system continuously upgraded without human toil.

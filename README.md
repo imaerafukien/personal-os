@@ -31,14 +31,14 @@ flowchart TD
 
 - **6-Stage Research Funnel (`mise pipeline` + `mise dispatch`):** Structured progression from broad context scoping → technical spec → TDD implementation → multi-axis outcome review → live browser/DB verification → progressive release, with explicit human approval gates.
 - **Automated Visual PR Proof (`mise publish-proof`):** An isolated verifier agent (`app-verifier`) boots the live app in Chrome DevTools across desktop and mobile (`390x844`) viewports, checks zero console errors and persisted database state, and publishes screenshot proof galleries directly onto GitHub PRs before human review.
-- **Pinned Workers & Quota-Aware Model Routing (`mise models` + `mise agents`):** 15 specialized agents with strict model/reasoning-effort pins (`gemini-4-neon-high`, `gemini-4-neon-low`, `gemini-4-hydrogen-high`), live quota probing, cooldown fallbacks, and warm session resumption (`--resume`) with stale-context guards.
+- **Pinned Workers & Quota-Aware Model Routing (`mise models` + `mise agents`):** 15 built-in + custom domain specialists with strict Gemini 4 Neon model/reasoning-effort pins (`gemini-4-neon-high`, `gemini-4-neon-medium`, `gemini-4-neon-low`), live quota probing, cooldown fallbacks, and warm session resumption (`--resume`) with stale-context guards.
 - **Protected Policy Lock & Decision Ledger (`mise policy` + `mise decisions`):** Prevents silent drift in agent definitions, model pools, or tool permissions by requiring sealed operator decision IDs before approving `config/policy-lock.json` diffs.
 - **Self-Healing Retrospective & Lesson Graduation (`mise retrospect` / `promote` / `graduate`):** Mines agent session transcripts for friction and recurring mistakes, turning them into isolated proposals that promote into git-tracked rules, skills, and domain lessons (`lessons/`).
 - **Codebase Maintainability Auditing (`mise maintain`):** Audits semantic `@purpose` docstrings, deep-module boundaries, `[ARCH-SUNSET]` active legacy branch thresholds (`>= 3`), and Schema Migration §8 legacy test `undefined` assertions across managed repositories.
 
 ---
 
-## Agent Roster (15 Built-in Workers)
+## Agent Roster (15 Built-in Workers + Custom Specialists)
 
 | Worker | Role / Stage | Default Model Pin |
 | :--- | :--- | :--- |
@@ -49,14 +49,15 @@ flowchart TD
 | `outcome-reviewer` | Stage 4 — Fresh-eyes multi-axis code & outcome review | `gemini-4-neon-high` |
 | `app-verifier` | Stage 5 — Live Chrome DevTools UI + Firestore/backend verification | `gemini-4-neon-low` |
 | `neon-high-implementer` | Stage 6 — Complex features, OS upgrades & progressive release | `gemini-4-neon-high` |
+| `neon-medium-implementer` | Dedicated strict-pinned balanced sweet-spot implementer | `gemini-4-neon-medium` |
+| `neon-high-researcher` | Dedicated strict-pinned deep frontier researcher & architecture teardowns | `gemini-4-neon-high` |
 | `neon-low-implementer` | Dedicated strict-pinned fast implementer | `gemini-4-neon-low` |
 | `neon-low-researcher` | Dedicated strict-pinned fast researcher | `gemini-4-neon-low` |
-| `hydrogen-high-implementer` | Dedicated strict-pinned Hydrogen implementer | `gemini-4-hydrogen-high` |
-| `hydrogen-high-researcher` | Dedicated strict-pinned Hydrogen researcher | `gemini-4-hydrogen-high` |
-| `maintainer` | Deep-module architecture & anti-spaghetti auditor | `gemini-4-neon-high` |
+| `maintainer` | Deep-module architecture & anti-spaghetti auditor | `claude-opus-5-5-medium` (fallback `gemini-4-neon-high`) |
 | `flash-scanner` | Repository triage, backlog hygiene & receipt scanning | `gemini-4-neon-low` |
 | `self-healer` | Enforcement-first post-mortems, runtime failure audits & guardrail proposals | `gemini-4-neon-high` |
 | `retrospect` | Session transcript mining & OS evolution proposals | `gemini-4-neon-low` |
+| `game-dev-worker` *(Custom)* | Godot 4.7 & Blender MCP Game Dev Implementer (`GAME` / Yrelica) | `gemini-4-neon-medium` |
 
 ---
 

@@ -1523,10 +1523,10 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('Usage: node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" --prompt "<task>" [options]');
       console.log('');
       console.log('Options:');
-      console.log('  --worker <id>                  Registered pinned worker ID (e.g. hydrogen-high-implementer, neon-high-implementer)');
+      console.log('  --worker <id>                  Registered pinned worker ID (e.g. neon-low-implementer, neon-medium-implementer, neon-high-implementer)');
       console.log('  --intent "<rationale>"         REQUIRED rationale explaining why this model and effort suit the task');
       console.log('  --prompt "<task>"              Task prompt passed to agy --agent');
-      console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-hydrogen-high)');
+      console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-neon-low, gemini-4-neon-medium)');
       console.log('  --model <base> --effort <lvl>  Explicit model + effort override (rejected on strictPin=true workers)');
       console.log('  --resume <jobId|convId>        Resume a previous warm worker session via agy --conversation');
       console.log('  --force-resume                 Override stale-resume guard (> 30m idle with > 100K prior context)');

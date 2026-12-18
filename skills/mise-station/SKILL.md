@@ -77,8 +77,8 @@ When wrapping up an interactive session, run the 5-step closeout sequence so the
 Never prefer UI `invoke_subagent` for delegated work. Always dispatch registered workers through `mise dispatch` with explicit `--intent` and deliberate model/effort selection (and use `--resume <jobId>` to continue warm worker conversations):
 ```bash
 node bin/mise.mjs dispatch \
-  --worker hydrogen-high-implementer \
-  --intent "Tactile combat prototyping requires hydrogen high thinking effort" \
+  --worker neon-medium-implementer \
+  --intent "Tactile combat prototyping requires balanced Neon Medium quality" \
   --cwd "C:/path/to/repo" \
   --prompt "Implement narrow Stage 3 spec..."
 ```

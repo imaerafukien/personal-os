@@ -91,11 +91,11 @@ flowchart LR
 
 ### Pro Tier (`pro`)
 - *Autonomous Ceiling*: `L3`
-- Deep engineering, domain modeling, feature coding, unit/integration test suites, and rigorous outcome reviews. Assigned to `neon-high-implementer`, `spec-architect`, `outcome-reviewer`, `maintainer`, and `sous`.
+- Deep engineering, domain modeling, feature coding, unit/integration test suites, and rigorous outcome reviews across `gemini-4-neon` (`low` / `medium` / `high`) and `claude-opus-5-5`. Assigned to `sous`, `spec-architect`, `outcome-reviewer`, `maintainer`, `self-healer`, `neon-high-implementer`, `neon-high-researcher`, `neon-medium-implementer`, `game-dev-worker`, `neon-low-implementer`, `neon-low-researcher`, `context-enricher`, `flash-implementer`, `app-verifier`, `flash-scanner`, and `retrospect`.
 
-### Flash Tier (`flash`)
+### Flash Tier (`flash` — Emergency Fallback Only)
 - *Autonomous Ceiling*: `L2`
-- High-speed bounded operations: repository sweeps, receipt extraction, session mining, friction auditing via `flash-scanner`, `self-healer`, and `retrospect`, plus funnel breadth/execution workers (`context-enricher`, `flash-implementer`, `app-verifier`) and dedicated strictly pinned Hydrogen High specialists (`hydrogen-high-implementer`, `hydrogen-high-researcher`).
+- Reserved strictly as an emergency fallback pool (`gemini-4-hydrogen`) when Neon/Opus quotas are exhausted. All active high-speed bounded operations (repository sweeps, receipt extraction, session mining, funnel Stage 1/3/5 execution, and fast prototyping) default to `gemini-4-neon-low`.
 
 ### Always Dispatch with Intent (`mise dispatch`, Never Prefer `invoke_subagent`)
 - **Retire `invoke_subagent` & `define_subagent`**: Never prefer or use `invoke_subagent` or ephemeral `define_subagent` helpers; `agents/sous.md` removes both tools and `validateAgentRegistry()` rejects them across `agents/*.md`.
@@ -129,7 +129,7 @@ When workers prepare to branch or code, `collectProjectProfile` dynamically disc
 
 ## 5. Dual-Lane Workflow: Production Funnel vs. Fast Discovery (`FUNNEL` vs. `DISCOVERY`)
 `personal-os` supports two explicit workflow lanes configured per domain via `mise onboard --lane <funnel|discovery>`:
-- **`DISCOVERY` (Fast Vibe-Coding & Prototype Lab)**: For exploratory sandboxes (`rhythm-relic-lab`, learning spikes, game-feel experiments). Bypasses Stage 1/2 specs, Stage 4/5 reviews, and Linear branch overhead; `sous` orchestrates rapid iteration by dispatching `hydrogen-high-implementer`, `hydrogen-high-researcher`, or `neon-high-implementer` via `mise dispatch`, guarded only by fast local `verifyCommand` (`npm test && npm run build`) and operator playtesting. See [discovery-fast-loop.md](./discovery-fast-loop.md).
+- **`DISCOVERY` (Fast Vibe-Coding & Prototype Lab)**: For exploratory sandboxes (`rhythm-relic-lab`, learning spikes, game-feel experiments). Bypasses Stage 1/2 specs, Stage 4/5 reviews, and Linear branch overhead; `DISCOVERY_FAST_LOOP` defaults to `gemini-4-neon-low` and `sous` orchestrates rapid iteration by dispatching `neon-low-implementer`, `neon-low-researcher`, `neon-medium-implementer`, `game-dev-worker`, `neon-high-implementer`, or `neon-high-researcher` via `mise dispatch`, guarded only by fast local `verifyCommand` (`npm test && npm run build`) and operator playtesting. See [discovery-fast-loop.md](./discovery-fast-loop.md).
 - **`FUNNEL` (6-Stage Research Funnel & Staged Delivery Pipeline)**: Default for production codebases (`EXP`, `BIZ`, production `GAME` repos). To eliminate scope drift, context hallucinations, and undocumented workarounds, all production feature tickets and complex GitHub issues traverse the deterministic 6-Stage Research Funnel:
 
 ```mermaid
@@ -218,7 +218,7 @@ flowchart LR
     Promoter --> Resolved[".state/mistakes-resolved.json\n(Marked Resolved + Audit Link)"]
 ```
 
-1. **Subagent & Worker Error Mining**: Background workers (`neon-high-implementer`, `hydrogen-high-implementer`, `flash-scanner`, `self-healer`) execute asynchronously without direct user input. `collectSessionRetrospect()` mines step errors (`step.status === 'ERROR'`) across **both** `human` and `subagent` runs, assigning deterministic mistake IDs (`err:<session-id>:<step-index>`).
+1. **Subagent & Worker Error Mining**: Background workers (`neon-high-implementer`, `neon-medium-implementer`, `neon-low-implementer`, `flash-scanner`, `self-healer`) execute asynchronously without direct user input. `collectSessionRetrospect()` mines step errors (`step.status === 'ERROR'`) across **both** `human` and `subagent` runs, assigning deterministic mistake IDs (`err:<session-id>:<step-index>`).
 2. **Mistake Resolution Ledger**: The workspace tracks resolved issues in `.state/mistakes-resolved.json`. Proposals that fix known failures declare `resolves: ['err:...', 'sig:...']`.
 3. **Automatic Audit Linkage**: When a proposal is promoted, `promoteProposal()` automatically records the resolution in `.state/mistakes-resolved.json` with the proposal ID and timestamp, closing the mistake loop.
 4. **Per-Project Lesson Memory**: Project-specific invariants and lessons are recorded in `lessons/<DOMAIN>.md` (such as `lessons/EXP.md`). Proposals with `kind: 'lesson'` auto-promote into the codebase and are indexed by `collectProjectProfile()` and `buildAutoDispatchQueue()`.

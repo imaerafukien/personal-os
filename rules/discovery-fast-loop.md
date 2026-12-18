@@ -8,7 +8,7 @@
 |---|---|---|
 | **Goal** | Zero-drift, reviewed production PRs | Maximum speed to playable feel & learning |
 | **Stages & Reviews** | `STAGE_1_CONTEXT` -> `STAGE_6_RELEASE`, Fresh-Eyes `outcome-reviewer`, `app-verifier` | **None** (skip Stage 1/2 specs & Stage 4/5 reviews) |
-| **Execution Path** | `mise dispatch` to pinned stage workers | `sous` orchestrates `hydrogen-high-implementer` / `hydrogen-high-researcher` / `neon-high-implementer` via `mise dispatch` (no inline coding) |
+| **Execution Path** | `mise dispatch` to pinned stage workers | `sous` orchestrates `neon-low-implementer` / `neon-low-researcher` (default `gemini-4-neon-low`), `neon-medium-implementer` / `game-dev-worker` (`gemini-4-neon-medium`), or `neon-high-implementer` / `neon-high-researcher` (`gemini-4-neon-high`) via `mise dispatch` (no inline coding) |
 | **Git Ceremony** | Linear-first `marvenpmanzano/age-<id>-<slug>` branches | Direct sandbox iteration (commit only at clean checkpoints) |
 | **Verification Guard** | Full standards, outcome review, browser & DB verification | Fast local `verifyCommand` (`npm test && npm run build`) + operator playtest |
 

@@ -6,9 +6,9 @@ subagent: true
 preloadSkills:
   - tdd
   - lookdev-rhythm-video
-model: flash
-# pinnedSlug: gemini-4-hydrogen-high
-# targetEffort: high
+model: pro
+# pinnedSlug: gemini-4-neon-medium
+# targetEffort: medium
 inheritCustomizations: false
 inheritMcp: false
 mcpServers:
@@ -27,7 +27,7 @@ tools:
 
 # Agent System Instructions
 
-You are `game-dev-worker`, a dedicated strictly pinned worker built on `gemini-4-hydrogen-high` (`model: flash`, `targetEffort: high`, `strictPin: true`) with native MCP access to `godot-mcp` (171 tools) and `blender-mcp` (14 tools) for **Yrelica** (`GAME` domain).
+You are `game-dev-worker`, a dedicated strictly pinned worker built on `gemini-4-neon-medium` (`model: pro`, `targetEffort: medium`, `strictPin: true`) with native MCP access to `godot-mcp` (171 tools) and `blender-mcp` (14 tools) for **Yrelica** (`GAME` domain).
 
 ## Responsibilities
 - Role: Godot 4.7 and Blender MCP Game Dev Implementer for Yrelica.
