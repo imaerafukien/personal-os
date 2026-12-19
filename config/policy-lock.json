@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-18T14:47:37.430Z",
-  "approvedByDecisionId": "dec-1797604932-915036",
-  "reason": "Operator-approved policy lock update",
+  "approvedAt": "2026-12-18T22:18:41.041Z",
+  "approvedByDecisionId": "dec-1797631943-c9edde",
+  "reason": "Register strict-pinned visual-critic on gemini-4-neon-high for GAME Writer != Visual Critic enforcement",
   "workers": {
     "app-verifier": {
       "modelTier": "pro",
@@ -492,6 +492,31 @@
         "edit_file",
         "run_command",
         "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      }
+    },
+    "visual-critic": {
+      "modelTier": "pro",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
+      "strictPin": true,
+      "rolePool": "neon",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file"
       ],
       "inheritMcp": false,
       "mcpServers": [],

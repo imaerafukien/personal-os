@@ -7882,4 +7882,53 @@ describe('Global GEMINI.md Sync & Default Agent sous Migration', () => {
     assert.equal(parsedSkill.valid, true);
     assert.equal(parsedSkill.name, 'sous');
   });
+
+  it('enforces GAME Writer != Visual Critic via strict-pinned read-only visual-critic, rules, lessons, and global config', () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const snapshot = buildPolicySnapshot({ repoRoot });
+    const critic = snapshot.workers['visual-critic'];
+
+    assert.ok(critic, 'visual-critic must be registered in policy snapshot');
+    assert.equal(critic.modelTier, 'pro');
+    assert.equal(critic.pinnedSlug, 'gemini-4-neon-high');
+    assert.equal(critic.targetEffort, 'high');
+    assert.equal(critic.strictPin, true);
+    assert.equal(critic.tools.includes('view_file'), true, 'visual-critic must mount view_file to inspect media');
+    for (const forbidden of ['write_file', 'edit_file', 'notebook_edit', 'run_command']) {
+      assert.equal(
+        critic.tools.includes(forbidden),
+        false,
+        `visual-critic must be strictly read-only and blind (cannot mount ${forbidden})`
+      );
+    }
+
+    const criticMd = fs.readFileSync(path.join(repoRoot, 'agents', 'visual-critic.md'), 'utf8');
+    assert.match(criticMd, /# pinnedSlug:\s*gemini-4-neon-high/);
+    assert.match(criticMd, /# targetEffort:\s*high/);
+    assert.match(criticMd, /VERDICT:\s*PASS/);
+    assert.match(criticMd, /VERDICT:\s*REJECT/);
+    assert.match(criticMd, /BLOCKER/);
+    assert.match(criticMd, /POLISH/);
+    assert.match(criticMd, /Legs, Knees/i);
+    assert.match(criticMd, /Ankles and Feet/i);
+    assert.match(criticMd, /Torso Posture/i);
+    assert.match(criticMd, /Mesh Integrity/i);
+    assert.match(criticMd, /Secondary Motion/i);
+    assert.match(criticMd, /AAA Action Readability/i);
+
+    const discoveryRule = fs.readFileSync(path.join(repoRoot, 'rules', 'discovery-fast-loop.md'), 'utf8');
+    assert.match(discoveryRule, /Writer != Visual Critic/);
+    assert.match(discoveryRule, /--clean-hud --contact-sheet/);
+    assert.match(discoveryRule, /visual-critic/);
+
+    const gameLessons = fs.readFileSync(path.join(repoRoot, 'lessons', 'GAME.md'), 'utf8');
+    assert.match(gameLessons, /## 5\./);
+    assert.match(gameLessons, /Goodhart/i);
+    assert.match(gameLessons, /world-space/i);
+    assert.match(gameLessons, /Writer != Visual Critic/);
+
+    const globalGemini = fs.readFileSync(path.join(repoRoot, 'config', 'global-gemini.md'), 'utf8');
+    assert.match(globalGemini, /\| `visual-critic`/);
+    assert.match(globalGemini, /Writer != Visual Critic/);
+  });
 });
