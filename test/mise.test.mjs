@@ -7931,4 +7931,55 @@ describe('Global GEMINI.md Sync & Default Agent sous Migration', () => {
     assert.match(globalGemini, /\| `visual-critic`/);
     assert.match(globalGemini, /Writer != Visual Critic/);
   });
+
+  it('codifies Atomic Single-Block Loop, Worker Video Micro-Probe, Video-Native Rig-Tier Critic & AAA Stair/IK Lessons', () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+
+    const criticMd = fs.readFileSync(path.join(repoRoot, 'agents', 'visual-critic.md'), 'utf8');
+    assert.match(criticMd, /VideoOptions/i);
+    assert.match(criticMd, /ContentLayers/i);
+    assert.match(criticMd, /MediaResolution/i);
+    assert.match(criticMd, /blockout_22_bone/);
+    assert.match(criticMd, /production_rig/);
+    assert.match(criticMd, /Rig[- ]Tier/i);
+    assert.match(criticMd, /foot[- ]sliding/i);
+    assert.match(criticMd, /keyframes?/i);
+
+    const workerMd = fs.readFileSync(path.join(repoRoot, 'agents', 'game-dev-worker.md'), 'utf8');
+    assert.match(workerMd, /Atomic Single-Block/i);
+    assert.match(workerMd, /mega-batch/i);
+    assert.match(workerMd, /probe_case\.mjs/);
+    assert.match(workerMd, /VideoOptions/i);
+    assert.match(workerMd, /run_evalset\.mjs\s+--suite\s+all/);
+    assert.match(workerMd, /Writer != Visual Critic/);
+    assert.match(workerMd, /heel overhang/i);
+    assert.match(workerMd, /riser penetration/i);
+
+    const discoveryRule = fs.readFileSync(path.join(repoRoot, 'rules', 'discovery-fast-loop.md'), 'utf8');
+    assert.match(discoveryRule, /Atomic Single-Block/i);
+    assert.match(discoveryRule, /mega-batch/i);
+    assert.match(discoveryRule, /probe_case\.mjs/);
+    assert.match(discoveryRule, /run_evalset\.mjs\s+--suite\s+all/);
+    assert.match(discoveryRule, /blockout_22_bone/);
+    assert.match(discoveryRule, /production_rig/);
+    assert.match(discoveryRule, /VideoOptions/i);
+
+    const gameLessons = fs.readFileSync(path.join(repoRoot, 'lessons', 'GAME.md'), 'utf8');
+    assert.match(gameLessons, /Atomic Single-Block/i);
+    assert.match(gameLessons, /probe_case\.mjs/);
+    assert.match(gameLessons, /blockout_22_bone/);
+    assert.match(gameLessons, /production_rig/);
+    assert.match(gameLessons, /Invisible Smooth Ramp Collider/i);
+    assert.match(gameLessons, /vector-projection/i);
+    assert.match(gameLessons, /gimbal lock/i);
+    assert.match(gameLessons, /plant-gated IK/i);
+
+    const globalGemini = fs.readFileSync(path.join(repoRoot, 'config', 'global-gemini.md'), 'utf8');
+    assert.match(globalGemini, /blockout_22_bone/);
+    assert.match(globalGemini, /Atomic Single-Block/i);
+
+    const sousMd = fs.readFileSync(path.join(repoRoot, 'agents', 'sous.md'), 'utf8');
+    assert.match(sousMd, /blockout_22_bone/);
+    assert.match(sousMd, /Atomic Single-Block/i);
+  });
 });
