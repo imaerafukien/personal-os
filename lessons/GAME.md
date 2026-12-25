@@ -121,5 +121,32 @@ flowchart LR
 ### Verified Local Motion Tooling Stack & Rig Invariants
 - **NVIDIA Kimodo (Local Motion Generation)**: Installed natively at `D:\dev\tools\kimodo` (Python 3.12, `torch 2.11+cu128`, ungated `McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp` + `nvidia/Kimodo-SOMA-RP-v1.1`, `HF_HOME=D:\dev\tools\kimodo\.hf_cache`, `TEXT_ENCODER_DEVICE=cpu`, `~5s` / `1.13GB` VRAM).
 - **Headless Blender Retargeter**: Blender `5.3.1` retargeter at `D:\dev\yrelica\tools\soma_bvh_to_godot_glb.py`.
-- **Cascadeur MCP**: Cascadeur `2026.3.2` MCP at `http://127.0.0.1:8765` (Free supports import + AutoPhysics + viewport capture; Indie `$8/mo` required for FBX/GLB export).
+- **Cascadeur MCP**: Local endpoint `http://127.0.0.1:8765` (see §6 caveat regarding `2026.3.2` `cascadeur-mcp` breakage and Free-tier FBX export lock).
 - **Godot `TwoBoneIK3D` & Fighter Rig Invariant**: Enforce `TwoBoneIK3D` `SECONDARY_DIRECTION_MINUS_Z` bone-roll rule + `min_foot_forward_dot >= 0.45` invariant on `yrelica_fighter_rigged.glb`.
+
+---
+
+## 6. Universal Engine-Agnostic AAA Animation & Motion Matching Workflow
+
+### High Level Context
+Empirically proven animation pipeline boundaries and locomotion physics invariants that transfer cleanly across **Godot 4.7.2**, **Unreal Engine 5**, and **Unity**. Separating commercial-clean optical mocap sourcing from Motion Matching runtime execution prevents license contamination, foot-skating crossfades, and fragile single-clip Python workarounds.
+
+### Commercial-Clean Engine-Agnostic Toolchain & License Boundaries
+- **APPROVED (`$0` Commercial-Clean)**:
+  - **NVlabs/GEM-X**: Apache-2.0, ungated, zero SMPL weights, `3.65 GB` VRAM on RTX 5060 Ti 16GB, native 77-joint SOMA (`D:\dev\tools\gem-x\gem_pt_to_soma_bvh.py`).
+  - **100STYLE**: CC BY 4.0, 60 Hz multi-cam Vicon optical mocap BVHs only (zero `Geno.fbx` mesh), archived at `D:\dev\tools\100style\`.
+  - **Adobe Mixamo**: Free commercial optical mocap (`Action Adventure Pack` + `Locomotion Pack` archived in `D:\dev\tools\mixamo_raw\`).
+  - **`mrqasuka/godot-motion-matching`**: Pure MIT C++ GDExtension `PoseSearch` + Hermite-cubic `BlendStackNode`, verified natively on Godot `4.7.2` with zero Epic/UE5 sample assets.
+- **REJECTED FOR SHIPPING**:
+  - Non-commercial `SMPL` / `SMPL-X` / `LAFAN1` / `Bandai-Namco` weights.
+  - Epic UE5 `GASP` sample assets (UE-only license).
+  - `bones-studio/seed` (`BONES-SEED`: gated, `758 GB`, `$1M` annual revenue cap auto-termination).
+- **CAVEAT (Cascadeur)**:
+  - Cascadeur `2026.3.2` breaks `cascadeur-mcp` `v0.1.0` (`NATIVE_BUILD_UNVERIFIED` expects `2026.2.3` build `44356`, plus `DataViewer.get_any_description_value_by_name` Python API break), and the Free tier disables FBX export. Only consider Indie (`$8/mo`) downgraded to `2026.2.3` for batched hero combat AutoPhysics passes.
+
+### Five Empirically Proven Engine-Agnostic AAA Locomotion Laws
+- **Law 1 (Zero Wide-Stance SLERP Drag)**: Never SLERP-blend a wide braking stance into Idle while clamping soles to `Z=0` — that mathematically forces both boots to skate across the floor. Either use a clip that naturally completes a lifted recovery step into Idle's 3D `(X, Z)` footprint, or append an analytical 2-bone leg IK 1-foot lifted recovery step (`tools/ik_recovery_step.py`: `0.000m` XY slide, `0.0°` planted yaw twist, exact 3D `(X, Z)` landing).
+- **Law 2 (Velocity-Based Phase Matching / Motion Matching)**: Static foot-position lead checks pick the wrong leg `~47%` of the time in Jog/Sprint (causing opposite-thigh invisible-chair crossfade collapses). Always match by relative foot velocity or use `PoseSearch` + `BlendStackNode` with manual `AnimationTree.advance(delta)` (eliminates 1-frame root-motion lag and cuts torture yaw spikes `27.6 -> 19.5 deg/tick`).
+- **Law 3 (Flat-Ground Foot-IK Horizontal Lock)**: Never run soft-knee horizontal inward reach clamping on flat ground (`pelvis_ground_offset_modifier.gd`); guard horizontal inward foot pull strictly to stairs/slopes so ramping IK weight `0 -> 1` never drags planted boots laterally inward.
+- **Law 4 (Stance & Hips Breathing Hygiene)**: Avoid abnormally wide duck-footed Idles (`52cm` / `45°` toe-out forces planted floor twist) and never drop Hips `>6mm` in Idle breathing (stacks with mocap drift to buckle knees forward). Carry camera-readable Idle breathing in chest/shoulders/arms/level head, and pause `PoseSearch` re-selection when settled in Idle so `BlendStackNode` does not reset Idle time every frame.
+- **Law 5 (Database Quality Over Single-Clip Python Hacks)**: Motion Matching eliminates `StateMachine` entry pops, but cannot fix placeholder single-frame clips (e.g., old `Dash`) or over-edited single clips. Scale AAA locomotion by feeding cohesive multi-clip optical mocap databases into `PoseSearch` + `BlendStackNode`, reserving stylized/AutoPhysics tools for hero combat moves.
