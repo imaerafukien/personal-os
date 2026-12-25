@@ -153,6 +153,7 @@ const VALUE_FLAGS = new Set([
   'project',
   'mode',
   'prompt',
+  'prompt-file',
   'cwd',
   'timeout',
   'claims',
@@ -1534,12 +1535,13 @@ export async function runCli(args = process.argv.slice(2)) {
 
   if (parsed.command === 'dispatch') {
     if (parsed.flags.help || parsed.positionals[0] === 'help') {
-      console.log('Usage: node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" --prompt "<task>" [options]');
+      console.log('Usage: node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>" (--prompt "<task>" | --prompt-file <path>) [options]');
       console.log('');
       console.log('Options:');
       console.log('  --worker <id>                  Registered pinned worker ID (e.g. neon-low-implementer, neon-medium-implementer, neon-high-implementer)');
       console.log('  --intent "<rationale>"         REQUIRED rationale explaining why this model and effort suit the task');
       console.log('  --prompt "<task>"              Task prompt passed to agy --agent');
+      console.log('  --prompt-file <path>           Read UTF-8 task prompt directly from file (recommended on Windows PowerShell 5.1)');
       console.log('  --slug <pinnedSlug>            Intentional pinned slug selection (e.g. gemini-4-neon-low, gemini-4-neon-medium)');
       console.log('  --model <base> --effort <lvl>  Explicit model + effort override (rejected on strictPin=true workers)');
       console.log('  --resume <jobId|convId>        Resume a previous warm worker session via agy --conversation');
@@ -1553,7 +1555,9 @@ export async function runCli(args = process.argv.slice(2)) {
       return 0;
     }
     const workerId = parsed.values.worker;
-    const prompt = parsed.values.prompt;
+    const inlinePrompt = parsed.values.prompt;
+    const promptFileArg = parsed.values['prompt-file'];
+    const hasPromptFileFlag = Boolean(promptFileArg || parsed.flags['prompt-file']);
     const intent = parsed.values.intent || '';
     const slug = parsed.values.slug || null;
     const model = parsed.values.model || null;
@@ -1564,8 +1568,46 @@ export async function runCli(args = process.argv.slice(2)) {
       console.error('Error: --worker is required for dispatch.');
       return 1;
     }
+    if (parsed.positionals.length > 0 && (inlinePrompt || hasPromptFileFlag)) {
+      const preview = parsed.positionals
+        .slice(0, 5)
+        .map((p) => JSON.stringify(p))
+        .join(', ');
+      const suffix =
+        parsed.positionals.length > 5 ? ` (+${parsed.positionals.length - 5} more)` : '';
+      console.error(
+        `Error: Unexpected extra positional argument(s) passed to dispatch: ${preview}${suffix}. ` +
+          'This usually indicates Windows PowerShell 5.1 split unescaped quotes or backticks in --prompt. ' +
+          'Write the prompt to a UTF-8 file and pass --prompt-file <path> instead.'
+      );
+      return 1;
+    }
+    if (inlinePrompt && hasPromptFileFlag) {
+      console.error('Error: Specify either --prompt or --prompt-file for dispatch, not both.');
+      return 1;
+    }
+    let prompt = inlinePrompt;
+    if (hasPromptFileFlag) {
+      if (!promptFileArg) {
+        console.error('Error: --prompt-file requires a file path.');
+        return 1;
+      }
+      const resolvedPromptFile = path.resolve(promptFileArg);
+      let rawPrompt;
+      try {
+        rawPrompt = fs.readFileSync(resolvedPromptFile, 'utf8');
+      } catch (err) {
+        console.error(`Error: Failed to read --prompt-file '${promptFileArg}': ${err.message}`);
+        return 1;
+      }
+      prompt = rawPrompt.replace(/^\uFEFF/, '');
+      if (!prompt.trim()) {
+        console.error(`Error: --prompt-file '${promptFileArg}' is empty.`);
+        return 1;
+      }
+    }
     if (!prompt) {
-      console.error('Error: --prompt is required for dispatch.');
+      console.error('Error: --prompt or --prompt-file is required for dispatch.');
       return 1;
     }
     if (!intent.trim()) {

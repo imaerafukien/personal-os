@@ -1231,12 +1231,18 @@ describe('Outer-Loop Autonomy Ladder and Model-Tier Scaling Invariants', () => {
     ]);
     assert.equal(DOMAIN_REGISTRY.EXP.verifyCommand, 'npm run check-all && npm run build');
 
-    assert.deepEqual(DOMAIN_REGISTRY.GAME.standardsFiles, [
-      'GDD.md',
-      'CONTRIBUTING.md',
-      'README.md',
+    assert.deepEqual(DOMAIN_REGISTRY.GAME.standardsFiles, ['README.md']);
+    assert.equal(DOMAIN_REGISTRY.GAME.lessonFile, 'lessons/GAME.md');
+    assert.equal(DOMAIN_REGISTRY.GAME.localPath, 'D:/dev/yrelica');
+    assert.equal(DOMAIN_REGISTRY.GAME.repoOwner, 'imaerafukien');
+    assert.equal(DOMAIN_REGISTRY.GAME.repoName, 'yrelica-godot');
+    assert.equal(DOMAIN_REGISTRY.GAME.workflowLane, 'DISCOVERY');
+    assert.equal(DOMAIN_REGISTRY.GAME.verifyCommand, 'node tools/run_evalset.mjs --suite all');
+    assert.deepEqual(DOMAIN_REGISTRY.GAME.externalDocs, [
+      'https://docs.godotengine.org/en/stable/',
+      'https://docs.blender.org/manual/en/latest/',
+      'https://github.com/NVlabs/GEM-X',
     ]);
-    assert.equal(DOMAIN_REGISTRY.GAME.verifyCommand, 'npm test');
 
     assert.deepEqual(DOMAIN_REGISTRY.JOB.standardsFiles, ['RUBRIC.md', 'README.md']);
     assert.equal(DOMAIN_REGISTRY.JOB.verifyCommand, 'npm test');
@@ -7981,5 +7987,246 @@ describe('Global GEMINI.md Sync & Default Agent sous Migration', () => {
     const sousMd = fs.readFileSync(path.join(repoRoot, 'agents', 'sous.md'), 'utf8');
     assert.match(sousMd, /blockout_22_bone/);
     assert.match(sousMd, /Atomic Single-Block/i);
+  });
+});
+
+describe('mise dispatch PowerShell 5.1 Hardening (--prompt-file & stray positional rejection)', () => {
+  const realRepoRoot = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    '..'
+  );
+
+  it('loads UTF-8 prompts (stripping PS 5.1 BOM and preserving quotes/backticks/newlines) via --prompt-file', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-prompt-file-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const expectedPrompt = [
+      'Line 1: Keep "double quotes" and \'single quotes\' intact.',
+      'Line 2: Run `node tools/probe_case.mjs --case dash` and inspect $env:PATH.',
+      'Line 3: Pass K=[[800,0,320],[0,800,240],[0,0,1]] cleanly.',
+    ].join('\n');
+    const promptFile = path.join(tempRepo, 'task-prompt.txt');
+    // Prepend UTF-8 BOM to simulate Windows PowerShell 5.1 Out-File -Encoding utf8
+    fs.writeFileSync(promptFile, `\uFEFF${expectedPrompt}`, 'utf8');
+
+    const stdoutChunks = [];
+    const origLog = console.log;
+    console.log = (...args) => stdoutChunks.push(args.join(' '));
+    try {
+      const code = await runCli([
+        'dispatch',
+        '--worker',
+        'neon-low-implementer',
+        '--intent',
+        'Test --prompt-file UTF-8 loading',
+        '--prompt-file',
+        promptFile,
+        '--dry-run',
+        '--json',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(code, 0);
+      const job = JSON.parse(stdoutChunks.join('\n'));
+      assert.equal(job.status, 'DRY_RUN');
+      assert.equal(job.prompt, expectedPrompt);
+      assert.equal(job.prompt.startsWith('\uFEFF'), false);
+    } finally {
+      console.log = origLog;
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects missing, empty, or conflicting --prompt-file and --prompt options', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-prompt-file-err-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const emptyFile = path.join(tempRepo, 'empty.txt');
+    fs.writeFileSync(emptyFile, '   \r\n\t  ', 'utf8');
+    const validFile = path.join(tempRepo, 'valid.txt');
+    fs.writeFileSync(validFile, 'Valid prompt body', 'utf8');
+
+    const stderrChunks = [];
+    const origErr = console.error;
+    console.error = (...args) => stderrChunks.push(args.join(' '));
+    try {
+      const missingCode = await runCli([
+        'dispatch',
+        '--worker',
+        'neon-low-implementer',
+        '--intent',
+        'Test missing prompt file',
+        '--prompt-file',
+        path.join(tempRepo, 'does-not-exist.txt'),
+        '--dry-run',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(missingCode, 1);
+      assert.match(stderrChunks.join('\n'), /--prompt-file/);
+
+      stderrChunks.length = 0;
+      const emptyCode = await runCli([
+        'dispatch',
+        '--worker',
+        'neon-low-implementer',
+        '--intent',
+        'Test empty prompt file',
+        '--prompt-file',
+        emptyFile,
+        '--dry-run',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(emptyCode, 1);
+      assert.match(stderrChunks.join('\n'), /empty/i);
+
+      stderrChunks.length = 0;
+      const bothCode = await runCli([
+        'dispatch',
+        '--worker',
+        'neon-low-implementer',
+        '--intent',
+        'Test conflicting prompt flags',
+        '--prompt',
+        'Inline prompt',
+        '--prompt-file',
+        validFile,
+        '--dry-run',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(bothCode, 1);
+      assert.match(stderrChunks.join('\n'), /not both/i);
+    } finally {
+      console.error = origErr;
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects stray extra positional arguments on dispatch when --prompt or --prompt-file is passed', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-stray-pos-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const validFile = path.join(tempRepo, 'valid.txt');
+    fs.writeFileSync(validFile, 'Valid prompt body', 'utf8');
+
+    const stderrChunks = [];
+    const origErr = console.error;
+    console.error = (...args) => stderrChunks.push(args.join(' '));
+    try {
+      const promptStrayCode = await runCli([
+        'dispatch',
+        '--worker',
+        'neon-low-implementer',
+        '--intent',
+        'Test stray positionals with --prompt',
+        '--prompt',
+        'Truncated first token',
+        'stray-word-1',
+        'stray-word-2',
+        '--dry-run',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(promptStrayCode, 1);
+      assert.match(stderrChunks.join('\n'), /positional/i);
+      assert.match(stderrChunks.join('\n'), /--prompt-file/);
+
+      stderrChunks.length = 0;
+      const fileStrayCode = await runCli([
+        'dispatch',
+        '--worker',
+        'neon-low-implementer',
+        '--intent',
+        'Test stray positionals with --prompt-file',
+        '--prompt-file',
+        validFile,
+        'unexpected-tail',
+        '--dry-run',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(fileStrayCode, 1);
+      assert.match(stderrChunks.join('\n'), /positional/i);
+      assert.match(stderrChunks.join('\n'), /--prompt-file/);
+    } finally {
+      console.error = origErr;
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('codifies Yrelica GAME onboarding, Two-Speed Discovery loop, 2-Min Upward-Bounce & Prompt-to-3D-Animation Studio Pipeline without affecting EXP/FUNNEL', () => {
+    // 1. EXP domain & FUNNEL lane remain completely untouched
+    assert.equal(DOMAIN_REGISTRY.EXP.repoName, 'expense-tracker');
+    assert.equal(DOMAIN_REGISTRY.EXP.verifyCommand, 'npm run check-all && npm run build');
+    assert.deepEqual(DOMAIN_REGISTRY.EXP.standardsFiles, [
+      'CONTRIBUTING.md',
+      'SPECS.md',
+      'README.md',
+      'firestore.rules',
+    ]);
+    assert.equal(DOMAIN_REGISTRY.EXP.workflowLane, undefined);
+
+    // 2. GAME domain cleanly onboarded to Yrelica
+    assert.equal(DOMAIN_REGISTRY.GAME.localPath, 'D:/dev/yrelica');
+    assert.equal(DOMAIN_REGISTRY.GAME.repoOwner, 'imaerafukien');
+    assert.equal(DOMAIN_REGISTRY.GAME.repoName, 'yrelica-godot');
+    assert.equal(DOMAIN_REGISTRY.GAME.workflowLane, 'DISCOVERY');
+    assert.equal(DOMAIN_REGISTRY.GAME.verifyCommand, 'node tools/run_evalset.mjs --suite all');
+
+    // 3. Discovery rule + global config GAME/DISCOVERY summary
+    const discoveryRule = fs.readFileSync(path.join(realRepoRoot, 'rules', 'discovery-fast-loop.md'), 'utf8');
+    assert.match(discoveryRule, /Live Discovery Mode/i);
+    assert.match(discoveryRule, /Checkpoint Certification Mode/i);
+    assert.match(discoveryRule, /Pre-Flight Data Check/i);
+    assert.match(discoveryRule, /--prompt-file/);
+    assert.match(discoveryRule, /git diff/i);
+    assert.match(discoveryRule, />=\s*12 fps/i);
+
+    const globalGemini = fs.readFileSync(path.join(realRepoRoot, 'config', 'global-gemini.md'), 'utf8');
+    assert.match(globalGemini, /Live Discovery Mode/i);
+    assert.match(globalGemini, /Checkpoint Certification Mode/i);
+    assert.match(globalGemini, /D:\/dev\/yrelica/);
+    assert.match(globalGemini, /imaerafukien\/yrelica-godot/);
+    assert.match(globalGemini, /--prompt-file/);
+
+    // 4. game-dev-worker.md
+    const workerMd = fs.readFileSync(path.join(realRepoRoot, 'agents', 'game-dev-worker.md'), 'utf8');
+    assert.match(workerMd, /2-Minute Upward-Bounce Rule/i);
+    assert.match(workerMd, /FPS:\s*12\.\.16/);
+    assert.match(workerMd, /Studio Video-to-Rig Motion Synthesis/i);
+
+    // 5. lessons/GAME.md (§4, §5, §7)
+    const gameLessons = fs.readFileSync(path.join(realRepoRoot, 'lessons', 'GAME.md'), 'utf8');
+    assert.match(gameLessons, /Studio Video-to-Rig Motion Synthesis/i);
+    assert.match(gameLessons, /Live Discovery Mode/i);
+    assert.match(gameLessons, /Checkpoint Certification Mode/i);
+    assert.match(gameLessons, /FPS:\s*12\.\.16/);
+    assert.match(gameLessons, /## 7\./);
+    assert.match(gameLessons, /camera\.intrinsics/);
+    assert.match(gameLessons, /--camera-mode static/);
+    assert.match(gameLessons, /--postprocess --soma-assets assets\/soma/);
+    assert.match(gameLessons, /--snap-end-pose/);
+    assert.match(gameLessons, /100STYLE/i);
+    assert.match(gameLessons, /\*_FR\.bvh/);
+    assert.match(gameLessons, /NVlabs\/nanolize/i);
+
+    // 6. skills/lookdev-rhythm-video/SKILL.md
+    const lookdevSkill = fs.readFileSync(
+      path.join(realRepoRoot, 'skills', 'lookdev-rhythm-video', 'SKILL.md'),
+      'utf8'
+    );
+    assert.match(lookdevSkill, /Studio Video-to-Rig Motion Synthesis/i);
+    assert.match(lookdevSkill, /camera\.intrinsics/);
+    assert.match(lookdevSkill, /--camera-mode static/);
+    assert.match(lookdevSkill, /--postprocess --soma-assets assets\/soma/);
+    assert.match(lookdevSkill, /\$0\.07/);
   });
 });

@@ -71,15 +71,15 @@ Web/TypeScript prototypes validate combat feel rapidly while targeting future na
 
 ---
 
-## 4. Generative Video Dormancy & Real-Engine Combat Feel Authority
+## 4. Studio Video-to-Rig Motion Synthesis vs Real-Engine Combat Feel Authority
 
 ### High Level Context
-Empirical evaluation of `gemini-omni-1.2-flash` for cel-shaded combat choreography showed that generative video cannot guarantee rigid-body contact physics, recoil impulse, or deterministic hitstop timing across chained action shots.
+Empirical evaluation of `gemini-omni-1.2-flash` for cel-shaded combat choreography showed that generative video cannot guarantee rigid-body contact physics, recoil impulse, or deterministic hitstop timing for direct final-pixel combat rendering. However, when paired with calibrated Blender studio keyframes and local `NVlabs/GEM-X` 3D motion extraction, `gemini-omni-1.2-flash` is highly effective for generating expressive stylized motion drafts pulled straight from imagination.
 
 ### Technical Specifics & Domain Invariant
-- **Omni 1.2 Flash Is Dormant for Combat Choreography**: Stage 2 generative video (`gemini-omni-1.2-flash`) in [lookdev-rhythm-video](file:///C:/Users/marve/.antigravity/projects/personal-os/skills/lookdev-rhythm-video/SKILL.md) is **DORMANT** and must not be used for combat motion prototyping until Google video generation reaches Seedance-tier combat physics.
-- **Real Engine Code Over Video Interpolation**: Implement and tune combat feel directly in engine code—deterministic **hitstop**, `TimeScale` slow-mo (preserving the unified `t_heard` musical clock), **FOV punch**, directional **camera shake**, and **audio bus ducking**—combining **ZZZ 5-stage parry feel** with the **Yrelica rhythm core**.
-- **Active 5-Stage Vertical-Slice Pipeline**: Pair real engine slices (`Godot` / `Unity` / custom engine) with **Nano Banana** concept art / character turnarounds, 3D modeling & rigging, sliced level design, **Lyria 3** ADC music (`$10/mo` budget ledger + FFmpeg beat/SFX prototyping), and multimodal reference-video teardowns.
+- **Omni 1.2 Flash Scope (`ACTIVE` for Studio Video-to-Rig Motion Synthesis; `DORMANT` Only for Direct Final-Pixel Combat Rendering)**: Stage 2 generative video (`gemini-omni-1.2-flash`) in [lookdev-rhythm-video](file:///C:/Users/marve/.antigravity/projects/personal-os/skills/lookdev-rhythm-video/SKILL.md) is **ACTIVE** specifically for **Studio Video-to-Rig Motion Synthesis** (`Blender Keyframes -> Omni -> local GEM-X -> Blender SOMA -> Godot`), and remains **DORMANT** only for direct final-pixel combat choreography/rendering until Google video generation reaches Seedance-tier combat physics.
+- **Real Engine Code Over Video Interpolation**: Implement and tune combat feel directly in Godot engine code—deterministic **hitstop**, `TimeScale` slow-mo (preserving the unified `t_heard` musical clock), **FOV punch**, directional **camera shake**, and **audio bus ducking**—combining **ZZZ 5-stage parry feel** with the **Yrelica rhythm core**.
+- **Active Vertical-Slice Pipeline**: Pair real Godot engine slices (`D:/dev/yrelica`) with **Nano Banana** concept art / character turnarounds, 3D modeling & rigging (`TRELLIS.2` + Blender), **Studio Video-to-Rig Motion Synthesis** (`Blender -> Omni -> GEM-X -> SOMA -> Godot`), sliced level design, **Lyria 3** ADC music (`$10/mo` budget ledger + FFmpeg beat/SFX prototyping), and multimodal reference-video teardowns.
 
 ---
 
@@ -90,19 +90,25 @@ During Yrelica character locomotion and stair-IK tuning (`2026-12-19`), a classi
 
 ```mermaid
 flowchart LR
-    Case["1 Atomic Behavior / Case\n(3-5 min turn, NO mega-batching)"] --> Impl["game-dev-worker\n(Writer)"]
-    Impl --> Probe["Fast Inner-Loop Micro-Probe\n(probe_case.mjs ~15s + read_file MP4\n+ contact sensors, max 2-3 tries)"]
+    Pre["Pre-Flight Data Check\n(sous high verifies dataset facts)"] --> Case["1 Atomic Behavior / Case\n(2-4 min focused split step,\nNO mega-batching)"]
+    Case --> Impl["game-dev-worker\n(Writer · 2-Min Upward-Bounce Rule)"]
+    Impl --> Probe["Fast Inner-Loop Micro-Probe\n(probe_case.mjs ~10s + read_file MP4\nFPS 12-16 on <=0.5s strides)"]
     Probe -->|Inner Regression| Impl
-    Probe --> CleanCap["Clean HUD-Free 2-5s 60fps 4-Angle MP4\n+ 2-3 Full-Res PNG Keyframes\n(--clean-hud --contact-sheet)"]
-    CleanCap --> Blind["Blind visual-critic\n(gemini-4-neon-high, Video-Native,\nNeutral Rig Tier, Zero Code/Metric Bias)"]
+    Probe -->|Mode A: Live Discovery| OpCheck["Hand Clickable 720p / $0.07 360p Link\n+ Factual Summary (clip, v_opt, play_rate)\nStraight to Operator (5s Gut Check)"]
+    OpCheck -->|Iterate Draft| Case
+    OpCheck -->|Operator Approves Keeper\nMode B: Checkpoint Certification| CleanCap["Clean HUD-Free --hd 2-5s 60fps 4-Angle MP4\n+ 2-3 Full-Res PNG Keyframes\n(--clean-hud --contact-sheet)"]
+    CleanCap --> Blind["Blind visual-critic\n(gemini-4-neon-high, 1 Focused Clip ~2m,\nNeutral Rig Tier, Zero Code/Metric Bias)"]
     Blind -->|VERDICT: REJECT| Impl
     Blind -->|VERDICT: PASS\n0 BLOCKERs| Regress["Full-Suite Regression\n(run_evalset.mjs --suite all)\n+ Clean Checkpoint Commit"]
-    Regress --> Operator["Next Atomic Block /\nPresent to Operator"]
 ```
 
 ### Technical Specifics & Domain Invariant
-- **Atomic Single-Block Focus Discipline (Ban Mega-Batching)**: Never mega-batch 5–6 unrelated visual or animation fixes into a single 14-minute turn. Every `game-dev-worker` dispatch MUST target **1 focused atomic behavior/case** (target **3–5 min** turns, small focused diff). Only AFTER blind `visual-critic` returns `VERDICT: PASS` on that single atomic block, run the full-suite regression check (`node tools/run_evalset.mjs --suite all`) and create a clean checkpoint commit before starting the next block.
-- **Worker Inner-Loop Video/Audio Debug Micro-Probe (Microscope, Not Certification)**: `game-dev-worker` is permitted and encouraged to run a fast single-case probe (e.g., `node tools/probe_case.mjs --case <id>`, ~15s), inspect numeric physical contact sensors (**foot slide**, **heel overhang**, **riser penetration**), and watch its own 2–4s 4-angle MP4 snippet directly via `read_file` (`VideoOptions: { FPS: 6, ContentLayers: ['frames'] }` or `['frames', 'audio']` when testing rhythm/SFX) strictly as an **inner-loop debugging microscope** (max **2–3 quick inner tries**) to catch obvious regressions immediately. **Ironclad `Writer != Visual Critic` Guardrail**: The worker MUST NEVER self-certify `VERDICT: PASS` or skip blind `visual-critic`—blind `visual-critic` remains the sole final visual certification authority.
+- **Two-Speed Visual Iteration Loop (Live Discovery vs Checkpoint Certification)**:
+  - **(a) Live Discovery Mode (Operator Actively Present)**: Run a **2–4 min focused split step** -> render a fast **~10s 720p `probe_case.mjs`** capture (or **`$0.07` 360p Omni raw MP4**) -> hand the clickable video link + factual summary (`source clip`, `v_opt`, `play_rate`) straight to the operator for a **5-second gut check**. **ZERO 5-minute blind critic wait on experimental drafts.**
+  - **(b) Checkpoint Certification Mode (Operator Approves a Keeper for Commit, or Unattended Autonomous Runs)**: Render `--hd` clean HUD-free captures -> dispatch blind `visual-critic` (`gemini-4-neon-high`) scoped to **1 focused clip (~2 min)** -> upon `VERDICT: PASS`, run `node tools/run_evalset.mjs --suite all` + clean checkpoint commit.
+- **Pre-Flight Data Check, 2-Minute Upward-Bounce & Failed-Worker Inspection Guard**: Before dispatching medium executors on asset swaps, `sous` (`high`) MUST verify empirical dataset ground truth first. If a worker's empirical measurements contradict dispatch assumptions, it MUST abort within 2 minutes and bounce upward instead of silently downgrading an asset. NEVER promote uncommitted files left by a `FAILED` or timed-out worker without inspecting the full `git diff` (never `--stat` alone) and watching full clips (`0.0s`–end) at `>= 12 fps`.
+- **Atomic Single-Block Focus Discipline (Ban Mega-Batching)**: Never mega-batch 5–6 unrelated visual or animation fixes into a single 14-minute turn. Every `game-dev-worker` dispatch MUST target **1 focused atomic behavior/case** (target **2–4 min** focused split steps, small focused diff). Only AFTER blind `visual-critic` returns `VERDICT: PASS` at checkpoint certification, run the full-suite regression check (`node tools/run_evalset.mjs --suite all`) and create a clean checkpoint commit before starting the next block.
+- **Worker Inner-Loop Video/Audio Debug Micro-Probe (FPS 12–16 Microscope, Not Certification)**: `game-dev-worker` is permitted and encouraged to run a fast single-case probe (e.g., `node tools/probe_case.mjs --case <id>`, ~10–15s), inspect numeric physical contact sensors (**foot slide**, **heel overhang**, **riser penetration**), and watch its own 2–4s 4-angle MP4 snippet directly via `read_file` (`VideoOptions: { FPS: 12..16, ContentLayers: ['frames'] }` on fast motion windows `<= 0.5s` strides, or `['frames', 'audio']` when testing rhythm/SFX) strictly as an **inner-loop debugging microscope** (max **2–3 quick inner tries**) to catch obvious regressions immediately. **Ironclad `Writer != Visual Critic` Guardrail**: The worker MUST NEVER self-certify `VERDICT: PASS` or skip blind `visual-critic` during Checkpoint Certification Mode—blind `visual-critic` remains the sole final visual certification authority.
 - **Measure Independent World-Space Ground Truth (Never Self-Referential Offsets)**: Never assert internal modifier or controller variables (e.g., `current_spine_pitch_deg`, desired IK weight, or target offsets) as proof of healthy anatomy. Automated animation/IK checks MUST read **final post-animation, post-IK, post-spring-bone world-space skeleton transforms** (`get_bone_global_pose()` / world joint positions and orientations) and verify real anatomical bounds: knee flexion/extension limits, knee pole direction (no backward bend), ankle pitch/roll/yaw limits across stance AND toe-off/swing, foot-to-surface penetration/hover clearance on flats, ramps, and stair risers, and spine/hip twist limits.
 - **Video-Native + Rig-Tier Calibrated Blind Critique (`Writer != Visual Critic`)**: Never let the writer (`game-dev-worker`) cherry-pick flattering frames or self-grade HUD-stamped screenshots (green PASS badges and debug telemetry visually anchor reviewers into false positives). Always render **HUD-free, uniformly sampled** 2–5s 60fps 4-angle MP4 clips paired with **2–3 sharp full-res PNG keyframes** (and/or `--clean-hud --contact-sheet`) and dispatch the blind, read-only [visual-critic](file:///C:/Users/marve/.antigravity/projects/personal-os/agents/visual-critic.md) (`gemini-4-neon-high`, strict pin) with **zero source code, zero diffs, zero implementation notes, and zero test/metric summaries**—passing ONLY capture paths, plain-language motion intent, and a neutral `Rig Tier` tag (`blockout_22_bone` vs `production_rig`):
   - `visual-critic` watches the MP4 natively via `read_file` (`VideoOptions`: `FPS: 6..8`, `MediaResolution: 'medium' | 'high'`, `ContentLayers: ['frames']` or `['frames', 'audio']` when rhythm/audio is part of motion intent) alongside the full-res PNG keyframes to catch temporal motion flow, foot-sliding, and transition pops without false-blocking on imperceptible single-frame mid-swing transitions.
@@ -150,3 +156,32 @@ Empirically proven animation pipeline boundaries and locomotion physics invarian
 - **Law 3 (Flat-Ground Foot-IK Horizontal Lock)**: Never run soft-knee horizontal inward reach clamping on flat ground (`pelvis_ground_offset_modifier.gd`); guard horizontal inward foot pull strictly to stairs/slopes so ramping IK weight `0 -> 1` never drags planted boots laterally inward.
 - **Law 4 (Stance & Hips Breathing Hygiene)**: Avoid abnormally wide duck-footed Idles (`52cm` / `45°` toe-out forces planted floor twist) and never drop Hips `>6mm` in Idle breathing (stacks with mocap drift to buckle knees forward). Carry camera-readable Idle breathing in chest/shoulders/arms/level head, and pause `PoseSearch` re-selection when settled in Idle so `BlendStackNode` does not reset Idle time every frame.
 - **Law 5 (Database Quality Over Single-Clip Python Hacks)**: Motion Matching eliminates `StateMachine` entry pops, but cannot fix placeholder single-frame clips (e.g., old `Dash`) or over-edited single clips. Scale AAA locomotion by feeding cohesive multi-clip optical mocap databases into `PoseSearch` + `BlendStackNode`, reserving stylized/AutoPhysics tools for hero combat moves.
+
+---
+
+## 7. Yrelica North Star & Prompt-to-3D-Animation Studio Pipeline
+
+### High Level Context
+Yrelica (`D:/dev/yrelica`, `imaerafukien/yrelica-godot`) is a **long-horizon discovery project**—never rush fake AAA breadth or bloat scope prematurely. The North Star is **one protagonist** with **multiple distinct, music-synced, well-telegraphed ZZZ-style parry animations per enemy hit type**, pulled directly from imagination via a repeatable **Prompt-to-3D-Animation** studio pipeline (`Blender Keyframes -> gemini-omni-1.2-flash -> local NVlabs/GEM-X -> Blender SOMA -> Godot`).
+
+```mermaid
+flowchart LR
+    KF["1. Blender Studio Keyframes\nStart -> Apex (Breakdown) -> End\n30-45 deg 3/4 Cam + Floor Grid\n+ Soft Contact Shadows + Export 3x3 K"] --> Omni["2. gemini-omni-1.2-flash\n($0.07 360p Draft -> Operator 5s Gut Check\n-> 720p Hero, --strip-audio, 30fps)"]
+    Omni --> GEM["3. Local NVlabs/GEM-X\ncamera.intrinsics K + --camera-mode static\n+ --postprocess --soma-assets assets/soma"]
+    GEM --> SOMA["4. Blender SOMA -> Fighter GLB\n--snap-end-pose Idle_Combat\n(0-Pop Animation Chaining)"]
+    SOMA --> Godot["5. Godot 4.7.2 (Yrelica)\nBeat-Synced ZZZ Parry Feel\n& Motion Matching Runtime"]
+```
+
+### Verified GEM-X Precision Engineering Hooks (`D:/dev/tools/gem-x/docs/DEMO.md`)
+All hooks below are empirically verified against the installed local `NVlabs/GEM-X` documentation ([DEMO.md](file:///D:/dev/tools/gem-x/docs/DEMO.md)):
+1. **Exact Blender 3×3 Camera Intrinsics Matrix `K`**: Export Blender's exact 3×3 pinhole matrix `{"intrinsics": [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]}` and pass it via `camera.intrinsics` / `--intrinsics camera.json`. This eliminates GEM-X's ~21% diagonal-based focal length fallback error and dramatically improves 3D depth/root scale accuracy.
+2. **Fixed Static Studio Camera & Contact/IK Postprocessing**: Always invoke `gem-infer motion-video` with `--camera-mode static` (preventing SIFT/homography rotation jitter on clean studio backdrops) and `--postprocess --soma-assets assets/soma` (enabling Contact/IK foot grounding on the native 77-joint SOMA skeleton).
+3. **Constant `30 fps` Timeline (Zero Optical-Flow Interpolation)**: GEM-X normalizes video timelines to constant `30 fps` (`network.max_len: 120` local attention). Never apply optical-flow frame interpolation (RIFE/minterpolate) before GEM-X—it injects ghost limbs that corrupt 2D keypoint detection.
+4. **Calibrated `30–45°` 3/4 Studio Camera + Floor Grid + Soft Contact Shadows**: Render studio keyframes from a locked `30–45°` 3/4 front angle over a visible perspective floor grid with soft contact shadows directly beneath the boots so both `gemini-omni-1.2-flash` and GEM-X lock ground contact cleanly.
+5. **High-Contrast L/R Color-Coded Form-Fitting Proxy Option**: For high-occlusion spins, tornado kicks, or cross-body sword/parry arcs, render a high-contrast left/right color-coded form-fitting proxy rig so Omni and GEM-X never swap left and right limbs mid-spin.
+6. **Middle Breakdown Keyframe (`Start -> Apex -> End`)**: For complex parry arcs, anchor the motion with an explicit middle breakdown keyframe (`Start -> Apex -> End`) rather than letting video diffusion hallucinate the impact peak from endpoints alone.
+7. **0-Pop Chaining (`--snap-end-pose`)**: During Blender SOMA-to-Godot retargeting, apply `--snap-end-pose` back to canonical `Idle_Combat` so every generated parry/combat clip chains cleanly with zero transition pop.
+
+### Verified Dataset & Tooling Caveats
+- **100STYLE `*_FR.bvh` Speed Caveat**: In the `100STYLE` mocap dataset (`D:\dev\tools\100style\`), `*_FR.bvh` stands for **Forwards Run** captured inside a constrained `6×6m` studio room. Empirical measurement shows max root speed is **`1.8–2.8 m/s`** with **zero steady sprints `>= 2.8 m/s`** (slower than `mixamo/jog` at `3.41 m/s`). Never dispatch a worker to replace a high-speed Sprint with `100STYLE *_FR.bvh`.
+- **`NVlabs/nanolize` Verdict — SKIP for 3D Animation**: Audited `NVlabs/nanolize` — it is an Apache-2.0 code-simplification + Linux/Slurm Blender suite with **zero neural 3D or motion weights** and **no GDScript support**. Skip it for Yrelica animation synthesis.

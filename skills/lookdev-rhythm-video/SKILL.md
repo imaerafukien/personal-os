@@ -12,14 +12,16 @@ description: >
 # Look-Dev & Rhythm-Video Pre-Vis Protocol
 
 > [!IMPORTANT]
-> **Status Banner (`2026-12-10`)**
-> - **DORMANT — Generative Video (`gemini-omni-1.2-flash`, Stage 2)**: Dormant for combat choreography; reactivate when Google video generation reaches Seedance-tier combat physics (rigid-body contact, recoil, and deterministic hitstop).
-> - **ACTIVE — 5-Stage Engine Vertical-Slice Pipeline & Pre-Vis Components**:
+> **Status Banner (`2026-12-25`)**
+> - **ACTIVE — Stage 2 Studio Video-to-Rig Motion Synthesis (`gemini-omni-1.2-flash`)**: Re-enabled specifically for **Studio Video-to-Rig Motion Synthesis** (`Blender Keyframes -> Omni -> local GEM-X -> Blender SOMA -> Godot`) using `$0.07` `360p` draft-first operator handoffs, exact Blender 3×3 `camera.intrinsics` `K`, `--camera-mode static`, and `--postprocess --soma-assets assets/soma`.
+> - **DORMANT (Direct Final-Pixel Combat Rendering Only)**: `gemini-omni-1.2-flash` remains dormant ONLY for direct final-pixel combat choreography rendering (rigid-body contact physics, recoil, and deterministic hitstop stay authoritative in Godot engine code).
+> - **ACTIVE — Vertical-Slice Pipeline & Pre-Vis Components**:
 >   - **Stage 1**: Nano Banana concept art & character turnarounds (`ACTIVE`)
->   - **Stage 2 (Engine 3D)**: Local Image-to-GLB mesh generation via `scripts/trellis_local.py` (`$0.00`, ComfyUI + `visualbruno/TRELLIS.2-4B-FP8`) (`ACTIVE`)
+>   - **Stage 2A (Engine 3D)**: Local Image-to-GLB mesh generation via `scripts/trellis_local.py` (`$0.00`, ComfyUI + `visualbruno/TRELLIS.2-4B-FP8`) (`ACTIVE`)
+>   - **Stage 2B (Studio Video-to-Rig Motion Synthesis)**: `Blender Keyframes -> gemini-omni-1.2-flash ($0.07 360p draft -> 720p hero) -> local NVlabs/GEM-X -> Blender SOMA -> Godot` (`ACTIVE`)
 >   - **Stage 3**: Lyria 3 ADC music + `$10/mo` budget ledger + FFmpeg beat/SFX prototyping (`ACTIVE`)
 >   - **Multimodal Reference-Video Teardowns**: Extracting telegraph `ms`, hitstop frames, and camera arcs from reference footage (`ACTIVE`)
->   - **5-Stage Vertical-Slice Pipeline**: `1. Nano Banana concept art -> 2. 3D model/rigging -> 3. sliced level design -> 4. Lyria 3 music -> 5. Godot/Unity/custom engine vertical slice (ZZZ 5-stage parry feel + Yrelica rhythm core)`
+>   - **Vertical-Slice Pipeline**: `1. Nano Banana concept art -> 2. 3D model/rigging + Studio Video-to-Rig Motion Synthesis -> 3. sliced level design -> 4. Lyria 3 music -> 5. Godot 4.7.2 vertical slice (ZZZ 5-stage parry feel + Yrelica rhythm core)`
 
 End-to-end Director-in-the-loop pipeline for turning cel-shaded keyframe art into beat-locked combat pre-visualization and extracting exact look-dev + feel constants back into production game code.
 
@@ -109,41 +111,55 @@ python <skill_dir>/scripts/trellis_local.py `
 
 ---
 
-## Stage 2: Generate Chained 3-Second Motion Shots (`gemini-omni-1.2-flash` via ADC) — [DORMANT]
+## Stage 2B: Studio Video-to-Rig Motion Synthesis (`Blender -> gemini-omni-1.2-flash -> GEM-X -> Blender SOMA -> Godot`) — [ACTIVE]
 
-> [!WARNING]
-> **DORMANT**: `gemini-omni-1.2-flash` cannot guarantee rigid-body physics, recoil, or deterministic hitstop for combat choreography. Reactivate only when Google video gen reaches Seedance-tier combat physics. Use real engine vertical-slice code (`Godot`/`Unity`/custom) + multimodal reference-video teardowns instead.
+> [!NOTE]
+> **Active Scope Boundary**: `gemini-omni-1.2-flash` is **ACTIVE** for **Studio Video-to-Rig Motion Synthesis** (generating expressive 3D motion candidates for local `NVlabs/GEM-X` skeletal extraction and Godot retargeting). It remains **DORMANT** only for direct final-pixel combat rendering; combat hitstop, recoil, and timing stay authoritative in real Godot engine code (`D:/dev/yrelica`).
 
-Use `scripts/vertex_media_adc.py video` targeting `gemini-omni-1.2-flash` on Vertex AI to bridge each locked keyframe pair `(KF_i, KF_{i+1})` with 3-second first-to-last-frame interpolation (zero static API keys).
+Use `scripts/vertex_media_adc.py video` targeting `gemini-omni-1.2-flash` on Vertex AI to bridge calibrated Blender studio keyframes (`Start -> Apex -> End`) into clean studio motion video, extract native 77-joint SOMA motion locally via `NVlabs/GEM-X`, and retarget to the Godot fighter rig:
 
-1. **360p Draft -> 720p/1080p Hero Gate**:
-   - Always generate motion tests at `360p` (default) first to verify arc clarity, sword/limb smear, and camera trajectory before spending hero quota.
-   - Promote only Director-approved shots to `720p` or `1080p`.
-2. **Required Flags & Chaining**:
+1. **Calibrated Blender Studio Keyframes (Pre-Omni Setup)**:
+   - Lock a fixed **`30–45°` 3/4 studio camera** over a visible **floor grid** with **soft contact shadows** beneath the character's boots.
+   - Export Blender's exact 3×3 pinhole camera matrix **`K`** (`{"intrinsics": [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]}`) to `camera.json` so GEM-X uses exact intrinsics instead of its ~21% diagonal focal fallback estimate.
+   - Use a **middle breakdown keyframe (`Start -> Apex -> End`)** for stylized ZZZ-style parry arcs so the peak clash pose is explicitly anchored.
+   - For spins or cross-body limb occlusions, optionally render a **high-contrast L/R color-coded form-fitting proxy** to eliminate left/right limb swaps.
+2. **`$0.07` `360p` Draft-First Live Discovery Handoff -> `720p` Hero Gate**:
+   - Always generate initial `3s` motion drafts at **`360p` (~`$0.07`/clip)** with `--strip-audio` and immediately hand the clickable raw MP4 link straight to the operator for a **5-second gut check** (Live Discovery Mode — zero 5-minute blind critic wait on experimental drafts).
+   - Promote only operator-approved drafts to `720p` hero renders (or extract directly when motion silhouette is already crisp), maintaining a **constant `30 fps`** stream (**never** apply optical-flow frame interpolation before GEM-X).
+3. **Required Omni Flags & Chaining**:
    - `--first-frame <KF_i.jpg|png>`: Locks frame 0 to the outgoing pose (inline base64).
    - `--last-frame <KF_{i+1}.jpg|png>`: Locks final pose to the incoming keyframe of the next shot (so cuts chain seamlessly on-beat; max `10s`).
-   - `--image <KF1_style_anchor.jpg> [palette_ref.png]`: Repeatable flag reinforcing cel-shader and character color consistency across mid-shot motion (up to 6 images).
+   - `--image <KF1_style_anchor.jpg> [palette_ref.png]`: Repeatable flag reinforcing character/proxy silhouette consistency across mid-shot motion (up to 6 images).
    - `--duration 3 --resolution 360p --aspect-ratio 16:9`
    - `--strip-audio`: Mandatory — strips hallucinated model audio via `ffmpeg` so the locked-BPM master track remains the sole audio authority.
-   - `--previous-interaction-id <id>`: Optional prior interaction ID (logged in `.state/media-cost-ledger.json`) for multi-turn conversational editing or hero upscaling while preserving spatial continuity.
+   - `--previous-interaction-id <id>`: Optional prior interaction ID (logged in `.state/media-cost-ledger.json`) for multi-turn refinement or `720p` hero upscaling while preserving spatial continuity.
    - **Async Background Execution**: Live calls run with `background=True` and poll `client.interactions.get(interaction.id)` every `5s` (`--timeout 600` default), gracefully falling back to synchronous `create()` if Vertex AI rejects `background=True` for a model.
    - `--out <shots/shot_01.mp4>`
+4. **Local `NVlabs/GEM-X` Extraction & 0-Pop Blender SOMA -> Godot Retarget**:
+   - Run `gem-infer motion-video` with **`--camera-mode static`**, Blender's exact **`camera.intrinsics` `K`**, and **`--postprocess --soma-assets assets/soma`** (Contact/IK postprocessing on native 77-joint SOMA, constant 30 fps timeline).
+   - Convert `motion.pt -> SOMA .bvh` (`D:\dev\tools\gem-x\gem_pt_to_soma_bvh.py`) and retarget onto the Yrelica Godot fighter rig (`D:\dev\yrelica\tools\soma_bvh_to_godot_glb.py`) with **`--snap-end-pose`** targeting canonical `Idle_Combat` for 0-pop chaining.
 
 ```powershell
-# 1. Initial 360p draft shot
-python <skill_dir>/scripts/vertex_media_adc.py video "Fast snappy 60fps cel-shaded anime combat dash & parry impact" `
-  --first-frame kf1.jpg --last-frame kf2.jpg --image kf1.jpg `
+# 1. Initial $0.07 360p studio motion draft (hand straight to operator for 5s gut check)
+python <skill_dir>/scripts/vertex_media_adc.py video "Fixed 3/4 studio camera, crisp ZZZ-style low-sweep blade parry from Start through Apex to Idle_Combat, clean floor grid and grounded contact shadows" `
+  --first-frame kf_start.png --last-frame kf_apex.png --image kf_start.png `
   --duration 3 --resolution 360p --aspect-ratio 16:9 --strip-audio `
-  --out shots/shot_01_360p.mp4
+  --out shots/parry_01_360p.mp4
 
-# 2. Multi-turn refinement / hero upscale preserving prior spatial continuity
-python <skill_dir>/scripts/vertex_media_adc.py video "Refine cyan-violet parry sparks and upscale to hero quality, keep camera and pose identical" `
+# 2. Multi-turn refinement / 720p hero upscale after operator approves draft
+python <skill_dir>/scripts/vertex_media_adc.py video "Keep exact camera, floor grid, and parry arc; upscale to sharp 720p studio footage" `
   --previous-interaction-id ChBkNTE3Y2RhNjZkYTlmMDlkEAgaAmY5KgRtYWlu `
   --duration 3 --resolution 720p --strip-audio `
-  --out shots/shot_01_720p.mp4
+  --out shots/parry_01_720p.mp4
+
+# 3. Local GEM-X 77-joint SOMA extraction with Blender 3x3 K-intrinsics, static camera, and Contact/IK postprocessing
+gem-infer motion-video --task body --input shots/parry_01_720p.mp4 `
+  --config docs/configs/body_video_native77.yaml `
+  --camera-mode static --postprocess --soma-assets assets/soma `
+  --start 0 --duration 3 --device cuda --output shots/parry_01_motion.pt
 ```
-3. **Headroom Budget**:
-   - Keep generated clips at `3.0s` (`180` frames @ `60fps`) so beat-trimmed shots (e.g., `4` beats at `132 BPM` = `1.818s`) retain ample source-frame headroom for hitstops and in-point trimming without looping or speed distortion.
+5. **Headroom Budget**:
+   - Keep generated clips at `3.0s` (constant `30 fps` for GEM-X extraction, or `60 fps` for `beat_compositor.py` beat-trimmed cuts) so beat-trimmed shots (e.g., `4` beats at `132 BPM` = `1.818s`) retain ample source-frame headroom for hitstops and in-point trimming without looping or speed distortion.
 
 ---
 
