@@ -161,6 +161,15 @@ gem-infer motion-video --task body --input shots/parry_01_720p.mp4 `
 5. **Headroom Budget**:
    - Keep generated clips at `3.0s` (constant `30 fps` for GEM-X extraction, or `60 fps` for `beat_compositor.py` beat-trimmed cuts) so beat-trimmed shots (e.g., `4` beats at `132 BPM` = `1.818s`) retain ample source-frame headroom for hitstops and in-point trimming without looping or speed distortion.
 
+### Project-Aware Video-Gen Prompting & Default 4-Variant Draft Sweep
+
+Prompting video-generation models directly governs whether motion synthesis lands in the target project's aesthetic or collapses into generic stock-footage realism. Apply these four universal rules across every game or visual project:
+
+- **Project Style Prompt Profile (Required Before Drafting)**: Never write generic realistic prompts. Before drafting, derive a project-specific prompt profile from the target project's theme, art style, motion language, and engine goals (e.g., anime action-RPG stylized keyframed motion vs. grounded realistic sim vs. cel-shaded stylized brawler), including an explicit **"Poisoned Words" denylist** (words such as `"jog"` / `"jogging"` that pull live-action treadmill/fitness vertical bounce when targeting stylized game locomotion).
+- **Default 4-Variant Cheap Draft Sweep (`A/B/C/D` @ `360p`)**: On low-cost draft models (e.g., `gemini-omni-1.2-flash` at `$0.07` per `3s` `360p` clip = `$0.28` total), default to generating **4 intentionally distinct prompt variations in parallel** for every new animation archetype — varying motion archetype, silhouette/arm posture cues, center-of-gravity glide, and explicit genre/style priming — and present all 4 side-by-side to the operator for a **15-second taste test** BEFORE spending on `720p` upscaling or GEM-X extraction.
+- **Credit-Gated Guardrail**: On credit-limited providers (e.g., Kling AI), **NEVER** auto-fan-out 4 jobs without explicit operator approval — confirm single submissions per billing rules.
+- **Sub-Cycle Slicing Rule**: For looping cycles, inspect the winning draft at `12 FPS`; if a localized stutter or repeat occurs early or late in the `3s` clip, slice the cleanest glitch-free 1-stride cycle window (`~0.6–1.0s`) after GEM-X extraction rather than discarding a great motion style.
+
 ---
 
 ## Stage 3: Locked-BPM Audio & Deterministic Beat Assembly (`lyria-3-clip-preview` + `beat_compositor.py`)

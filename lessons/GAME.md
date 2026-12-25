@@ -185,3 +185,12 @@ All hooks below are empirically verified against the installed local `NVlabs/GEM
 ### Verified Dataset & Tooling Caveats
 - **100STYLE `*_FR.bvh` Speed Caveat**: In the `100STYLE` mocap dataset (`D:\dev\tools\100style\`), `*_FR.bvh` stands for **Forwards Run** captured inside a constrained `6×6m` studio room. Empirical measurement shows max root speed is **`1.8–2.8 m/s`** with **zero steady sprints `>= 2.8 m/s`** (slower than `mixamo/jog` at `3.41 m/s`). Never dispatch a worker to replace a high-speed Sprint with `100STYLE *_FR.bvh`.
 - **`NVlabs/nanolize` Verdict — SKIP for 3D Animation**: Audited `NVlabs/nanolize` — it is an Apache-2.0 code-simplification + Linux/Slurm Blender suite with **zero neural 3D or motion weights** and **no GDScript support**. Skip it for Yrelica animation synthesis.
+
+### Yrelica Project Style Prompt Profile (Video-Gen Doctrine)
+- **Target Motion Language**: *"3D anime action-RPG in-game locomotion/combat animation cycle in the stylized motion language of Zenless Zone Zero and Wuthering Waves"* — empirically validated in `omni_jog_varD_3d_anime_cue` to break `gemini-omni-1.2-flash` out of suburban live-action realism.
+- **Poisoned Words Denylist (Banned for Yrelica)**: `"jog"`, `"jogging"`, `"treadmill"`, `"fitness"` — these trigger vertical fitness bounce and tight chest-height arms.
+- **Cyclic Runway Keyframe Rule**: Prefer `--no-last-frame` on cyclic runway drafts whenever an upright Blender end keyframe would stiffen the silhouette or force an unnatural upright snap.
+
+### Verified End-to-End Motion Synthesis & Mechanical Sensor Milestones
+- **End-to-End Root-Motion Synthesis Proven**: `Kling 4.0 -> 30fps -> GEM-X (exact 3×3 K) -> finalize_root_motion_clip.py (sagittal L/R mirror + Blender rotation_quaternion_wxyz Hero Idle loader)` verified end-to-end with **`93.7%` travel accuracy**, **`0` pops**, and **`25/25` evals PASS**.
+- **Rigid-Boot Guardrail & 8-Angle Capture Rig**: Shipped the **1-DOF Rigid-Boot Toe & Foot-Splay Guardrail** backed by 4 mechanical sensors (`max_planted_toe_curl_deg`, `max_toe_twist_deg`, `max_run_foot_splay_deg`, `max_turn_non_pivot_lift_m`) plus the **`--8angle`** cardinal capture rig in `probe_case.mjs`.
