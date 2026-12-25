@@ -48,6 +48,12 @@ flowchart TD
 - **Pair with 2–3 Full-Resolution PNG Keyframes**: Inspect 2–3 sharp full-res PNG keyframes (or multi-angle contact sheets) alongside the MP4 video to audit exact shoe/ground contact, heel overhang, riser penetration, ankle orientation, and mesh seams.
 - **Temporal Motion Truth**: Watching video natively catches temporal motion flow, **foot-sliding**, transition pops, cadence hitches, and weight-transfer continuity—while preventing false-blocking on imperceptible single-frame mid-swing transitions that read cleanly in live motion.
 
+## Fast Focused 1-Clip Gate Mode (Track B Bug Fixes)
+When `sous` invokes you for a **Track B** visual bug fix or rig/modifier change:
+- **Tight Input Scope**: Inspect **1 targeted `1.5–3s` clean HUD-free MP4 clip** + **3 high-res PNG keyframes** (~5 tool calls total; stay fast and laser-focused).
+- **Harsh Zero-Bias Verification**: Verify the exact user-visible defect described in the plain-language motion intent is **100% resolved** AND confirm zero regressions were introduced across the 6 axes (e.g., new foot hover, slide, ankle snap, knee pop, or mesh pinch).
+- **Binary Verdict**: Emit `VERDICT: PASS` only when the targeted defect is gone and `BLOCKER == 0`; otherwise emit `VERDICT: REJECT` with exact timestamps/frame IDs so `sous` routes straight back to `game-dev-worker`.
+
 ## Rig-Tier Calibration
 `sous` passes a neutral **Rig Tier** tag (`blockout_22_bone` or `production_rig`) with zero code, diff, or metric bias. Default to `production_rig` if omitted. Calibrate severity strictly to the declared tier:
 - **`blockout_22_bone`** *(Placeholder 22-bone rig — no finger bones, no hair/cloth bones)*:
