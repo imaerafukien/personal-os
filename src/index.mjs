@@ -70,6 +70,19 @@ import {
   validateSkillFrontmatter,
 } from './sync/asset-syncer.mjs';
 import { collectGitStatus } from './collectors/git-collector.mjs';
+import {
+  BLOOD_RADAR_REPOS,
+  BLOOD_X_WATCHLIST,
+  BLOOD_WINDOWS_WATCH_ITEMS,
+  normalizeSemver,
+  compareSemver,
+  parseBloodVersionOutput,
+  detectLocalBlood,
+  detectLocalBloodshot,
+  fetchLatestGithubRelease,
+  collectBloodRadar,
+  formatBloodRadarReport,
+} from '../lib/radar.mjs';
 import { collectGitHubStatus } from './collectors/gh-collector.mjs';
 import { collectLinearStatus, updateLinearCache } from './collectors/linear-collector.mjs';
 import {
@@ -278,6 +291,17 @@ export {
   recordJobVerdict,
   listJobs,
   computeJobStats,
+  BLOOD_RADAR_REPOS,
+  BLOOD_X_WATCHLIST,
+  BLOOD_WINDOWS_WATCH_ITEMS,
+  normalizeSemver,
+  compareSemver,
+  parseBloodVersionOutput,
+  detectLocalBlood,
+  detectLocalBloodshot,
+  fetchLatestGithubRelease,
+  collectBloodRadar,
+  formatBloodRadarReport,
 };
 
 function writeFileAtomically(filePath, content) {

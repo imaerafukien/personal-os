@@ -61,6 +61,10 @@ import {
   computeJobStats,
   mineConversationTranscript,
 } from '../src/index.mjs';
+import {
+  collectBloodRadar,
+  formatBloodRadarReport,
+} from '../lib/radar.mjs';
 
 const DEFAULT_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BOOLEAN_FLAGS = new Set([
@@ -81,6 +85,7 @@ const BOOLEAN_FLAGS = new Set([
   'latest',
   'bootstrap-lock',
   'bug',
+  'offline',
 ]);
 const SUBCOMMANDS = new Set([
   'sync',
@@ -100,6 +105,7 @@ const SUBCOMMANDS = new Set([
   'job',
   'policy',
   'decisions',
+  'radar',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -173,6 +179,7 @@ const VALUE_FLAGS = new Set([
   'lane',
   'global-config-dir',
   'global-gemini-path',
+  'bloodshot-dir',
 ]);
 
 export function parseArgs(args) {
@@ -1883,6 +1890,37 @@ export async function runCli(args = process.argv.slice(2)) {
       }
     }
     return 0;
+  }
+
+  if (parsed.command === 'radar') {
+    const target = (parsed.positionals[0] || '').toLowerCase();
+    if (parsed.flags.help || !target || target === 'help') {
+      console.log('Usage: node bin/mise.mjs radar blood [--json] [--offline] [--bloodshot-dir <dir>] [--dry-run]');
+      console.log('  Checks local Blood + Bloodshot versions against GitHub releases and persists .state/blood-radar.json.');
+      return 0;
+    }
+
+    if (target === 'blood') {
+      const isJson = Boolean(parsed.flags.json);
+      const isOffline = Boolean(parsed.flags.offline);
+      const isDryRun = Boolean(parsed.flags['dry-run']);
+      const snapshot = collectBloodRadar({
+        stateDir,
+        bloodshotDir: parsed.values['bloodshot-dir'] || undefined,
+        offline: isOffline,
+        writeSnapshot: !isDryRun,
+      });
+
+      if (isJson) {
+        console.log(JSON.stringify(snapshot, null, 2));
+      } else {
+        console.log(formatBloodRadarReport(snapshot));
+      }
+      return 0;
+    }
+
+    console.error(`Error: Unknown radar target '${target}'. Allowed: blood.`);
+    return 1;
   }
 
   const isStatus = Boolean(parsed.flags.status) || parsed.command === 'status';

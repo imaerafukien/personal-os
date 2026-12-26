@@ -123,6 +123,16 @@ import {
   matchQuestionAnswer,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
+import {
+  BLOOD_RADAR_REPOS,
+  BLOOD_X_WATCHLIST,
+  BLOOD_WINDOWS_WATCH_ITEMS,
+  normalizeSemver,
+  compareSemver,
+  parseBloodVersionOutput,
+  collectBloodRadar,
+  formatBloodRadarReport,
+} from '../lib/radar.mjs';
 
 describe('Domain and Worker Registry Invariants', () => {
   it('contains expected domain keys, worker definitions, proposal kinds, and signal kinds', () => {
@@ -8228,5 +8238,323 @@ describe('mise dispatch PowerShell 5.1 Hardening (--prompt-file & stray position
     assert.match(lookdevSkill, /--camera-mode static/);
     assert.match(lookdevSkill, /--postprocess --soma-assets assets\/soma/);
     assert.match(lookdevSkill, /\$0\.07/);
+  });
+});
+
+describe('Blood & Bloodshot Ecosystem Radar (lib/radar.mjs + mise radar blood)', () => {
+  it('parses blood --version output and compares semver strings deterministically', () => {
+    const parsed = parseBloodVersionOutput('blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)\n');
+    assert.equal(parsed.version, '0.0.23');
+    assert.equal(parsed.tag, 'v0.0.23');
+    assert.equal(parsed.commit, '5451f8f8');
+    assert.equal(parsed.vintage, 'ce5d0f30');
+
+    assert.equal(normalizeSemver('v0.1.1'), '0.1.1');
+    assert.equal(normalizeSemver('0.1.1.md'), '0.1.1');
+    assert.equal(normalizeSemver('not-a-version'), null);
+
+    assert.equal(compareSemver('0.0.23', '0.0.23'), 0);
+    assert.equal(compareSemver('0.0.23', '0.0.24'), -1);
+    assert.equal(compareSemver('0.2.0', '0.1.1'), 1);
+    assert.equal(compareSemver(null, '0.1.1'), null);
+  });
+
+  it('detects up-to-date local Blood + Bloodshot versions, writes .state/blood-radar.json, and uses zero live network', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-radar-uptodate-'));
+    const stateDir = path.join(tempDir, '.state');
+    const bloodshotDir = path.join(tempDir, 'bloodshot');
+    fs.mkdirSync(path.join(bloodshotDir, 'changelog'), { recursive: true });
+    fs.writeFileSync(path.join(bloodshotDir, 'changelog', '0.1.0.md'), '# 0.1.0\n', 'utf8');
+    fs.writeFileSync(path.join(bloodshotDir, 'changelog', '0.1.1.md'), '# 0.1.1\n', 'utf8');
+    fs.writeFileSync(
+      path.join(bloodshotDir, 'workspace.blood'),
+      'Workspace {\n    toolchain: "0.0.23"\n}\n',
+      'utf8'
+    );
+
+    const calls = [];
+    const mockExec = (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if (cmd === 'blood' && args[0] === '--version') {
+        return 'blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)\n';
+      }
+      if (cmd === 'git' && args.includes('describe')) {
+        throw new Error('fatal: No names found, cannot describe anything.');
+      }
+      if (cmd === 'git' && args.includes('rev-parse')) {
+        return '315e473\n';
+      }
+      if (cmd === 'git' && args.includes('log')) {
+        return '2026-12-25T16:38:32-08:00\n';
+      }
+      if (cmd === 'gh' && args[1] === 'repos/anomalyco/blood/releases/latest') {
+        return JSON.stringify({
+          tag_name: 'v0.0.23',
+          published_at: '2026-12-25T08:48:55Z',
+          html_url: 'https://github.com/anomalyco/blood/releases/tag/v0.0.23',
+        });
+      }
+      if (cmd === 'gh' && args[1] === 'repos/anomalyco/bloodshot/releases/latest') {
+        return JSON.stringify({
+          tag_name: 'v0.1.1',
+          published_at: '2026-12-25T23:58:42Z',
+          html_url: 'https://github.com/anomalyco/bloodshot/releases/tag/v0.1.1',
+        });
+      }
+      throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
+    };
+
+    try {
+      const snapshot = collectBloodRadar({
+        stateDir,
+        bloodshotDir,
+        offline: false,
+        now: new Date('2026-12-26T01:30:00.000Z'),
+        execFn: mockExec,
+      });
+
+      assert.equal(snapshot.target, 'blood');
+      assert.equal(snapshot.checkedAt, '2026-12-26T01:30:00.000Z');
+      assert.equal(snapshot.offline, false);
+      assert.equal(snapshot.updateAvailable, false);
+      assert.equal(snapshot.repos.blood.installedVersion, '0.0.23');
+      assert.equal(snapshot.repos.blood.latestVersion, '0.0.23');
+      assert.equal(snapshot.repos.blood.status, 'up-to-date');
+      assert.equal(snapshot.repos.bloodshot.installedVersion, '0.1.1');
+      assert.equal(snapshot.repos.bloodshot.installedCommit, '315e473');
+      assert.equal(snapshot.repos.bloodshot.toolchain, '0.0.23');
+      assert.equal(snapshot.repos.bloodshot.latestVersion, '0.1.1');
+      assert.equal(snapshot.repos.bloodshot.status, 'up-to-date');
+      assert.deepEqual(snapshot.xWatchlist, BLOOD_X_WATCHLIST);
+      assert.deepEqual(snapshot.windowsWatchItems, BLOOD_WINDOWS_WATCH_ITEMS);
+      assert.equal(BLOOD_RADAR_REPOS.length, 2);
+
+      const persistedPath = path.join(stateDir, 'blood-radar.json');
+      assert.equal(fs.existsSync(persistedPath), true);
+      const persisted = JSON.parse(fs.readFileSync(persistedPath, 'utf8'));
+      assert.equal(persisted.checkedAt, '2026-12-26T01:30:00.000Z');
+      assert.equal(persisted.updateAvailable, false);
+
+      const report = formatBloodRadarReport(snapshot);
+      assert.match(report, /anomalyco\/blood/);
+      assert.match(report, /anomalyco\/bloodshot/);
+      assert.match(report, /up-to-date/i);
+      assert.match(report, /@kitlangton/);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('flags updateAvailable when newer GitHub releases exist and falls back to LOCALAPPDATA blood.exe', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-radar-update-'));
+    const stateDir = path.join(tempDir, '.state');
+    const bloodshotDir = path.join(tempDir, 'bloodshot');
+    const localAppData = path.join(tempDir, 'LocalAppData');
+    const fallbackBloodExe = path.join(localAppData, 'Programs', 'Blood', 'bin', 'blood.exe');
+    fs.mkdirSync(path.dirname(fallbackBloodExe), { recursive: true });
+    fs.writeFileSync(fallbackBloodExe, '', 'utf8');
+    fs.mkdirSync(bloodshotDir, { recursive: true });
+
+    const mockExec = (cmd, args) => {
+      if (cmd === 'blood') {
+        throw new Error('ENOENT: blood not on PATH');
+      }
+      if (cmd === fallbackBloodExe && args[0] === '--version') {
+        return 'blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)\n';
+      }
+      if (cmd === 'git' && args.includes('describe')) {
+        return 'v0.1.1\n';
+      }
+      if (cmd === 'git' && args.includes('rev-parse')) {
+        return '315e473\n';
+      }
+      if (cmd === 'git' && args.includes('log')) {
+        return '2026-12-25T16:38:32-08:00\n';
+      }
+      if (cmd === 'gh' && args[1] === 'repos/anomalyco/blood/releases/latest') {
+        return JSON.stringify({
+          tag_name: 'v0.0.24',
+          published_at: '2026-12-27T10:00:00Z',
+          html_url: 'https://github.com/anomalyco/blood/releases/tag/v0.0.24',
+        });
+      }
+      if (cmd === 'gh' && args[1] === 'repos/anomalyco/bloodshot/releases/latest') {
+        return JSON.stringify({
+          tag_name: 'v0.2.0',
+          published_at: '2026-12-27T12:00:00Z',
+          html_url: 'https://github.com/anomalyco/bloodshot/releases/tag/v0.2.0',
+        });
+      }
+      throw new Error(`Unexpected command: ${cmd} ${args.join(' ')}`);
+    };
+
+    try {
+      const snapshot = collectBloodRadar({
+        stateDir,
+        bloodshotDir,
+        offline: false,
+        env: { LOCALAPPDATA: localAppData },
+        execFn: mockExec,
+      });
+
+      assert.equal(snapshot.updateAvailable, true);
+      assert.equal(snapshot.repos.blood.binaryPath, fallbackBloodExe);
+      assert.equal(snapshot.repos.blood.updateAvailable, true);
+      assert.equal(snapshot.repos.blood.status, 'update-available');
+      assert.equal(snapshot.repos.bloodshot.updateAvailable, true);
+      assert.equal(snapshot.repos.bloodshot.status, 'update-available');
+
+      const report = formatBloodRadarReport(snapshot);
+      assert.match(report, /update-available/i);
+      assert.match(report, /v0\.0\.24/);
+      assert.match(report, /v0\.2\.0/);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports --offline mode without calling gh and degrades gracefully on gh auth errors', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-radar-offline-'));
+    const stateDir = path.join(tempDir, '.state');
+    const bloodshotDir = path.join(tempDir, 'bloodshot');
+    fs.mkdirSync(path.join(bloodshotDir, 'changelog'), { recursive: true });
+    fs.writeFileSync(path.join(bloodshotDir, 'changelog', '0.1.1.md'), '# 0.1.1\n', 'utf8');
+
+    let ghCalls = 0;
+    const offlineExec = (cmd, args) => {
+      if (cmd === 'gh') {
+        ghCalls += 1;
+        throw new Error('gh must not be called in offline mode');
+      }
+      if (cmd === 'blood') return 'blood 0.0.23 (#5451f8f8, store vintage #ce5d0f30)\n';
+      if (cmd === 'git' && args.includes('rev-parse')) return '315e473\n';
+      if (cmd === 'git' && args.includes('log')) return '2026-12-25T16:38:32-08:00\n';
+      throw new Error('no git tag');
+    };
+
+    const failingGhExec = (cmd, args) => {
+      if (cmd === 'gh') throw new Error('HTTP 401: gh auth login required');
+      if (cmd === 'blood') throw new Error('ENOENT');
+      throw new Error('missing');
+    };
+
+    try {
+      const offlineSnap = collectBloodRadar({
+        stateDir,
+        bloodshotDir,
+        offline: true,
+        execFn: offlineExec,
+      });
+      assert.equal(ghCalls, 0);
+      assert.equal(offlineSnap.offline, true);
+      assert.equal(offlineSnap.updateAvailable, false);
+      assert.equal(offlineSnap.repos.blood.status, 'offline');
+      assert.equal(offlineSnap.repos.bloodshot.status, 'offline');
+
+      const degradedSnap = collectBloodRadar({
+        stateDir,
+        bloodshotDir: path.join(tempDir, 'missing-bloodshot'),
+        offline: false,
+        env: { LOCALAPPDATA: path.join(tempDir, 'empty-localappdata') },
+        execFn: failingGhExec,
+      });
+      assert.equal(degradedSnap.updateAvailable, false);
+      assert.equal(degradedSnap.repos.blood.installedVersion, null);
+      assert.equal(degradedSnap.repos.blood.status, 'error');
+      assert.match(degradedSnap.repos.blood.error, /401|gh auth/i);
+      assert.equal(degradedSnap.repos.bloodshot.installedVersion, null);
+      assert.equal(degradedSnap.repos.bloodshot.status, 'error');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('wires mise radar blood CLI flags (--offline, --json, --bloodshot-dir, --help) and rejects unknown radar targets', async () => {
+    const parsed = parseArgs([
+      'radar',
+      'blood',
+      '--offline',
+      '--json',
+      '--bloodshot-dir',
+      'C:/tmp/bloodshot',
+    ]);
+    assert.equal(parsed.command, 'radar');
+    assert.deepEqual(parsed.positionals, ['blood']);
+    assert.equal(parsed.flags.offline, true);
+    assert.equal(parsed.flags.json, true);
+    assert.equal(parsed.values['bloodshot-dir'], 'C:/tmp/bloodshot');
+
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-radar-cli-'));
+    const tempBloodshot = path.join(tempRepo, 'fake-bloodshot');
+    fs.mkdirSync(path.join(tempBloodshot, 'changelog'), { recursive: true });
+    fs.writeFileSync(path.join(tempBloodshot, 'changelog', '0.1.1.md'), '# 0.1.1\n', 'utf8');
+
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    const origLog = console.log;
+    const origErr = console.error;
+    console.log = (...a) => stdoutChunks.push(a.join(' '));
+    console.error = (...a) => stderrChunks.push(a.join(' '));
+    try {
+      const code = await runCli([
+        'radar',
+        'blood',
+        '--offline',
+        '--json',
+        '--bloodshot-dir',
+        tempBloodshot,
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(code, 0);
+      const jsonOut = JSON.parse(stdoutChunks.join('\n'));
+      assert.equal(jsonOut.target, 'blood');
+      assert.equal(jsonOut.offline, true);
+      assert.equal(jsonOut.repos.bloodshot.installedVersion, '0.1.1');
+      assert.equal(fs.existsSync(path.join(tempRepo, '.state', 'blood-radar.json')), true);
+
+      stdoutChunks.length = 0;
+      const helpCode = await runCli(['radar', '--help']);
+      assert.equal(helpCode, 0);
+      assert.match(stdoutChunks.join('\n'), /radar blood/i);
+
+      stderrChunks.length = 0;
+      const badCode = await runCli(['radar', 'unknown-target']);
+      assert.equal(badCode, 1);
+      assert.match(stderrChunks.join('\n'), /Unknown radar target/i);
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('onboards blood-ecosystem skill, game-hillclimb 4-pillar skill, and docs/blood-ecosystem.md with required contracts', () => {
+    const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const bloodSkill = fs.readFileSync(path.join(repoRoot, 'skills', 'blood-ecosystem', 'SKILL.md'), 'utf8');
+    validateSkillFrontmatter(bloodSkill, 'skills/blood-ecosystem/SKILL.md');
+    assert.match(bloodSkill, /0\.0\.23/);
+    assert.match(bloodSkill, /23\.1\.7/);
+    assert.match(bloodSkill, /v0\.1\.1/);
+    assert.match(bloodSkill, /mise\.mjs radar blood/);
+    assert.match(bloodSkill, /@kitlangton/);
+    assert.match(bloodSkill, /@AugustoVivaldi/);
+    assert.match(bloodSkill, /NEVER touch Auth, Firestore/i);
+
+    const hillclimbSkill = fs.readFileSync(path.join(repoRoot, 'skills', 'game-hillclimb', 'SKILL.md'), 'utf8');
+    validateSkillFrontmatter(hillclimbSkill, 'skills/game-hillclimb/SKILL.md');
+    assert.match(hillclimbSkill, /Animation Quality/i);
+    assert.match(hillclimbSkill, /3D Asset Quality/i);
+    assert.match(hillclimbSkill, /Environment & Arenas/i);
+    assert.match(hillclimbSkill, /Game Mechanics & Feel/i);
+    assert.match(hillclimbSkill, />=\s*3/);
+    assert.match(hillclimbSkill, /t_heard/);
+
+    const bloodDoc = fs.readFileSync(path.join(repoRoot, 'docs', 'blood-ecosystem.md'), 'utf8');
+    assert.match(bloodDoc, /```mermaid/);
+    assert.match(bloodDoc, /124 fps/i);
+    assert.match(bloodDoc, /121 ms/i);
+    assert.match(bloodDoc, /96 KB/i);
+    assert.match(bloodDoc, /godot_check\.blood/);
   });
 });
