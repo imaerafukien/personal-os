@@ -197,3 +197,9 @@ All hooks below are empirically verified against the installed local `NVlabs/GEM
 - **GPU `Skin.get_bind_pose()` vs Rest Fixer**: In `yrelica_fighter_rigged.glb`, `SkeletonProfileHumanoid` Rest Fixer zeroes `get_bone_global_rest(LeftFoot/RightFoot)` while GPU `Skin.get_bind_pose()` retains a `+32.89 deg` pitch offset — always use true GPU `Skin` inverse bind basis for world-space foot pitch/sole alignment.
 - **Premature Idle Foot-IK Latch**: `pelvis_ground_offset_modifier.gd` `_idle_foot_lock_active` latches world `(X, Z)` footprints on the first frame `horiz_speed < 0.05` (during the `0.20s` Walk->Idle blend), freezing legs in a wide mid-walk split until delayed until blend settlement.
 - **Movement Milestone**: All base locomotion loops (`custom/hero_idle`, `omni/walk`, `omni/jog`, `custom/zzz_dash_glide`, `omni/sprint`, `kling_run_stop_sprint_L/R`) now replaced (zero Mixamo loops left in active core locomotion).
+
+---
+
+## Locomotion evals must cover stops at multiple gait phases and stair descent, not only happy paths
+
+Operator playtest found Walk->Idle and stair-descent bugs that 26/26 green evals missed because cases only stop at one fixed frame and never assert no-airborne on stair descent. Every locomotion fix must add adversarial cases: (a) release input at several gait phases (peak split, mid-swing, toe-off), (b) stair descent never enters JUMP/Fall, (c) top-landing exit settles without sustained knee-lift, (d) mid-stair 180 turn. Metric-only green is not proof; operator recordings are the ground truth.
