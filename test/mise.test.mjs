@@ -4452,8 +4452,10 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
     );
 
     let capturedArgs = [];
-    const mockSpawnFn = (cmd, args) => {
+    let capturedOpts = null;
+    const mockSpawnFn = (cmd, args, opts) => {
       capturedArgs = args;
+      capturedOpts = opts;
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -4486,6 +4488,10 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
     assert.equal(job.tokens.total_tokens, 1750);
     assert.equal(job.toolCallCount, 2);
     assert.equal(capturedArgs.includes('--dangerously-skip-permissions'), true);
+    assert.ok(
+      capturedOpts && capturedOpts.timeout >= 7200000,
+      `Expected default dispatch timeout >= 7200000ms, got ${capturedOpts?.timeout}`
+    );
 
     // Verify manifest exists on disk
     const manifestPath = path.join(stateDir, 'jobs', `${job.jobId}.json`);

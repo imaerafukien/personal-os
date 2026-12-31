@@ -1632,7 +1632,7 @@ export async function runCli(args = process.argv.slice(2)) {
     const claims = parsed.values.claims
       ? (parsed.values.claims.includes(';') ? parsed.values.claims.split(';') : parsed.values.claims.split(',')).map((s) => s.trim()).filter(Boolean)
       : [];
-    const timeoutMs = parsed.values.timeout ? parseInt(parsed.values.timeout, 10) : 900000;
+    const timeoutMs = parsed.values.timeout ? parseInt(parsed.values.timeout, 10) : 7200000;
     const dryRun = Boolean(parsed.flags['dry-run']);
     const isJson = Boolean(parsed.flags.json);
 

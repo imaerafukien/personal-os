@@ -253,7 +253,7 @@ export function mineConversationTranscript(conversationId, { appDataDir, brainDi
  * @param {string} [params.repoRoot=process.cwd()] - Root of personal-os repository.
  * @param {string} [params.stateDir] - State directory for job manifests.
  * @param {string} [params.appDataDir] - Antigravity application data root.
- * @param {number} [params.timeoutMs=600000] - Process execution timeout in milliseconds.
+ * @param {number} [params.timeoutMs=7200000] - Process execution timeout in milliseconds (default 2 hours).
  * @param {boolean} [params.dryRun=false] - If true, simulates dispatch without spawning agy.
  * @param {Function} [params.spawnFn] - Injected spawn function for deterministic unit testing.
  * @param {Function} [params.execFn] - Injected exec function for model discovery.
@@ -280,7 +280,7 @@ export function dispatchWorkerJob({
   stateDir = path.join(repoRoot, '.state'),
   appDataDir = null,
   claims = [],
-  timeoutMs = 900000,
+  timeoutMs = 7200000,
   dryRun = false,
   spawnFn = null,
   execFn = null,
