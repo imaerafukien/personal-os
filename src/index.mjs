@@ -174,6 +174,18 @@ import {
   listJobs,
   computeJobStats,
 } from './engine/job-dispatcher.mjs';
+import {
+  PLAYTEST_CATEGORIES,
+  PLAYTEST_SEVERITIES,
+  PLAYTEST_STATUSES,
+  PLAYTEST_VERIFIER_WORKERS,
+  loadPlaytestQueue,
+  addPlaytestItem,
+  listPlaytestItems,
+  updatePlaytestItem,
+  importPlaytestBundle,
+  formatOpenPlaytestContract,
+} from './engine/playtest-queue.mjs';
 
 export {
   DOMAIN_REGISTRY,
@@ -318,6 +330,16 @@ export {
   fetchLatestGithubRelease,
   collectBloodRadar,
   formatBloodRadarReport,
+  PLAYTEST_CATEGORIES,
+  PLAYTEST_SEVERITIES,
+  PLAYTEST_STATUSES,
+  PLAYTEST_VERIFIER_WORKERS,
+  loadPlaytestQueue,
+  addPlaytestItem,
+  listPlaytestItems,
+  updatePlaytestItem,
+  importPlaytestBundle,
+  formatOpenPlaytestContract,
 };
 
 function writeFileAtomically(filePath, content) {
@@ -401,6 +423,15 @@ export function buildStationSnapshot({
   }
 
   const pipelineManifests = listPipelineManifests(stateDir);
+  const allOpenPlaytestItems = listPlaytestItems({
+    stateDir,
+    status: ['OPEN', 'IN_PROGRESS'],
+    limit: 0,
+  });
+  const playtestQueue = {
+    openCount: allOpenPlaytestItems.length,
+    items: allOpenPlaytestItems.slice(0, 50),
+  };
 
   const snapshot = reduceStationSnapshot({
     timestamp: new Date().toISOString(),
@@ -415,6 +446,7 @@ export function buildStationSnapshot({
     syncResult,
     pipelineManifests,
     modelConfig: loadExtendedModelConfig(stateDir),
+    playtestQueue,
   });
 
   if (!dryRun) {

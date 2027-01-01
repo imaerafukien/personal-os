@@ -421,6 +421,9 @@ export function buildAutoDispatchQueue({
   return queue;
 }
 
+/**
+ * @purpose Reduces collected domain git/GitHub/Linear/project/retrospect/pipeline/playtest signals into the canonical station snapshot object.
+ */
 export function reduceStationSnapshot({
   timestamp = new Date().toISOString(),
   domains = [],
@@ -440,6 +443,7 @@ export function reduceStationSnapshot({
   projectProfiles = [],
   pipelineManifests = {},
   modelConfig = {},
+  playtestQueue = { openCount: 0, items: [] },
 }) {
   const gitMap = new Map(gitStatuses.map((s) => [s.domainId, s]));
   const ghMap = new Map(githubStatuses.map((s) => [s.domainId, s]));
@@ -522,12 +526,24 @@ export function reduceStationSnapshot({
     }
   }
 
+  const normalizedPlaytestItems = Array.isArray(playtestQueue?.items)
+    ? playtestQueue.items
+    : [];
+  const normalizedPlaytestQueue = {
+    openCount:
+      typeof playtestQueue?.openCount === 'number'
+        ? playtestQueue.openCount
+        : normalizedPlaytestItems.length,
+    items: normalizedPlaytestItems,
+  };
+
   return {
     timestamp,
     domains: domainSummaries,
     osIssues,
     totalLinearIssues: linearIssues.totalIssues || (linearIssues.issues ? linearIssues.issues.length : 0),
     autoDispatchQueue,
+    playtestQueue: normalizedPlaytestQueue,
     pipelineManifests,
     modelCooldowns: activeCooldowns,
     pendingProposals: reportData.pendingProposals || [],
@@ -568,6 +584,20 @@ function formatGitHubPrLabel(github) {
   return String(count);
 }
 
+/**
+ * @purpose Sanitizes cell text for single-line Markdown table rendering by collapsing whitespace and escaping pipe delimiters.
+ */
+function sanitizeMarkdownTableCell(value) {
+  return String(value ?? '')
+    .replace(/\r?\n/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\|/g, '\\|')
+    .trim();
+}
+
+/**
+ * @purpose Renders the station snapshot (domains, dispatch queue, playtest feedback queue, Linear queue, retrospect, proposals) into Markdown for .state/briefing.md.
+ */
 export function renderBriefingMarkdown(snapshot) {
   const lines = [];
 
@@ -658,6 +688,26 @@ export function renderBriefingMarkdown(snapshot) {
     }
   }
   lines.push('');
+
+  const playtestQueue = snapshot.playtestQueue || { openCount: 0, items: [] };
+  if (playtestQueue.openCount > 0 && Array.isArray(playtestQueue.items) && playtestQueue.items.length > 0) {
+    lines.push('## Playtest Feedback Queue');
+    lines.push('');
+    lines.push(
+      '| ID | Domain | Severity | Category | Status | Room | Reporter | Reports | Note |'
+    );
+    lines.push('|---|---|---|---|---|---|---|---|---|');
+    for (const item of playtestQueue.items) {
+      const roomCell = sanitizeMarkdownTableCell(item.room) || 'n/a';
+      const reporterCell = sanitizeMarkdownTableCell(item.reporter) || 'operator';
+      const reportsCount = Number(item.corroborationCount) || 1;
+      const noteCell = sanitizeMarkdownTableCell(item.note);
+      lines.push(
+        `| \`${item.id}\` | ${item.domainId} | ${item.severity} | ${item.category} | \`${item.status}\` | ${roomCell} | ${reporterCell} | ${reportsCount} | ${noteCell} |`
+      );
+    }
+    lines.push('');
+  }
 
   lines.push('## Linear Focus Queue');
   lines.push('');

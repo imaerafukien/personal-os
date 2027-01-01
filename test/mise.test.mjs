@@ -129,6 +129,15 @@ import {
   formatOperatorDecisionContract,
   listDecisionRecords,
   matchQuestionAnswer,
+  PLAYTEST_CATEGORIES,
+  PLAYTEST_SEVERITIES,
+  PLAYTEST_STATUSES,
+  loadPlaytestQueue,
+  addPlaytestItem,
+  listPlaytestItems,
+  updatePlaytestItem,
+  importPlaytestBundle,
+  formatOpenPlaytestContract,
 } from '../src/index.mjs';
 import { parseArgs, runCli } from '../bin/mise.mjs';
 import {
@@ -9889,6 +9898,704 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
       assert.equal(checkAfterVerify.triggered, false);
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Tier 1 Playtest Feedback Queue (mise playtest & Auto-Injection)', () => {
+  const realRepoRoot = process.cwd();
+
+  it('validates addPlaytestItem inputs, persists atomically, deduplicates active reports with corroborations, and sorts listPlaytestItems P1->P2->P3 newest first', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-playtest-add-'));
+    const stateDir = path.join(tempDir, '.state');
+
+    try {
+      assert.deepEqual([...PLAYTEST_CATEGORIES], [
+        'visibility',
+        'rhythm-sync',
+        'feel',
+        'balance',
+        'ux',
+        'audio',
+        'bug',
+      ]);
+      assert.deepEqual([...PLAYTEST_SEVERITIES], ['P1', 'P2', 'P3']);
+      assert.deepEqual([...PLAYTEST_STATUSES], [
+        'OPEN',
+        'IN_PROGRESS',
+        'FIXED',
+        'VERIFIED_BY_CRITIC',
+        'WONT_FIX',
+      ]);
+
+      // Empty queue loads cleanly
+      const empty = loadPlaytestQueue({ stateDir });
+      assert.deepEqual(empty.items, []);
+
+      // Rejects empty note, invalid category, invalid severity, negative timestamp
+      assert.throws(
+        () => addPlaytestItem({ stateDir, category: 'visibility', note: '   ' }),
+        /note/i
+      );
+      assert.throws(
+        () => addPlaytestItem({ stateDir, category: 'unknown-cat', note: 'Something broke' }),
+        /category/i
+      );
+      assert.throws(
+        () => addPlaytestItem({ stateDir, category: 'feel', severity: 'P9', note: 'Input lag' }),
+        /severity/i
+      );
+      assert.throws(
+        () =>
+          addPlaytestItem({
+            stateDir,
+            category: 'feel',
+            severity: 'P2',
+            note: 'Input lag',
+            timestampSec: -5,
+          }),
+        /timestamp/i
+      );
+
+      let fakeNow = Date.parse('2027-01-02T01:00:00.000Z');
+      const nowFn = () => fakeNow;
+
+      // Add P2 item
+      const first = addPlaytestItem({
+        stateDir,
+        domainId: 'GAME',
+        reporter: 'operator',
+        category: 'visibility',
+        severity: 'P2',
+        room: 'Persistent Beats / Combat Zones',
+        note: 'Persistent Beat visibility is too subtle',
+        buildRef: 'poc-25d-2027-01-02',
+        nowFn,
+      });
+      assert.equal(first.corroborated, false);
+      assert.match(first.item.id, /^pt-\d+-[a-f0-9]{6}$/);
+      assert.equal(first.item.status, 'OPEN');
+      assert.equal(first.item.verifiedByJobId, null);
+      assert.equal(first.item.corroborationCount, 1);
+      assert.deepEqual(first.item.corroborations, []);
+      assert.deepEqual(first.item.notesHistory, []);
+
+      // Exact normalized duplicate while OPEN corroborates & escalates P2 -> P1
+      fakeNow += 60_000;
+      const dup = addPlaytestItem({
+        stateDir,
+        domainId: 'game',
+        reporter: 'playtester-alex',
+        category: 'VISIBILITY',
+        severity: 'P1',
+        room: '  persistent beats /   combat zones ',
+        note: 'persistent   beat visibility is too subtle  ',
+        videoClipPath: 'captures/clip-01.mp4',
+        timestampSec: 12.5,
+        buildRef: 'poc-25d-2027-01-02',
+        nowFn,
+      });
+      assert.equal(dup.corroborated, true);
+      assert.equal(dup.item.id, first.item.id);
+      assert.equal(dup.item.severity, 'P1');
+      assert.equal(dup.item.corroborationCount, 2);
+      assert.equal(dup.item.corroborations.length, 1);
+      assert.equal(dup.item.corroborations[0].reporter, 'playtester-alex');
+      assert.equal(dup.item.videoClipPath, 'captures/clip-01.mp4');
+      assert.equal(dup.item.timestampSec, 12.5);
+
+      // Add P3, newer P1, and P2 items to verify sorting (P1 -> P2 -> P3, newest first within severity)
+      fakeNow += 60_000;
+      const p3Item = addPlaytestItem({
+        stateDir,
+        domainId: 'GAME',
+        category: 'audio',
+        severity: 'P3',
+        room: 'Hallway A',
+        note: 'Footstep reverb slightly loud',
+        nowFn,
+      });
+      fakeNow += 60_000;
+      const newerP1 = addPlaytestItem({
+        stateDir,
+        domainId: 'GAME',
+        category: 'rhythm-sync',
+        severity: 'P1',
+        room: 'Boss Arena',
+        note: 'Parry window drifts 40ms after phase 2 loop',
+        nowFn,
+      });
+      fakeNow += 60_000;
+      const p2OtherDomain = addPlaytestItem({
+        stateDir,
+        domainId: 'EXP',
+        category: 'ux',
+        severity: 'P2',
+        room: 'Dashboard',
+        note: 'Tooltip clips on narrow viewport',
+        nowFn,
+      });
+
+      const allSorted = listPlaytestItems({ stateDir });
+      assert.deepEqual(
+        allSorted.map((i) => i.id),
+        [newerP1.item.id, first.item.id, p2OtherDomain.item.id, p3Item.item.id]
+      );
+
+      const gameP1 = listPlaytestItems({ stateDir, domainId: 'GAME', severity: 'P1' });
+      assert.deepEqual(
+        gameP1.map((i) => i.id),
+        [newerP1.item.id, first.item.id]
+      );
+
+      // Persisted JSON exists at <stateDir>/playtests/queue.json
+      const queueFile = path.join(stateDir, 'playtests', 'queue.json');
+      assert.equal(fs.existsSync(queueFile), true);
+      const rawQueue = JSON.parse(fs.readFileSync(queueFile, 'utf8'));
+      assert.equal(rawQueue.items.length, 4);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces mechanical VERIFIED_BY_CRITIC lock in updatePlaytestItem (rejects missing/implementer/REJECT/non-COMPLETED jobs; accepts completed gameplay-critic PASS job)', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-playtest-lock-'));
+    const stateDir = path.join(tempDir, '.state');
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+
+    const writeJob = (jobId, data) => {
+      fs.writeFileSync(
+        path.join(jobsDir, `${jobId}.json`),
+        JSON.stringify({ jobId, domainId: 'GAME', ...data }, null, 2),
+        'utf8'
+      );
+    };
+
+    try {
+      const { item } = addPlaytestItem({
+        stateDir,
+        domainId: 'GAME',
+        category: 'visibility',
+        severity: 'P1',
+        room: 'Combat Zone',
+        note: 'Persistent beat ring blends into dark floor tiles',
+      });
+
+      // Normal transitions work without verifiedByJobId
+      const inProg = updatePlaytestItem({
+        stateDir,
+        id: item.id,
+        status: 'IN_PROGRESS',
+        notes: 'Assigned to neon-medium-implementer',
+      });
+      assert.equal(inProg.status, 'IN_PROGRESS');
+      assert.equal(inProg.notesHistory.length, 1);
+
+      const fixed = updatePlaytestItem({
+        stateDir,
+        id: item.id,
+        status: 'FIXED',
+        notes: 'Added emissive rim and beat pulse sound',
+      });
+      assert.equal(fixed.status, 'FIXED');
+
+      // Prepare verifier job fixtures
+      writeJob('job-impl-self', {
+        workerId: 'neon-medium-implementer',
+        status: 'COMPLETED',
+        response: 'Looks great!\nVERDICT: PASS',
+      });
+      writeJob('job-critic-running', {
+        workerId: 'gameplay-critic',
+        status: 'RUNNING',
+        response: 'VERDICT: PASS',
+      });
+      writeJob('job-critic-reject', {
+        workerId: 'gameplay-critic',
+        status: 'COMPLETED',
+        response: 'Rubric mentions VERDICT: PASS criteria.\nFinal check: still unreadable.\n**VERDICT: REJECT**',
+      });
+      writeJob('job-critic-no-verdict', {
+        workerId: 'gameplay-critic',
+        status: 'COMPLETED',
+        response: 'Checked the room and took screenshots.',
+      });
+      writeJob('job-critic-pass', {
+        workerId: 'gameplay-critic',
+        status: 'COMPLETED',
+        response: 'Verified high-contrast beat ring and audio pulse.\n**VERDICT: PASS**',
+      });
+
+      // 1. Rejects missing verifiedByJobId
+      assert.throws(
+        () =>
+          updatePlaytestItem({
+            stateDir,
+            id: item.id,
+            status: 'VERIFIED_BY_CRITIC',
+            notes: 'Self-closed',
+          }),
+        /PLAYTEST CRITIC LOCK.*requires --verified-by-job/
+      );
+
+      // 2. Rejects nonexistent job
+      assert.throws(
+        () =>
+          updatePlaytestItem({
+            stateDir,
+            id: item.id,
+            status: 'VERIFIED_BY_CRITIC',
+            verifiedByJobId: 'job-missing-123',
+          }),
+        /PLAYTEST CRITIC LOCK.*not found/
+      );
+
+      // 3. Rejects implementer worker
+      assert.throws(
+        () =>
+          updatePlaytestItem({
+            stateDir,
+            id: item.id,
+            status: 'VERIFIED_BY_CRITIC',
+            verifiedByJobId: 'job-impl-self',
+          }),
+        /PLAYTEST CRITIC LOCK.*not in the independent critic\/reviewer pool/
+      );
+
+      // 4. Rejects non-COMPLETED critic job
+      assert.throws(
+        () =>
+          updatePlaytestItem({
+            stateDir,
+            id: item.id,
+            status: 'VERIFIED_BY_CRITIC',
+            verifiedByJobId: 'job-critic-running',
+          }),
+        /PLAYTEST CRITIC LOCK.*status is 'RUNNING'/
+      );
+
+      // 5. Rejects REJECT critic verdict (even when earlier rubric mentions PASS)
+      assert.throws(
+        () =>
+          updatePlaytestItem({
+            stateDir,
+            id: item.id,
+            status: 'VERIFIED_BY_CRITIC',
+            verifiedByJobId: 'job-critic-reject',
+          }),
+        /PLAYTEST CRITIC LOCK.*did not pass/
+      );
+
+      // 6. Rejects critic job with no PASS verdict
+      assert.throws(
+        () =>
+          updatePlaytestItem({
+            stateDir,
+            id: item.id,
+            status: 'VERIFIED_BY_CRITIC',
+            verifiedByJobId: 'job-critic-no-verdict',
+          }),
+        /PLAYTEST CRITIC LOCK.*did not pass/
+      );
+
+      // 7. Accepts COMPLETED gameplay-critic PASS job
+      const verified = updatePlaytestItem({
+        stateDir,
+        id: item.id,
+        status: 'VERIFIED_BY_CRITIC',
+        verifiedByJobId: 'job-critic-pass',
+        notes: 'Confirmed readable across all lighting states',
+      });
+      assert.equal(verified.status, 'VERIFIED_BY_CRITIC');
+      assert.equal(verified.verifiedByJobId, 'job-critic-pass');
+      assert.equal(verified.notesHistory.length, 3);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ingests external JSON bundles via importPlaytestBundle (array and { items } formats) returning { imported, corroborated, skipped }', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-playtest-import-'));
+    const stateDir = path.join(tempDir, '.state');
+
+    try {
+      const arrayBundlePath = path.join(tempDir, 'bundle-array.json');
+      fs.writeFileSync(
+        arrayBundlePath,
+        JSON.stringify([
+          {
+            domainId: 'GAME',
+            reporter: 'tester-1',
+            category: 'feel',
+            severity: 'P2',
+            room: 'Intro Room',
+            note: 'Jump coyote time feels 1 frame too short',
+            buildRef: 'build-42',
+          },
+          {
+            domainId: 'GAME',
+            reporter: 'tester-2',
+            category: 'feel',
+            severity: 'P1',
+            room: 'intro room',
+            note: 'Jump coyote time feels 1 frame too short',
+          },
+          {
+            domainId: 'GAME',
+            category: 'invalid-cat',
+            note: 'Should be skipped',
+          },
+        ]),
+        'utf8'
+      );
+
+      const res1 = importPlaytestBundle({ stateDir, filePath: arrayBundlePath });
+      assert.equal(res1.imported, 1);
+      assert.equal(res1.corroborated, 1);
+      assert.equal(res1.skipped, 1);
+
+      const objBundlePath = path.join(tempDir, 'bundle-obj.json');
+      fs.writeFileSync(
+        objBundlePath,
+        JSON.stringify({
+          domainId: 'GAME',
+          reporter: 'external-qa',
+          buildRef: 'build-43',
+          items: [
+            {
+              category: 'audio',
+              severity: 'P3',
+              room: 'Boss Gate',
+              note: 'Bass synth clicks on loop boundary',
+              clip: 'clips/boss-loop.mp4',
+              timestamp: 4.2,
+            },
+            {
+              category: 'bug',
+              note: '',
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const res2 = importPlaytestBundle({ stateDir, filePath: objBundlePath });
+      assert.equal(res2.imported, 1);
+      assert.equal(res2.corroborated, 0);
+      assert.equal(res2.skipped, 1);
+
+      const listed = listPlaytestItems({ stateDir, domainId: 'GAME' });
+      assert.equal(listed.length, 2);
+      assert.equal(listed[0].severity, 'P1');
+      assert.equal(listed[0].corroborationCount, 2);
+      assert.equal(listed[1].videoClipPath, 'clips/boss-loop.mp4');
+      assert.equal(listed[1].timestampSec, 4.2);
+      assert.equal(listed[1].buildRef, 'build-43');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-injects OPEN_PLAYTEST_FEEDBACK into [DOMAIN_INVARIANTS_CONTRACT] for both implementers and gameplay-critic on dispatch --dry-run', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-playtest-inject-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.cpSync(path.join(realRepoRoot, 'lessons'), path.join(tempRepo, 'lessons'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(realRepoRoot, '.state', 'projects.json'),
+      path.join(stateDir, 'projects.json')
+    );
+
+    try {
+      const added = addPlaytestItem({
+        stateDir,
+        domainId: 'GAME',
+        reporter: 'operator',
+        category: 'visibility',
+        severity: 'P1',
+        room: 'Persistent Beats / Combat Zones',
+        note: 'Persistent Beat visibility is too subtle for new players',
+      });
+
+      const contract = formatOpenPlaytestContract({ stateDir, domainId: 'GAME', maxChars: 900 });
+      assert.match(contract, /^OPEN_PLAYTEST_FEEDBACK:/);
+      assert.match(contract, new RegExp(added.item.id));
+      assert.equal(contract.length <= 900, true);
+
+      const targetWs = 'D:/dev/yrelica/poc-25d-metroidvania/viewer-threejs';
+
+      // Implementer receives OPEN_PLAYTEST_FEEDBACK inside [DOMAIN_INVARIANTS_CONTRACT]
+      const implDryJob = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        prompt: 'Improve persistent beat ring visuals',
+        intent: 'Verify playtest contract auto-injection into implementer',
+        requireIntent: true,
+        workspaceDir: targetWs,
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+      assert.match(implDryJob.domainContract, /OPEN_PLAYTEST_FEEDBACK:/);
+      assert.match(implDryJob.domainContract, /Persistent Beat visibility is too subtle/);
+
+      // gameplay-critic ALSO receives OPEN_PLAYTEST_FEEDBACK inside [DOMAIN_INVARIANTS_CONTRACT]
+      const criticDryJob = dispatchWorkerJob({
+        workerId: 'gameplay-critic',
+        prompt: 'Audit persistent beat visibility and combat readability',
+        intent: 'Verify playtest contract auto-injection into gameplay-critic',
+        requireIntent: true,
+        workspaceDir: targetWs,
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+      assert.match(criticDryJob.domainContract, /OPEN_PLAYTEST_FEEDBACK:/);
+      assert.match(criticDryJob.domainContract, new RegExp(added.item.id));
+
+      // Non-dry-run spawn receives OPEN_PLAYTEST_FEEDBACK in the spawned prompt args
+      let capturedArgs = null;
+      dispatchWorkerJob({
+        workerId: 'gameplay-critic',
+        prompt: 'Audit persistent beat visibility',
+        intent: 'Verify spawned prompt contains OPEN_PLAYTEST_FEEDBACK',
+        requireIntent: true,
+        workspaceDir: targetWs,
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_bin, args) => {
+          capturedArgs = args;
+          return {
+            status: 0,
+            stdout: JSON.stringify({
+              conversation_id: 'conv-pt-inject-1',
+              status: 'SUCCESS',
+              response: 'Checked.\nVERDICT: PASS',
+              usage: { total_tokens: 10 },
+            }),
+          };
+        },
+      });
+      assert.ok(Array.isArray(capturedArgs));
+      assert.match(capturedArgs.join(' '), /OPEN_PLAYTEST_FEEDBACK:/);
+
+      // Once marked WONT_FIX, no OPEN_PLAYTEST_FEEDBACK is injected
+      updatePlaytestItem({ stateDir, id: added.item.id, status: 'WONT_FIX', notes: 'Deferred' });
+      const afterCloseJob = dispatchWorkerJob({
+        workerId: 'gameplay-critic',
+        prompt: 'Audit room',
+        intent: 'Confirm closed playtest items are not injected',
+        requireIntent: true,
+        workspaceDir: targetWs,
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+      assert.doesNotMatch(afterCloseJob.domainContract, /OPEN_PLAYTEST_FEEDBACK:/);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('surfaces playtestQueue { openCount, items } in buildStationSnapshot and renders ## Playtest Feedback Queue in renderBriefingMarkdown when open items exist', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-playtest-snap-'));
+    const stateDir = path.join(tempRepo, '.state');
+    const globalConfigDir = path.join(tempRepo, 'global-config');
+    const globalGeminiPath = path.join(tempRepo, 'GEMINI.md');
+    const brainDir = path.join(tempRepo, 'brain');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(brainDir, { recursive: true });
+
+    const mockExec = () => ({ status: 1, stdout: '', stderr: '' });
+
+    try {
+      // 0 open items -> openCount 0 and no Playtest Feedback Queue section
+      const snapEmpty = buildStationSnapshot({
+        repoRoot: tempRepo,
+        stateDir,
+        globalConfigDir,
+        globalGeminiPath,
+        brainDir,
+        dryRun: true,
+        autoPromote: false,
+        execFn: mockExec,
+      });
+      assert.deepEqual(snapEmpty.playtestQueue, { openCount: 0, items: [] });
+      const mdEmpty = renderBriefingMarkdown(snapEmpty);
+      assert.doesNotMatch(mdEmpty, /## Playtest Feedback Queue/);
+
+      // Add an open P1 item -> surfaces in snapshot and briefing table
+      const { item } = addPlaytestItem({
+        stateDir,
+        domainId: 'GAME',
+        reporter: 'operator',
+        category: 'visibility',
+        severity: 'P1',
+        room: 'Persistent Beats / Combat Zones',
+        note: 'Persistent Beat visibility is too subtle | hard to spot',
+      });
+
+      const snapOpen = buildStationSnapshot({
+        repoRoot: tempRepo,
+        stateDir,
+        globalConfigDir,
+        globalGeminiPath,
+        brainDir,
+        dryRun: true,
+        autoPromote: false,
+        execFn: mockExec,
+      });
+      assert.equal(snapOpen.playtestQueue.openCount, 1);
+      assert.equal(snapOpen.playtestQueue.items.length, 1);
+      assert.equal(snapOpen.playtestQueue.items[0].id, item.id);
+
+      const mdOpen = renderBriefingMarkdown(snapOpen);
+      assert.match(mdOpen, /## Playtest Feedback Queue/);
+      assert.match(mdOpen, new RegExp(item.id));
+      assert.match(mdOpen, /\| GAME \| P1 \| visibility \| `OPEN` \|/);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('supports mise playtest <add|list|update|import> CLI end-to-end', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-playtest-cli-'));
+    const stateDir = path.join(tempDir, '.state');
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jobsDir, 'job-gc-pass-1.json'),
+      JSON.stringify({
+        jobId: 'job-gc-pass-1',
+        workerId: 'gameplay-critic',
+        domainId: 'GAME',
+        status: 'COMPLETED',
+        response: 'Verified.\nVERDICT: PASS',
+      }),
+      'utf8'
+    );
+
+    try {
+      const addCode = await runCli([
+        'playtest',
+        'add',
+        '--domain',
+        'GAME',
+        '--reporter',
+        'operator',
+        '--category',
+        'visibility',
+        '--severity',
+        'P1',
+        '--room',
+        'Combat Zone',
+        '--note',
+        'Beat ring needs stronger glow',
+        '--clip',
+        'clips/beat.mp4',
+        '--timestamp',
+        '9.5',
+        '--build',
+        'poc-v1',
+        '--json',
+        '--repo-root',
+        tempDir,
+      ]);
+      assert.equal(addCode, 0);
+
+      const items = listPlaytestItems({ stateDir });
+      assert.equal(items.length, 1);
+      assert.equal(items[0].videoClipPath, 'clips/beat.mp4');
+      assert.equal(items[0].timestampSec, 9.5);
+      assert.equal(items[0].buildRef, 'poc-v1');
+
+      const listCode = await runCli([
+        'playtest',
+        'list',
+        '--domain',
+        'GAME',
+        '--status',
+        'OPEN',
+        '--severity',
+        'P1',
+        '--limit',
+        '10',
+        '--json',
+        '--repo-root',
+        tempDir,
+      ]);
+      assert.equal(listCode, 0);
+
+      // Update without verifier fails
+      const badUpdateCode = await runCli([
+        'playtest',
+        'update',
+        '--id',
+        items[0].id,
+        '--status',
+        'VERIFIED_BY_CRITIC',
+        '--repo-root',
+        tempDir,
+      ]);
+      assert.equal(badUpdateCode, 1);
+
+      // Update with valid gameplay-critic PASS job succeeds
+      const goodUpdateCode = await runCli([
+        'playtest',
+        'update',
+        '--id',
+        items[0].id,
+        '--status',
+        'VERIFIED_BY_CRITIC',
+        '--verified-by-job',
+        'job-gc-pass-1',
+        '--notes',
+        'Verified in live capture',
+        '--json',
+        '--repo-root',
+        tempDir,
+      ]);
+      assert.equal(goodUpdateCode, 0);
+
+      const updated = listPlaytestItems({ stateDir, status: 'VERIFIED_BY_CRITIC' });
+      assert.equal(updated.length, 1);
+      assert.equal(updated[0].verifiedByJobId, 'job-gc-pass-1');
+
+      // Import bundle via CLI
+      const bundlePath = path.join(tempDir, 'ext.json');
+      fs.writeFileSync(
+        bundlePath,
+        JSON.stringify({
+          items: [
+            {
+              domainId: 'GAME',
+              reporter: 'guest-1',
+              category: 'balance',
+              severity: 'P2',
+              room: 'Boss Arena',
+              note: 'Boss stagger bar drains slightly too fast',
+            },
+          ],
+        }),
+        'utf8'
+      );
+      const importCode = await runCli([
+        'playtest',
+        'import',
+        '--file',
+        bundlePath,
+        '--json',
+        '--repo-root',
+        tempDir,
+      ]);
+      assert.equal(importCode, 0);
+
+      const openAfterImport = listPlaytestItems({ stateDir, status: 'OPEN' });
+      assert.equal(openAfterImport.length, 1);
+      assert.equal(openAfterImport[0].category, 'balance');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });

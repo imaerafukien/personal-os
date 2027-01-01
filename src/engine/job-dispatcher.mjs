@@ -34,6 +34,7 @@ import {
 } from './model-resolver.mjs';
 import { loadProjectOverrides } from '../collectors/project-collector.mjs';
 import { writeWorkerReport } from '../collectors/report-collector.mjs';
+import { formatOpenPlaytestContract } from './playtest-queue.mjs';
 
 const INDEPENDENT_VERIFIER_WORKERS = Object.freeze(
   new Set([
@@ -152,8 +153,8 @@ function extractRootInvariantsSummary(markdown, maxChars = 1200) {
 }
 
 /**
- * @purpose Builds a compact [DOMAIN_INVARIANTS_CONTRACT] prompt injection block from DOMAIN_REGISTRY, lessons/<DOMAIN>.md, and .state/projects.json sub-workspace profiles.
- * @invariant Capped root-invariant summary (<= 1200 chars); returns empty string when neither lesson file nor sub-workspace contract metadata applies.
+ * @purpose Builds a compact [DOMAIN_INVARIANTS_CONTRACT] prompt injection block from DOMAIN_REGISTRY, lessons/<DOMAIN>.md, .state/projects.json sub-workspace profiles, and open playtest feedback queue items.
+ * @invariant Capped root-invariant summary (<= 1200 chars) and capped OPEN_PLAYTEST_FEEDBACK block (<= 900 chars); returns empty string when neither lesson file, sub-workspace contract metadata, nor open playtest items apply.
  */
 export function buildDomainInvariantsContract({
   domainId,
@@ -182,7 +183,11 @@ export function buildDomainInvariantsContract({
         workspaceProfile.priorArt.length > 0)
   );
 
-  if (!lessonExists && !hasSubWorkspaceMeta) {
+  const openPlaytestBlock = stateDir
+    ? formatOpenPlaytestContract({ stateDir, domainId })
+    : '';
+
+  if (!lessonExists && !hasSubWorkspaceMeta && !openPlaytestBlock) {
     return '';
   }
 
@@ -217,6 +222,9 @@ export function buildDomainInvariantsContract({
     } catch {
       // Non-throwing fallback if lesson file cannot be read
     }
+  }
+  if (openPlaytestBlock) {
+    parts.push(openPlaytestBlock);
   }
   parts.push('[/DOMAIN_INVARIANTS_CONTRACT]');
   return parts.join('\n');

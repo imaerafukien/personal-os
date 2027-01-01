@@ -61,6 +61,13 @@ import {
   listJobs,
   computeJobStats,
   mineConversationTranscript,
+  PLAYTEST_CATEGORIES,
+  PLAYTEST_SEVERITIES,
+  PLAYTEST_STATUSES,
+  addPlaytestItem,
+  listPlaytestItems,
+  updatePlaytestItem,
+  importPlaytestBundle,
 } from '../src/index.mjs';
 import {
   collectBloodRadar,
@@ -107,6 +114,7 @@ const SUBCOMMANDS = new Set([
   'policy',
   'decisions',
   'radar',
+  'playtest',
 ]);
 const VALUE_FLAGS = new Set([
   'repo-root',
@@ -185,6 +193,15 @@ const VALUE_FLAGS = new Set([
   'operator-approved',
   'override-tripwire',
   'heartbeat-ms',
+  'reporter',
+  'category',
+  'severity',
+  'room',
+  'note',
+  'clip',
+  'timestamp',
+  'build',
+  'file',
 ]);
 
 export function parseArgs(args) {
@@ -207,7 +224,7 @@ export function parseArgs(args) {
         key === 'status' &&
         nextArg !== null &&
         !nextArg.startsWith('-') &&
-        (parsed.command === 'pipeline' || !SUBCOMMANDS.has(nextArg));
+        (parsed.command === 'pipeline' || parsed.command === 'playtest' || !SUBCOMMANDS.has(nextArg));
       const isBooleanOnly = BOOLEAN_FLAGS.has(key) && !isContextualStatusValue;
       const isExplicitValueFlag = VALUE_FLAGS.has(key);
       if (
@@ -1970,6 +1987,127 @@ export async function runCli(args = process.argv.slice(2)) {
     }
 
     console.error(`Error: Unknown radar target '${target}'. Allowed: blood.`);
+    return 1;
+  }
+
+  if (parsed.command === 'playtest') {
+    const sub = (parsed.positionals[0] || '').toLowerCase();
+    const isJson = Boolean(parsed.flags.json);
+
+    if (parsed.flags.help || !sub || sub === 'help') {
+      console.log('Usage: node bin/mise.mjs playtest <add|list|update|import> [options]');
+      console.log(
+        `  add    --domain <ID> --reporter <name> --category <${PLAYTEST_CATEGORIES.join('|')}> --severity <${PLAYTEST_SEVERITIES.join('|')}> --room "<room>" --note "<text>" [--clip "<path>"] [--timestamp "<sec>"] [--build "<ref>"] [--json]`
+      );
+      console.log('  list   [--domain <ID>] [--status <OPEN|IN_PROGRESS|FIXED|VERIFIED_BY_CRITIC|WONT_FIX>] [--severity <P1|P2|P3>] [--limit 50] [--json]');
+      console.log(
+        `  update --id <pt-id> --status <${PLAYTEST_STATUSES.join('|')}> [--verified-by-job <jobId>] [--notes "<text>"] [--json]`
+      );
+      console.log('  import --file <jsonPath> [--json]');
+      return 0;
+    }
+
+    if (sub === 'add') {
+      try {
+        const result = addPlaytestItem({
+          stateDir,
+          domainId: parsed.values.domain || 'GAME',
+          reporter: parsed.values.reporter || 'operator',
+          category: parsed.values.category,
+          severity: parsed.values.severity || 'P2',
+          room: parsed.values.room || '',
+          note: parsed.values.note,
+          videoClipPath: parsed.values.clip || null,
+          timestampSec: parsed.values.timestamp ?? null,
+          buildRef: parsed.values.build || null,
+        });
+        if (isJson) {
+          console.log(JSON.stringify(result, null, 2));
+        } else if (result.corroborated) {
+          console.log(
+            `Corroborated playtest item ${result.item.id} [${result.item.domainId}|${result.item.severity}|${result.item.category}] (reports=${result.item.corroborationCount}): ${result.item.note}`
+          );
+        } else {
+          console.log(
+            `Added playtest item ${result.item.id} [${result.item.domainId}|${result.item.severity}|${result.item.category}]: ${result.item.note}`
+          );
+        }
+        return 0;
+      } catch (err) {
+        console.error(`Error: ${err.message}`);
+        return 1;
+      }
+    }
+
+    if (sub === 'list') {
+      const limit = parsed.values.limit ? parseInt(parsed.values.limit, 10) : 50;
+      const items = listPlaytestItems({
+        stateDir,
+        domainId: parsed.values.domain || null,
+        status: parsed.values.status || null,
+        severity: parsed.values.severity || null,
+        limit,
+      });
+      if (isJson) {
+        console.log(JSON.stringify(items, null, 2));
+      } else if (items.length === 0) {
+        console.log('No playtest feedback items match the current filters.');
+      } else {
+        console.log(`Found ${items.length} playtest item(s):`);
+        for (const item of items) {
+          const roomSuffix = item.room ? ` (${item.room})` : '';
+          const repSuffix = (item.corroborationCount || 1) > 1 ? ` [x${item.corroborationCount}]` : '';
+          console.log(
+            `  ${item.id} [${item.domainId}|${item.severity}|${item.category}|${item.status}]${roomSuffix}${repSuffix}: ${item.note}`
+          );
+        }
+      }
+      return 0;
+    }
+
+    if (sub === 'update') {
+      try {
+        const updated = updatePlaytestItem({
+          stateDir,
+          id: parsed.values.id,
+          status: parsed.values.status,
+          notes: parsed.values.notes || '',
+          verifiedByJobId: parsed.values['verified-by-job'] || null,
+        });
+        if (isJson) {
+          console.log(JSON.stringify(updated, null, 2));
+        } else {
+          const verSuffix = updated.verifiedByJobId ? ` (verifiedByJobId=${updated.verifiedByJobId})` : '';
+          console.log(`Updated playtest item ${updated.id} -> ${updated.status}${verSuffix}`);
+        }
+        return 0;
+      } catch (err) {
+        console.error(`Error: ${err.message}`);
+        return 1;
+      }
+    }
+
+    if (sub === 'import') {
+      try {
+        const summary = importPlaytestBundle({
+          stateDir,
+          filePath: parsed.values.file,
+        });
+        if (isJson) {
+          console.log(JSON.stringify(summary, null, 2));
+        } else {
+          console.log(
+            `Imported playtest bundle: ${summary.imported} imported, ${summary.corroborated} corroborated, ${summary.skipped} skipped.`
+          );
+        }
+        return 0;
+      } catch (err) {
+        console.error(`Error: ${err.message}`);
+        return 1;
+      }
+    }
+
+    console.error(`Error: Unknown playtest subcommand '${sub}'. Allowed: add, list, update, import.`);
     return 1;
   }
 
