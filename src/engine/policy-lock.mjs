@@ -19,6 +19,7 @@ import {
   PINNED_AGENT_POLICY,
   DEFAULT_ROLE_POOLS,
   OS_AUTONOMY_POLICY,
+  normalizeWorkflowLane,
   getMergedWorkerRegistry,
 } from '../domain/registry.mjs';
 import { loadModelConfig } from './model-resolver.mjs';
@@ -224,10 +225,7 @@ export function buildPolicySnapshot({
     const merged = { ...base, ...ov };
     domains[id] = {
       maxAutoLevel: merged.maxAutoLevel || 'L3',
-      workflowLane:
-        String(merged.workflowLane || 'FUNNEL').toUpperCase() === 'DISCOVERY'
-          ? 'DISCOVERY'
-          : 'FUNNEL',
+      workflowLane: normalizeWorkflowLane(merged.workflowLane, 'FUNNEL'),
       userFacing: Boolean(merged.userFacing),
       requiresHumanGateFor: Array.isArray(merged.requiresHumanGateFor)
         ? [...merged.requiresHumanGateFor]

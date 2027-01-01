@@ -38,9 +38,9 @@
 - Always verify file existence via `Get-ChildItem` or `Select-String` before calling `read_file` / `view_file` to avoid `file does not exist` step errors. In `personal-os`, core modules live under `src/domain/`, `src/engine/`, `src/collectors/`, and `src/sync/` (not `src/state/` or `src/config/`); inspect `src/index.mjs` first when resolving internal module paths.
 - When calling `chrome-devtools-mcp` `evaluate_script`, always pass the required numeric `pageId` and put JavaScript source under `function` (e.g., `{ pageId: 1, function: () => ... }`).
 
-## 9. Never Prefer `invoke_subagent`; Dispatch with Intent & Ask When Unsure
-- `invoke_subagent`, `manage_subagents`, and `define_subagent` are banned from `sous` and registered agents (`mise agents check`).
-- Always delegate via `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>"` (selecting `--slug` / `--effort` intentionally or defining new profiles via `mise agents define`), and ask the operator concisely with recommended options whenever `sous` is not sure about scope, tradeoffs, model tier, or reasoning effort.
+## 9. Browser-Only `invoke_subagent` on `sous`; Dispatch with Intent & Ask When Unsure
+- `define_subagent` and `manage_subagents` are banned in `agents/*.md`, and `invoke_subagent` is banned on all headless workers (`mise agents check`). On interactive Default-agent `sous`, `invoke_subagent({ TypeName: browser, ... })` is scoped strictly to Antigravity's built-in `flash` `browser` subagent for interactive web actuation / smoke checks and **NEVER** satisfies independent `gameplay-critic`, `visual-critic`, or `app-verifier` certification.
+- Always delegate coding, research, and review via `node C:/Users/marve/.antigravity/projects/personal-os/bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>"` (selecting `--slug` / `--effort` intentionally or defining new profiles via `mise agents define`), and ask the operator concisely with recommended options whenever `sous` is not sure about scope, tradeoffs, model tier, or reasoning effort.
 
 ## 10. CSS Cascade, Firestore Persistence & Pre-Commit Invariants
 - **CSS Media-Query Cascade-Order Offset Assertions**: Place `@media` responsive overrides *after* desktop/mode-modifier rules (or match specificity such as `.modal-content.is-edit-mode`) and verify via computed bounding-box / offset checks (`right <= container.right + 2`, `docOverflow <= 1`) across `1440x900`, `768x1024`, and `390x844`.

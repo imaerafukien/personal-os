@@ -11,6 +11,7 @@ const CATEGORY_ORDER = {
   STAGE_4_REVIEW: 3,
   STAGE_5_VERIFICATION: 3,
   STAGE_6_RELEASE: 3,
+  GAME_STUDIO_LOOP: 4,
   DISCOVERY_FAST_LOOP: 4,
   BOOTSTRAP_DOMAIN_WORKSPACE: 5,
 };
@@ -171,7 +172,30 @@ export function buildAutoDispatchQueue({
       (pipelineManifests && (pipelineManifests[issue.id] || pipelineManifests[issue.ticketId])) ||
       null;
 
-    if (profile.workflowLane === 'DISCOVERY') {
+    if (profile.workflowLane === 'GAME_STUDIO') {
+      queue.push({
+        action: 'GAME_STUDIO_LOOP',
+        stageId: null,
+        workflowLane: 'GAME_STUDIO',
+        autonomyLevel: 'L3',
+        worker: 'sous',
+        pinnedSlug: 'gemini-4-neon-medium',
+        modelTier: 'pro',
+        thinkingEffort: 'medium',
+        preferredModelSeries: 'neon',
+        domainId: issue.domainId || 'GAME',
+        ticketId: issue.id,
+        priority: issue.priority,
+        priorityName: issue.priorityName,
+        title: issue.title,
+        branch: null,
+        verifyCommand,
+        standardsFiles,
+        lessonFile,
+        externalDocs,
+        verificationSkill,
+      });
+    } else if (profile.workflowLane === 'DISCOVERY') {
       queue.push({
         action: 'DISCOVERY_FAST_LOOP',
         stageId: null,
@@ -621,11 +645,13 @@ export function renderBriefingMarkdown(snapshot) {
       const modelOrSlug = item.pinnedSlug || item.modelTier;
       const modelEffortDesc = `${item.worker} (\`${modelOrSlug}\`${effortDesc})`;
       const gateDesc =
-        item.action === 'DISCOVERY_FAST_LOOP'
-          ? '`discovery-fast-loop` (verify only, no review)'
-          : item.autonomyLevel === 'L4'
-            ? `\`${item.action}\` (Executive Gate)`
-            : '`project-standards-tests-and-outcome-review`';
+        item.action === 'GAME_STUDIO_LOOP'
+          ? '`game-studio-loop` (lightweight checkpoint on main; mandatory independent critic + workspace verify)'
+          : item.action === 'DISCOVERY_FAST_LOOP'
+            ? '`discovery-fast-loop` (verify only, no review)'
+            : item.autonomyLevel === 'L4'
+              ? `\`${item.action}\` (Executive Gate)`
+              : '`project-standards-tests-and-outcome-review`';
       lines.push(
         `| ${item.domainId} | \`${item.action}\` | ${targetDesc} | ${modelEffortDesc} | ${gateDesc} | ${standardsDesc} | ${lessonDesc} |`
       );

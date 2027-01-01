@@ -923,28 +923,31 @@ export function resolveModelWithFallback({
   const effectiveTargetEffort =
     (workerDef?.modelEfforts && workerDef.modelEfforts[selectedCandidate]) || targetEffort;
 
+  const effortUnsupported = Array.isArray(candidateEfforts) && candidateEfforts.length === 0;
   let resolvedEffort = null;
-  const ladderIndex = EFFORT_LADDER.indexOf(effectiveTargetEffort);
-  const startIndex = ladderIndex >= 0 ? ladderIndex : 2;
-  for (let i = startIndex; i < EFFORT_LADDER.length; i++) {
-    if (candidateEfforts.includes(EFFORT_LADDER[i])) {
-      resolvedEffort = EFFORT_LADDER[i];
-      break;
-    }
-  }
-  if (!resolvedEffort) {
-    for (let i = 0; i < EFFORT_LADDER.length; i++) {
+  if (!effortUnsupported) {
+    const ladderIndex = EFFORT_LADDER.indexOf(effectiveTargetEffort);
+    const startIndex = ladderIndex >= 0 ? ladderIndex : 2;
+    for (let i = startIndex; i < EFFORT_LADDER.length; i++) {
       if (candidateEfforts.includes(EFFORT_LADDER[i])) {
         resolvedEffort = EFFORT_LADDER[i];
         break;
       }
     }
-  }
-  if (!resolvedEffort) {
-    resolvedEffort = effectiveTargetEffort;
+    if (!resolvedEffort) {
+      for (let i = 0; i < EFFORT_LADDER.length; i++) {
+        if (candidateEfforts.includes(EFFORT_LADDER[i])) {
+          resolvedEffort = EFFORT_LADDER[i];
+          break;
+        }
+      }
+    }
+    if (!resolvedEffort) {
+      resolvedEffort = effectiveTargetEffort;
+    }
   }
 
-  const resolvedSlug = `${selectedCandidate}-${resolvedEffort}`;
+  const resolvedSlug = resolvedEffort ? `${selectedCandidate}-${resolvedEffort}` : selectedCandidate;
   const effortAdjusted = resolvedEffort !== targetEffort;
   const targetIndex = EFFORT_LADDER.indexOf(targetEffort);
   const resolvedIndex = EFFORT_LADDER.indexOf(resolvedEffort);

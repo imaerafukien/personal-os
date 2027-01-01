@@ -591,6 +591,7 @@ function parseExplicitDispatchSelection({ workerId, workerDef, modelConfig, slug
     lockedPin,
     explicitBase,
     explicitEffort,
+    isExplicitSlug: Boolean(parsedSlug),
     explicitOverrideRequested,
     strictEffortMatch: Boolean(parsedSlug || explicitEffort),
   };
@@ -662,9 +663,15 @@ export function resolveDispatchPlan({
   const effectivePool = sel.workerOverride.rolePool || workerDef.rolePool || 'flash';
   const poolBases = modelConfig.rolePools?.[effectivePool] || DEFAULT_ROLE_POOLS[effectivePool] || ['gemini-4-neon'];
 
-  if (sel.explicitBase && MODEL_BASE_EFFORTS[sel.explicitBase]) {
+  if (sel.explicitBase && Array.isArray(MODEL_BASE_EFFORTS[sel.explicitBase])) {
     const supported = MODEL_BASE_EFFORTS[sel.explicitBase];
-    if (!supported.includes(targetEffort)) {
+    if (supported.length === 0) {
+      if (sel.explicitEffort) {
+        throw new Error(
+          `Model '${sel.explicitBase}' does not support effort '${sel.explicitEffort}' (--effort is unsupported for this model).`
+        );
+      }
+    } else if (!supported.includes(targetEffort)) {
       throw new Error(
         `Model '${sel.explicitBase}' does not support effort '${targetEffort}'. Supported efforts: ${supported.join(', ')}.`
       );
@@ -675,9 +682,18 @@ export function resolveDispatchPlan({
   const seenSlugs = new Set();
   const pushCandidate = (baseSlug, desiredEffort, strictMatch) => {
     const supported = MODEL_BASE_EFFORTS[baseSlug];
-    if (supported && !supported.includes(desiredEffort)) {
+    if (Array.isArray(supported) && supported.length === 0) {
+      if (strictMatch && desiredEffort) return;
+      const candSlug = baseSlug;
+      if (!seenSlugs.has(candSlug)) {
+        seenSlugs.add(candSlug);
+        candidateSlugs.push({ baseSlug, effort: null, slug: candSlug });
+      }
+      return;
+    }
+    if (Array.isArray(supported) && supported.length > 0 && !supported.includes(desiredEffort)) {
       if (strictMatch) return;
-      const fallbackEffort = supported[0] || 'medium';
+      const fallbackEffort = supported[0];
       const candSlug = `${baseSlug}-${fallbackEffort}`;
       if (!seenSlugs.has(candSlug)) {
         seenSlugs.add(candSlug);
@@ -685,24 +701,33 @@ export function resolveDispatchPlan({
       }
       return;
     }
-    const candSlug = `${baseSlug}-${desiredEffort}`;
+    const candSlug = desiredEffort ? `${baseSlug}-${desiredEffort}` : baseSlug;
     if (!seenSlugs.has(candSlug)) {
       seenSlugs.add(candSlug);
-      candidateSlugs.push({ baseSlug, effort: desiredEffort, slug: candSlug });
+      candidateSlugs.push({ baseSlug, effort: desiredEffort || null, slug: candSlug });
     }
   };
 
   if (sel.explicitBase) {
-    pushCandidate(sel.explicitBase, targetEffort, sel.strictEffortMatch);
+    const explicitSupported = MODEL_BASE_EFFORTS[sel.explicitBase];
+    const desired =
+      Array.isArray(explicitSupported) && explicitSupported.length === 0 ? null : targetEffort;
+    pushCandidate(sel.explicitBase, desired, sel.strictEffortMatch);
   } else {
     const explicitPinned = sel.workerOverride.pinnedSlug || (sel.isStrictPin ? workerDef.pinnedSlug : null);
     if (explicitPinned) {
       const pinParsed = parsePinnedSlug(explicitPinned);
-      pushCandidate(pinParsed.baseSlug, sel.explicitEffort || pinParsed.targetEffort, sel.strictEffortMatch);
+      const pinSupported = MODEL_BASE_EFFORTS[pinParsed.baseSlug];
+      if (Array.isArray(pinSupported) && pinSupported.length === 0) {
+        pushCandidate(pinParsed.baseSlug, null, false);
+      } else {
+        pushCandidate(pinParsed.baseSlug, sel.explicitEffort || pinParsed.targetEffort, sel.strictEffortMatch);
+      }
     }
   }
 
-  if (!sel.isStrictPin) {
+  // Never silently append fallback models when --slug was explicitly pinned by caller
+  if (!sel.isStrictPin && !sel.isExplicitSlug) {
     for (const base of poolBases) {
       const poolEffort =
         (!sel.explicitEffort && workerDef?.modelEfforts && workerDef.modelEfforts[base]) ||

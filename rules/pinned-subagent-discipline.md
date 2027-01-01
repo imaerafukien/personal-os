@@ -1,12 +1,14 @@
 # Dispatch with Intent & Pinned Worker Discipline
 
-For `mise`, `invoke_subagent` is retired and never preferred. Always dispatch specialists intentionally through `mise dispatch`, because thinking effort and model selection are vital for work quality. And whenever `sous` is not sure, stop and ask the operator.
+For `mise`, delegated coding, research, and review NEVER use `invoke_subagent`. Always dispatch specialists intentionally through `mise dispatch`, because thinking effort and model selection are vital for work quality. And whenever `sous` is not sure, stop and ask the operator.
 
 ## Binding Rules
 
-1. **Retire `invoke_subagent` & `define_subagent` Completely**
-   - Do not declare `invoke_subagent`, `manage_subagents`, or `define_subagent` in `agents/sous.md` or any worker definition (enforced by `node bin/mise.mjs agents check`).
-   - Antigravity's UI `invoke_subagent` ignores `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and job telemetry.
+1. **Browser-Only `invoke_subagent` on Interactive `sous`; Retire `define_subagent` Completely**
+   - `define_subagent` and `manage_subagents` are banned in `agents/*.md` (`node bin/mise.mjs agents check`), and `invoke_subagent` is banned on all headless workers (`allowOrchestratorDelegationSubagent: false`).
+   - On interactive Default-agent `sous` (`allowOrchestratorBrowserSubagent: true`), `invoke_subagent({ TypeName: browser, ... })` is permitted **strictly** for Antigravity's built-in side-panel `flash` `browser` subagent (interactive web actuation, OAuth/download handoffs, and basic HTTP/console smoke checks).
+   - **Zero Certification Authority (`browserSubagentCertifiesQuality: false`)**: Antigravity's built-in `flash` `browser` subagent is strictly for interactive web actuation / smoke checks and **NEVER** satisfies independent `gameplay-critic`, `visual-critic`, or `app-verifier` certification.
+   - Never use `invoke_subagent` for coding, research, architecture, or review delegation — it drops `# targetEffort` reasoning budgets and bypasses `mise` model pools, cooldown ledgers, and job telemetry.
 
 2. **Always Dispatch with Intent (`mise dispatch`)**
    - Every delegated worker execution MUST go through:

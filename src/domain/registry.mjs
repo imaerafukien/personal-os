@@ -11,7 +11,11 @@ const PROJECTS_ROOT = path.posix.join(
 export const PINNED_AGENT_POLICY = Object.freeze({
   allowRuntimeAdHoc: false,
   allowTierOverrideOnInvoke: false,
+  // Legacy alias for allowOrchestratorDelegationSubagent (retained for backward compatibility)
   allowOrchestratorInvokeSubagent: false,
+  allowOrchestratorBrowserSubagent: true,
+  allowOrchestratorDelegationSubagent: false,
+  browserSubagentCertifiesQuality: false,
   enforceStrictPin: true,
   requireDispatchIntent: true,
   askOperatorWhenUnsure: true,
@@ -23,20 +27,45 @@ export const WORKFLOW_LANES = Object.freeze({
   FUNNEL: Object.freeze({
     id: 'FUNNEL',
     name: '6-Stage Production Research Funnel',
+    requiresSpecCeremony: true,
     requiresReviews: true,
     requiresLinearBranch: true,
+    commitCeremony: 'linear-topic-branch-and-pr',
     allowInlineImplementation: false,
     verificationGate: 'project-standards-tests-and-outcome-review',
+  }),
+  GAME_STUDIO: Object.freeze({
+    id: 'GAME_STUDIO',
+    name: 'Game Studio Checkpoint Loop (Lightweight Main Checkpoints + Mandatory Independent Critic)',
+    requiresSpecCeremony: false,
+    requiresReviews: true,
+    requiresLinearBranch: false,
+    commitCeremony: 'lightweight-checkpoint-main',
+    allowInlineImplementation: false,
+    verificationGate: 'independent-critic-and-workspace-verify',
   }),
   DISCOVERY: Object.freeze({
     id: 'DISCOVERY',
     name: 'Fast Discovery & Vibe-Coding Lab',
+    requiresSpecCeremony: false,
     requiresReviews: false,
     requiresLinearBranch: false,
-    allowInlineImplementation: true,
+    commitCeremony: 'direct-sandbox-checkpoint',
+    allowInlineImplementation: false,
     verificationGate: 'local-verify-only',
   }),
 });
+
+/**
+ * @purpose Normalizes a workflow lane identifier against WORKFLOW_LANES with a safe fallback.
+ */
+export function normalizeWorkflowLane(lane, fallback = 'FUNNEL') {
+  if (!lane || typeof lane !== 'string') return fallback;
+  const normalized = lane.trim().toUpperCase().replace(/-/g, '_');
+  return Object.prototype.hasOwnProperty.call(WORKFLOW_LANES, normalized)
+    ? normalized
+    : fallback;
+}
 
 export const OS_AUTONOMY_POLICY = Object.freeze({
   domainId: 'OS',
@@ -146,7 +175,7 @@ export const MODEL_BASE_EFFORTS = Object.freeze({
   'gemini-4-hydrogen': Object.freeze(['xhigh', 'high', 'medium', 'low']),
   'gemini-4-carbon': Object.freeze(['high', 'medium', 'low']),
   'gemini-4-argon': Object.freeze(['high', 'medium', 'low']),
-  'gemini-4-flash': Object.freeze(['xhigh', 'high', 'medium', 'low']),
+  'gemini-4-flash': Object.freeze([]),
   'gemini-3.8-flash': Object.freeze(['high', 'medium', 'low']),
   'claude-opus-5-5': Object.freeze(['high', 'medium', 'low']),
   'claude-sonnet-5-5': Object.freeze(['high', 'medium', 'low']),
@@ -450,6 +479,19 @@ export const WORKER_REGISTRY = Object.freeze({
     isBackground: true,
     preloadSkills: Object.freeze(['context-enrichment']),
   }),
+  'gameplay-critic': Object.freeze({
+    id: 'gameplay-critic',
+    role: 'Hostile Read-Only Gameplay, Rhythm Sync, and Combat Fairness Critic (GAME)',
+    modelTier: 'pro',
+    modelFamily: 'pro',
+    targetEffort: 'high',
+    pinnedSlug: 'gemini-4-neon-high',
+    rolePool: 'neon',
+    strictPin: true,
+    stageId: 'STAGE_4_REVIEW',
+    isBackground: true,
+    preloadSkills: Object.freeze(['outcome-review', 'game-hillclimb']),
+  }),
 });
 
 export function loadCustomAgents(stateDir) {
@@ -537,7 +579,7 @@ export const DOMAIN_REGISTRY = Object.freeze({
     teamKey: 'AGE',
     defaultModelTier: 'pro',
     maxAutoLevel: 'L3',
-    workflowLane: 'DISCOVERY',
+    workflowLane: 'GAME_STUDIO',
     userFacing: true,
     requiresHumanGateFor: Object.freeze(['product-scope-decisions', 'production-merge']),
     lessonFile: 'lessons/GAME.md',
@@ -759,20 +801,125 @@ export function inferDomainFromPath(
   for (const id of candidateIds) {
     const base = domainRegistry?.[id] || {};
     const ov = overrides?.[id] || {};
+    const candidatePaths = [];
     const rawLocalPath = ov.localPath || base.localPath;
-    if (!rawLocalPath || typeof rawLocalPath !== 'string') continue;
+    if (rawLocalPath && typeof rawLocalPath === 'string') {
+      candidatePaths.push(rawLocalPath);
+    }
+    const workspaces = Array.isArray(ov.workspaces)
+      ? ov.workspaces
+      : (Array.isArray(base.workspaces) ? base.workspaces : []);
+    for (const ws of workspaces) {
+      if (ws && typeof ws.path === 'string' && ws.path.trim()) {
+        candidatePaths.push(ws.path);
+      }
+    }
 
-    const normalizedLocal = normalize(rawLocalPath);
-    if (
-      normalizedTarget === normalizedLocal ||
-      normalizedTarget.startsWith(`${normalizedLocal}/`)
-    ) {
-      if (normalizedLocal.length > bestLen) {
-        bestLen = normalizedLocal.length;
-        bestMatch = id;
+    for (const rawPath of candidatePaths) {
+      const normalizedLocal = normalize(rawPath);
+      if (
+        normalizedTarget === normalizedLocal ||
+        normalizedTarget.startsWith(`${normalizedLocal}/`)
+      ) {
+        if (normalizedLocal.length > bestLen) {
+          bestLen = normalizedLocal.length;
+          bestMatch = id;
+        }
       }
     }
   }
 
   return bestMatch || fallback;
+}
+
+/**
+ * @purpose Resolves the most specific sub-workspace profile for a domain and workspaceDir by longest normalized path prefix match against .state/projects.json workspaces[].
+ * @invariant Normalizes Windows/POSIX slashes case-insensitively and falls back cleanly to the domain root configuration when no sub-workspace matches.
+ */
+export function resolveWorkspaceProfile({
+  domainId = null,
+  workspaceDir = null,
+  projectOverrides = null,
+  stateDir = null,
+  domainRegistry = DOMAIN_REGISTRY,
+} = {}) {
+  let overrides = projectOverrides && typeof projectOverrides === 'object' ? projectOverrides : null;
+  if (!overrides && stateDir) {
+    const projectsFile = path.join(stateDir, 'projects.json');
+    if (fs.existsSync(projectsFile)) {
+      try {
+        overrides = JSON.parse(fs.readFileSync(projectsFile, 'utf8')) || {};
+      } catch {
+        overrides = {};
+      }
+    }
+  }
+  overrides = overrides || {};
+
+  const normalize = (p) => path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const normalizedTarget =
+    workspaceDir && typeof workspaceDir === 'string' && workspaceDir.trim()
+      ? normalize(workspaceDir)
+      : null;
+
+  const effectiveDomainId =
+    domainId ||
+    (workspaceDir ? inferDomainFromPath(workspaceDir, { stateDir, domainRegistry, fallback: null }) : null);
+
+  const candidateDomainIds = effectiveDomainId
+    ? [effectiveDomainId]
+    : [...new Set([...Object.keys(domainRegistry || {}), ...Object.keys(overrides || {})])];
+
+  let bestMatch = null;
+  let bestLen = -1;
+
+  if (normalizedTarget) {
+    for (const id of candidateDomainIds) {
+      const base = domainRegistry?.[id] || {};
+      const ov = overrides?.[id] || {};
+      const merged = { ...base, ...ov };
+      const workspaces = Array.isArray(merged.workspaces) ? merged.workspaces : [];
+      for (const ws of workspaces) {
+        if (!ws || typeof ws.path !== 'string' || !ws.path.trim()) continue;
+        const normalizedWs = normalize(ws.path);
+        if (
+          normalizedTarget === normalizedWs ||
+          normalizedTarget.startsWith(`${normalizedWs}/`)
+        ) {
+          if (normalizedWs.length > bestLen) {
+            bestLen = normalizedWs.length;
+            bestMatch = {
+              domainId: id,
+              id: ws.id || id.toLowerCase(),
+              path: ws.path,
+              role: ws.role || 'workspace',
+              verifyCommand: ws.verifyCommand || merged.verifyCommand || null,
+              criticWorkers: Array.isArray(ws.criticWorkers) ? [...ws.criticWorkers] : [],
+              priorArt: Array.isArray(ws.priorArt) ? [...ws.priorArt] : [],
+              matchedSubWorkspace: true,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  if (bestMatch) {
+    return bestMatch;
+  }
+
+  const rootDomainId = effectiveDomainId || 'OS';
+  const base = domainRegistry?.[rootDomainId] || {};
+  const ov = overrides?.[rootDomainId] || {};
+  const merged = { ...base, ...ov };
+  return {
+    domainId: rootDomainId,
+    id: `${rootDomainId.toLowerCase()}-root`,
+    path: merged.localPath || workspaceDir || null,
+    role: 'domain-root',
+    verifyCommand: merged.verifyCommand || null,
+    criticWorkers: [],
+    priorArt: [],
+    matchedSubWorkspace: false,
+  };
 }

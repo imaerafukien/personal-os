@@ -91,14 +91,14 @@ flowchart LR
 
 ### Pro Tier (`pro`)
 - *Autonomous Ceiling*: `L3`
-- Deep engineering, domain modeling, feature coding, unit/integration test suites, and rigorous outcome reviews across `gemini-4-neon` (`low` / `medium` / `high`) and `claude-opus-5-5`. Assigned to `sous`, `spec-architect`, `outcome-reviewer`, `maintainer`, `self-healer`, `neon-high-implementer`, `neon-high-researcher`, `neon-medium-implementer`, `game-dev-worker`, `neon-low-implementer`, `neon-low-researcher`, `context-enricher`, `flash-implementer`, `app-verifier`, `flash-scanner`, and `retrospect`.
+- Deep engineering, domain modeling, feature coding, unit/integration test suites, and rigorous outcome/gameplay/visual reviews across `gemini-4-neon` (`low` / `medium` / `high`) and `claude-opus-5-5`. Assigned to `sous`, `spec-architect`, `outcome-reviewer`, `gameplay-critic`, `visual-critic`, `maintainer`, `self-healer`, `neon-high-implementer`, `neon-high-researcher`, `neon-medium-implementer`, `game-dev-worker`, `neon-low-implementer`, `neon-low-researcher`, `context-enricher`, `flash-implementer`, `app-verifier`, `flash-scanner`, and `retrospect`.
 
 ### Flash Tier (`flash` — Emergency Fallback Only)
 - *Autonomous Ceiling*: `L2`
 - Reserved strictly as an emergency fallback pool (`gemini-4-hydrogen`) when Neon/Opus quotas are exhausted. All active high-speed bounded operations (repository sweeps, receipt extraction, session mining, funnel Stage 1/3/5 execution, and fast prototyping) default to `gemini-4-neon-low`.
 
-### Always Dispatch with Intent (`mise dispatch`, Never Prefer `invoke_subagent`)
-- **Retire `invoke_subagent` & `define_subagent`**: Never prefer or use `invoke_subagent` or ephemeral `define_subagent` helpers; `agents/sous.md` removes both tools and `validateAgentRegistry()` rejects them across `agents/*.md`.
+### Always Dispatch with Intent (`mise dispatch`, Browser-Only `invoke_subagent` on `sous`)
+- **Browser-Only `invoke_subagent` & Retired `define_subagent`**: Never use `invoke_subagent` for coding, research, or review delegation (`allowOrchestratorDelegationSubagent: false`), and never declare `define_subagent` anywhere (`validateAgentRegistry()` rejects `define_subagent` everywhere and rejects `invoke_subagent` on all headless workers). Interactive Default-agent `sous` retains `invoke_subagent({ TypeName: browser, ... })` strictly for interactive web actuation / smoke checks — Antigravity's built-in `flash` `browser` subagent **NEVER** satisfies independent `gameplay-critic`, `visual-critic`, or `app-verifier` certification (`browserSubagentCertifiesQuality: false`).
 - **Dispatch with Intent & Effort Integrity**: Every delegated job runs through `node bin/mise.mjs dispatch --worker <id> --intent "<why model & effort fit>"` (optionally specifying `--slug` / `--model` / `--effort` on non-strict workers, and `--resume <jobId|conversationId>` for warm continuity). Thinking effort and model choice are recorded in `.state/jobs/` and `mise dispatch` refuses to silently downgrade requested effort on `strictPin: true` workers.
 - **Ask the Operator When Unsure**: Whenever `sous` is uncertain about task goals, technical tradeoffs, or which model and thinking effort best suit a job, check local facts first and ask the operator concisely with recommended options before proceeding.
 - **Define Before Running**: Register any missing specialist profile first via `mise agents define --id <id> --slug <pinnedSlug> --role "..."` and sync to `~/.gemini/config/agents/`.
@@ -112,9 +112,9 @@ Each domain project enforces its own codebase standards and verification command
 - **`EXP` (Expense Tracker - First Onboarded)**:
   - *Standards*: `CONTRIBUTING.md`, `SPECS.md`, `README.md`, `firestore.rules`.
   - *Verification Command*: `npm run check-all && npm run build`.
-- **`GAME` (Game Dev - Next Onboarded)**:
-  - *Standards*: `GDD.md`, `CONTRIBUTING.md`, `README.md`.
-  - *Verification Command*: `npm test`.
+- **`GAME` (Yrelica - Onboarded · `GAME_STUDIO`)**:
+  - *Standards*: `README.md`, `lessons/GAME.md`.
+  - *Verification Command*: Sub-workspace aware via `.state/projects.json` `workspaces[]` (`D:/dev/yrelica`: `node tools/run_evalset.mjs --suite all`; `poc-25d-metroidvania/viewer-threejs`: `npm test && npm run build`; `poc-combat-qa`: `node runner/run_fairness_qa.mjs`).
 - **`JOB` (Career & Job Search)**:
   - *Standards*: `RUBRIC.md`, `README.md`.
   - *Verification Command*: `npm test`.
@@ -127,9 +127,10 @@ When workers prepare to branch or code, `collectProjectProfile` dynamically disc
 
 ---
 
-## 5. Dual-Lane Workflow: Production Funnel vs. Fast Discovery (`FUNNEL` vs. `DISCOVERY`)
-`personal-os` supports two explicit workflow lanes configured per domain via `mise onboard --lane <funnel|discovery>`:
-- **`DISCOVERY` (Fast Vibe-Coding & Prototype Lab)**: For exploratory sandboxes (`rhythm-relic-lab`, learning spikes, game-feel experiments). Bypasses Stage 1/2 specs, Stage 4/5 reviews, and Linear branch overhead; `DISCOVERY_FAST_LOOP` defaults to `gemini-4-neon-low` and `sous` orchestrates rapid iteration by dispatching `neon-low-implementer`, `neon-low-researcher`, `neon-medium-implementer`, `game-dev-worker`, `neon-high-implementer`, or `neon-high-researcher` via `mise dispatch`, guarded only by fast local `verifyCommand` (`npm test && npm run build`) and operator playtesting. See [discovery-fast-loop.md](./discovery-fast-loop.md).
+## 5. Tri-Lane Workflow: Production Funnel, Game Studio Checkpoint Loop & Throwaway Discovery (`FUNNEL` vs. `GAME_STUDIO` vs. `DISCOVERY`)
+`personal-os` supports three explicit workflow lanes configured per domain via `mise onboard --lane <funnel|game_studio|discovery>`:
+- **`GAME_STUDIO` (Default for `GAME` / All of Yrelica)**: Lightweight checkpoint commits on `main` (zero 6-stage prose specs and zero Linear topic-branch/PR ceremony) paired with a **mandatory independent critic/reviewer (`gameplay-critic`, `visual-critic`, or `outcome-reviewer`) + sub-workspace `verifyCommand` gate** before `mise job --verdict PASS` (`--verified-by-job <criticJobId>`) or operator playtest/commit. Inline edits by `sous` are banned (`allowInlineImplementation: false`). See [game-studio-loop.md](./game-studio-loop.md).
+- **`DISCOVERY` (Throwaway One-Off Spikes)**: Kept available for ephemeral exploration spikes outside Yrelica. Bypasses Stage 1/2 specs and PR ceremony while still banning inline edits by `sous` (`allowInlineImplementation: false`). See [discovery-fast-loop.md](./discovery-fast-loop.md).
 - **`FUNNEL` (6-Stage Research Funnel & Staged Delivery Pipeline)**: Default for production codebases (`EXP`, `BIZ`, production `GAME` repos). To eliminate scope drift, context hallucinations, and undocumented workarounds, all production feature tickets and complex GitHub issues traverse the deterministic 6-Stage Research Funnel:
 
 ```mermaid

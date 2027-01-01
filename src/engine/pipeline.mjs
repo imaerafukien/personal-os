@@ -214,12 +214,53 @@ export function advancePipelineStage({
     manifest.isBug = true;
   }
 
-  // 1. Fresh-Eyes Isolation check: Writer != Reviewer != Verifier
+  // 1. Fresh-Eyes Isolation check: mandatory non-empty agentId + 3-way Writer != Reviewer != Verifier
+  const FRESH_EYES_STAGES = new Set([
+    'STAGE_3_IMPLEMENTATION',
+    'STAGE_4_REVIEW',
+    'STAGE_5_VERIFICATION',
+  ]);
+  const normalizeAgent = (val) => (typeof val === 'string' ? val.trim() : '');
+  const normalizedAgentId = normalizeAgent(agentId);
+  if (FRESH_EYES_STAGES.has(stageId) && !normalizedAgentId) {
+    throw new Error(
+      `Fresh-eyes violation: ${stageId} requires a non-empty agentId (--agent / --writer / --reviewer / --verifier)`
+    );
+  }
+  const stage3Agent = normalizeAgent(manifest.stages?.STAGE_3_IMPLEMENTATION?.agentId);
+  const stage4Agent = normalizeAgent(manifest.stages?.STAGE_4_REVIEW?.agentId);
+  const stage5Agent = normalizeAgent(manifest.stages?.STAGE_5_VERIFICATION?.agentId);
+
+  if (stageId === 'STAGE_3_IMPLEMENTATION') {
+    if (normalizedAgentId && stage4Agent && normalizedAgentId === stage4Agent) {
+      throw new Error(
+        'Fresh-eyes violation: Implementer agentId (STAGE_3_IMPLEMENTATION) cannot match Reviewer agentId (STAGE_4_REVIEW)'
+      );
+    }
+    if (normalizedAgentId && stage5Agent && normalizedAgentId === stage5Agent) {
+      throw new Error(
+        'Fresh-eyes violation: Implementer agentId (STAGE_3_IMPLEMENTATION) cannot match Verifier agentId (STAGE_5_VERIFICATION)'
+      );
+    }
+  }
   if (stageId === 'STAGE_4_REVIEW' || stageId === 'STAGE_5_VERIFICATION') {
-    const stage3Agent = manifest.stages?.STAGE_3_IMPLEMENTATION?.agentId;
-    if (agentId && stage3Agent && agentId === stage3Agent) {
+    if (normalizedAgentId && stage3Agent && normalizedAgentId === stage3Agent) {
       throw new Error(
         'Fresh-eyes violation: Reviewer/Verifier agentId cannot match Stage 3 Implementer agentId'
+      );
+    }
+  }
+  if (stageId === 'STAGE_5_VERIFICATION') {
+    if (normalizedAgentId && stage4Agent && normalizedAgentId === stage4Agent) {
+      throw new Error(
+        'Fresh-eyes violation: Verifier agentId (STAGE_5_VERIFICATION) cannot match Reviewer agentId (STAGE_4_REVIEW)'
+      );
+    }
+  }
+  if (stageId === 'STAGE_4_REVIEW') {
+    if (normalizedAgentId && stage5Agent && normalizedAgentId === stage5Agent) {
+      throw new Error(
+        'Fresh-eyes violation: Reviewer agentId (STAGE_4_REVIEW) cannot match Verifier agentId (STAGE_5_VERIFICATION)'
       );
     }
   }
@@ -238,7 +279,7 @@ export function advancePipelineStage({
   manifest.stages[stageId] = {
     status,
     summary,
-    agentId: agentId || null,
+    agentId: normalizedAgentId || null,
     modelTier: modelTier || PIPELINE_STAGES[stageId]?.modelTier || null,
     thinkingEffort: thinkingEffort || PIPELINE_STAGES[stageId]?.thinkingEffort || null,
     resolvedSlug: resolvedSlug || null,

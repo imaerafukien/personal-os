@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "approvedAt": "2026-12-18T22:18:41.041Z",
-  "approvedByDecisionId": "dec-1797631943-c9edde",
-  "reason": "Register strict-pinned visual-critic on gemini-4-neon-high for GAME Writer != Visual Critic enforcement",
+  "approvedAt": "2027-01-01T11:59:56.727Z",
+  "approvedByDecisionId": "dec-1798804127-8894b2",
+  "reason": "Adopt GAME_STUDIO lane across Yrelica, register gameplay-critic, and reconcile browser-only invoke_subagent governance",
   "workers": {
     "app-verifier": {
       "modelTier": "pro",
@@ -160,6 +160,33 @@
         "modelTier": "pro",
         "pinnedSlug": "gemini-4-neon-medium",
         "targetEffort": "medium"
+      }
+    },
+    "gameplay-critic": {
+      "modelTier": "pro",
+      "pinnedSlug": "gemini-4-neon-high",
+      "targetEffort": "high",
+      "strictPin": true,
+      "rolePool": "neon",
+      "modelEfforts": null,
+      "tools": [
+        "send_message",
+        "view_file",
+        "run_command",
+        "manage_task"
+      ],
+      "inheritMcp": false,
+      "mcpServers": [],
+      "inheritCustomizations": false,
+      "registry": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
+      },
+      "agent": {
+        "modelTier": "pro",
+        "pinnedSlug": "gemini-4-neon-high",
+        "targetEffort": "high"
       }
     },
     "maintainer": {
@@ -625,7 +652,7 @@
     },
     "GAME": {
       "maxAutoLevel": "L3",
-      "workflowLane": "DISCOVERY",
+      "workflowLane": "GAME_STUDIO",
       "userFacing": true,
       "requiresHumanGateFor": [
         "product-scope-decisions",
@@ -646,10 +673,13 @@
     }
   },
   "pinnedAgentPolicy": {
+    "allowOrchestratorBrowserSubagent": true,
+    "allowOrchestratorDelegationSubagent": false,
     "allowOrchestratorInvokeSubagent": false,
     "allowRuntimeAdHoc": false,
     "allowTierOverrideOnInvoke": false,
     "askOperatorWhenUnsure": true,
+    "browserSubagentCertifiesQuality": false,
     "enforceStrictPin": true,
     "requireDispatchIntent": true
   }

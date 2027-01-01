@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 
+import { EventEmitter } from 'node:events';
 import {
   DOMAIN_REGISTRY,
   WORKER_REGISTRY,
@@ -98,9 +99,16 @@ import {
   toHumanTitle,
   mineConversationTranscript,
   dispatchWorkerJob,
+  dispatchWorkerJobLive,
+  buildAgyDispatchArgs,
+  buildDomainInvariantsContract,
+  checkRecurrenceTripwire,
+  discoverRecentTranscript,
   recordJobVerdict,
   listJobs,
   computeJobStats,
+  resolveWorkspaceProfile,
+  normalizeWorkflowLane,
   definePinnedAgent,
   renderAgentMarkdown,
   listPinnedAgents,
@@ -157,6 +165,7 @@ describe('Domain and Worker Registry Invariants', () => {
       'maintainer',
       'neon-low-implementer',
       'neon-low-researcher',
+      'gameplay-critic',
     ]);
     assert.equal(WORKER_REGISTRY['pro-coder'], undefined);
     assert.equal(WORKER_REGISTRY['hydrogen-high-implementer'], undefined);
@@ -1246,7 +1255,7 @@ describe('Outer-Loop Autonomy Ladder and Model-Tier Scaling Invariants', () => {
     assert.equal(DOMAIN_REGISTRY.GAME.localPath, 'D:/dev/yrelica');
     assert.equal(DOMAIN_REGISTRY.GAME.repoOwner, 'imaerafukien');
     assert.equal(DOMAIN_REGISTRY.GAME.repoName, 'yrelica-godot');
-    assert.equal(DOMAIN_REGISTRY.GAME.workflowLane, 'DISCOVERY');
+    assert.equal(DOMAIN_REGISTRY.GAME.workflowLane, 'GAME_STUDIO');
     assert.equal(DOMAIN_REGISTRY.GAME.verifyCommand, 'node tools/run_evalset.mjs --suite all');
     assert.deepEqual(DOMAIN_REGISTRY.GAME.externalDocs, [
       'https://docs.godotengine.org/en/stable/',
@@ -2367,6 +2376,7 @@ describe('6-Stage Research Funnel and Staged Delivery Pipeline', () => {
         ticketId: 'AGE-7',
         stageId: 'STAGE_3_IMPLEMENTATION',
         status: 'BOUNCED_TO_SPEC',
+        agentId: 'flash-implementer',
         bouncedReason: 'Missing field in spec: User profile lacks activeTenantId',
       });
 
@@ -4350,6 +4360,7 @@ describe('CLI Execution & Pipeline State Transitions for Maintainability', () =>
       ticketId,
       stageId: 'STAGE_4_REVIEW',
       status: 'SOFT_CAP_JUSTIFICATION_REQUIRED',
+      agentId: 'outcome-reviewer',
       summary: 'File DebtTrackerPage.tsx exceeds 500 code lines',
       bouncedReason: 'DebtTrackerPage.tsx has 1615 executable code lines',
     });
@@ -4364,6 +4375,7 @@ describe('CLI Execution & Pipeline State Transitions for Maintainability', () =>
       ticketId,
       stageId: 'STAGE_4_REVIEW',
       status: 'BOUNCED_TO_IMPLEMENTER',
+      agentId: 'outcome-reviewer',
       summary: 'Missing @purpose docstrings',
     });
 
@@ -4919,13 +4931,13 @@ describe('Foundational Job Primitive, mise dispatch Engine & Verdict Telemetry',
     assert.equal(updated.stages.STAGE_4_REVIEW?.agentId, 'outcome-reviewer');
   });
 
-  it('proves all 15 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {
+  it('proves all 16 registered workers declare preloadSkills and agent markdown frontmatter aligns', () => {
     const repoRoot = path.resolve(
       path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
       '..'
     );
     const workerKeys = Object.keys(WORKER_REGISTRY);
-    assert.equal(workerKeys.length, 15);
+    assert.equal(workerKeys.length, 16);
 
     for (const key of workerKeys) {
       const def = WORKER_REGISTRY[key];
@@ -5163,10 +5175,10 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         path.join(agentsDir, 'flash-implementer.md'),
         '---\nname: flash-implementer\nmainAgent: true\nsubagent: true\nmodel: flash\n# pinnedSlug: gemini-4-hydrogen-high\n# targetEffort: high\n---\n# Test'
       );
-      await runCli(['models', 'pin', '--worker', 'flash-implementer', '--slug', 'gemini-4-flash-high', '--repo-root', tempRepo, '--dry-run']);
+      await runCli(['models', 'pin', '--worker', 'flash-implementer', '--slug', 'gemini-4-hydrogen-high', '--repo-root', tempRepo, '--dry-run']);
       saveModelConfig(stateDir, {
         workers: {
-          'flash-implementer': { pinnedSlug: 'gemini-4-flash-high', targetEffort: 'high', strictPin: true },
+          'flash-implementer': { pinnedSlug: 'gemini-4-hydrogen-high', targetEffort: 'high', strictPin: true },
         },
       });
       let overrideSlug = null;
@@ -5183,7 +5195,7 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
         },
       });
       assert.equal(overrideJob.status, 'COMPLETED');
-      assert.equal(overrideSlug, 'gemini-4-flash-high');
+      assert.equal(overrideSlug, 'gemini-4-hydrogen-high');
     } finally {
       fs.rmSync(tempRepo, { recursive: true, force: true });
     }
@@ -5428,8 +5440,13 @@ describe('Pinned Agent Registry, Strict Pinning & Unpinned Subagent Enforcement'
 describe('Discovery Fast-Iteration Lane (DISCOVERY vs FUNNEL)', () => {
   it('defines WORKFLOW_LANES and routes DISCOVERY domains to DISCOVERY_FAST_LOOP without funnel reviews', async () => {
     assert.equal(WORKFLOW_LANES.FUNNEL.requiresReviews, true);
+    assert.equal(WORKFLOW_LANES.FUNNEL.requiresSpecCeremony, true);
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.requiresReviews, true);
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.requiresSpecCeremony, false);
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.allowInlineImplementation, false);
     assert.equal(WORKFLOW_LANES.DISCOVERY.requiresReviews, false);
-    assert.equal(WORKFLOW_LANES.DISCOVERY.allowInlineImplementation, true);
+    assert.equal(WORKFLOW_LANES.DISCOVERY.requiresSpecCeremony, false);
+    assert.equal(WORKFLOW_LANES.DISCOVERY.allowInlineImplementation, false);
 
     const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-discovery-repo-'));
     const tempSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-discovery-sandbox-'));
@@ -5645,7 +5662,7 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
   });
 
   it('defines neon-high-*, neon-medium-implementer, neon-low-* with strictPin and purges hydrogen-high-* and pro-coder', () => {
-    assert.equal(Object.keys(WORKER_REGISTRY).length, 15);
+    assert.equal(Object.keys(WORKER_REGISTRY).length, 16);
     assert.equal(WORKER_REGISTRY['pro-coder'], undefined);
     assert.equal(WORKER_REGISTRY['hydrogen-xhigh-implementer'], undefined);
     assert.equal(WORKER_REGISTRY['hydrogen-xhigh-researcher'], undefined);
@@ -5736,7 +5753,7 @@ describe('Neon High, Hydrogen High, Carbon Opt-In & Maintainer Fallback Restruct
     const neonHighWorkers = Object.values(WORKER_REGISTRY).filter(
       (w) => typeof w.pinnedSlug === 'string' && w.pinnedSlug === 'gemini-4-neon-high'
     );
-    assert.equal(neonHighWorkers.length, 6);
+    assert.equal(neonHighWorkers.length, 7);
     assert.equal(neonHighWorkers.some((w) => w.id === 'neon-high-researcher'), true);
     for (const worker of neonHighWorkers) {
       assert.equal(worker.modelTier, 'pro');
@@ -7579,6 +7596,7 @@ describe('Bundle 1 & Bundle 2: Self-Healer High Pin, Stage 6 Bug Post-Mortem Tri
           domainId: 'EXP',
           stageId: tc.stageId,
           status: tc.status,
+          agentId: tc.stageId === 'STAGE_5_VERIFICATION' ? 'app-verifier' : 'neon-high-implementer',
           title: tc.title,
           summary: 'Verified and shipped',
         });
@@ -8194,7 +8212,7 @@ describe('mise dispatch PowerShell 5.1 Hardening (--prompt-file & stray position
     assert.equal(DOMAIN_REGISTRY.GAME.localPath, 'D:/dev/yrelica');
     assert.equal(DOMAIN_REGISTRY.GAME.repoOwner, 'imaerafukien');
     assert.equal(DOMAIN_REGISTRY.GAME.repoName, 'yrelica-godot');
-    assert.equal(DOMAIN_REGISTRY.GAME.workflowLane, 'DISCOVERY');
+    assert.equal(DOMAIN_REGISTRY.GAME.workflowLane, 'GAME_STUDIO');
     assert.equal(DOMAIN_REGISTRY.GAME.verifyCommand, 'node tools/run_evalset.mjs --suite all');
 
     // 3. Discovery rule + global config GAME/DISCOVERY summary
@@ -8562,5 +8580,1265 @@ describe('Blood & Bloodshot Ecosystem Radar (lib/radar.mjs + mise radar blood)',
     assert.match(bloodDoc, /121 ms/i);
     assert.match(bloodDoc, /96 KB/i);
     assert.match(bloodDoc, /godot_check\.blood/);
+  });
+});
+
+describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gameplay-critic & --slug/--effort Guard', () => {
+  const realRepoRoot = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    '..'
+  );
+
+  it('routes GAME_STUDIO domains to GAME_STUDIO_LOOP, resolves multi-workspace sub-projects by longest prefix, and preserves DISCOVERY for throwaway spikes', async () => {
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.id, 'GAME_STUDIO');
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.requiresSpecCeremony, false);
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.requiresReviews, true);
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.requiresLinearBranch, false);
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.commitCeremony, 'lightweight-checkpoint-main');
+    assert.equal(WORKFLOW_LANES.GAME_STUDIO.allowInlineImplementation, false);
+    assert.equal(
+      WORKFLOW_LANES.GAME_STUDIO.verificationGate,
+      'independent-critic-and-workspace-verify'
+    );
+    assert.equal(WORKFLOW_LANES.DISCOVERY.allowInlineImplementation, false);
+    assert.equal(normalizeWorkflowLane('game_studio'), 'GAME_STUDIO');
+    assert.equal(normalizeWorkflowLane('game-studio'), 'GAME_STUDIO');
+    assert.equal(normalizeWorkflowLane('unknown'), 'FUNNEL');
+
+    // Multi-workspace longest-prefix matching against real .state/projects.json
+    const realStateDir = path.join(realRepoRoot, '.state');
+    const poc25dRoot = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:/dev/yrelica/poc-25d-metroidvania',
+      stateDir: realStateDir,
+    });
+    assert.equal(poc25dRoot.id, 'poc-25d-metroidvania');
+    assert.equal(
+      poc25dRoot.verifyCommand,
+      'npm --prefix viewer-threejs test && npm --prefix viewer-threejs run build'
+    );
+
+    const poc25d = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:\\dev\\yrelica\\poc-25d-metroidvania\\viewer-threejs\\src\\combat',
+      stateDir: realStateDir,
+    });
+    assert.equal(poc25d.id, 'poc-25d-metroidvania');
+    assert.equal(
+      poc25d.verifyCommand,
+      'npm --prefix viewer-threejs test && npm --prefix viewer-threejs run build'
+    );
+    assert.deepEqual(poc25d.criticWorkers, ['gameplay-critic', 'outcome-reviewer']);
+    assert.equal(
+      poc25d.priorArt.includes('C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab'),
+      true
+    );
+    assert.equal(poc25d.priorArt.includes('D:/dev/yrelica/poc-combat-qa'), true);
+
+    const pocRhythm = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:/dev/yrelica/poc-rhythm-combat',
+      stateDir: realStateDir,
+    });
+    assert.equal(pocRhythm.id, 'poc-rhythm-combat');
+    assert.equal(pocRhythm.verifyCommand, 'npm --prefix viewer-threejs run build');
+
+    const pocAnime = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:/dev/yrelica/poc-anime-physics',
+      stateDir: realStateDir,
+    });
+    assert.equal(pocAnime.id, 'poc-anime-physics');
+    assert.equal(pocAnime.verifyCommand, 'npm --prefix viewer-threejs run build');
+
+    const godotRoot = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:/dev/yrelica/scripts/combat',
+      stateDir: realStateDir,
+    });
+    assert.equal(godotRoot.id, 'godot-core');
+    assert.equal(godotRoot.verifyCommand, 'node tools/run_evalset.mjs --suite all');
+    assert.deepEqual(godotRoot.criticWorkers, ['visual-critic', 'outcome-reviewer']);
+
+    const combatQa = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:/dev/yrelica/poc-combat-qa',
+      stateDir: realStateDir,
+    });
+    assert.equal(combatQa.id, 'poc-combat-qa');
+    assert.equal(combatQa.verifyCommand, 'node runner/run_fairness_qa.mjs');
+
+    const refCore = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab',
+      stateDir: realStateDir,
+    });
+    assert.equal(refCore.id, 'rhythm-relic-lab');
+    assert.equal(refCore.role, 'reference-core');
+    assert.equal(refCore.verifyCommand, 'npm test');
+    assert.equal(
+      inferDomainFromPath('C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab', {
+        stateDir: realStateDir,
+      }),
+      'GAME'
+    );
+
+    // Queue & briefing rendering for GAME_STUDIO
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-gamestudio-repo-'));
+    const tempWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-gamestudio-ws-'));
+    const stateDir = path.join(tempRepo, '.state');
+    try {
+      const code = await runCli([
+        'onboard',
+        '--domain',
+        'GAME',
+        '--lane',
+        'game_studio',
+        '--path',
+        tempWorkspace,
+        '--verify',
+        'node tools/run_evalset.mjs --suite all',
+        '--repo-root',
+        tempRepo,
+      ]);
+      assert.equal(code, 0);
+
+      const profile = collectProjectProfile(DOMAIN_REGISTRY.GAME, { stateDir, repoRoot: tempRepo });
+      assert.equal(profile.workflowLane, 'GAME_STUDIO');
+
+      const queue = buildAutoDispatchQueue({
+        domains: [DOMAIN_REGISTRY.GAME],
+        githubStatuses: [{ domainId: 'GAME', openPullRequests: [], openIssues: [] }],
+        linearIssues: {
+          issues: [
+            {
+              id: 'AGE-42',
+              title: '[GAME] Stage 1 rhythm combat checkpoint',
+              priority: 2,
+              priorityName: 'High',
+              status: 'In Progress',
+              domainId: 'GAME',
+            },
+          ],
+          byDomain: {},
+        },
+        projectProfiles: { GAME: profile },
+      });
+      assert.equal(queue.length, 1);
+      assert.equal(queue[0].action, 'GAME_STUDIO_LOOP');
+      assert.equal(queue[0].workflowLane, 'GAME_STUDIO');
+
+      const briefing = renderBriefingMarkdown(
+        reduceStationSnapshot({
+          domains: [DOMAIN_REGISTRY.GAME],
+          gitStatuses: [{ domainId: 'GAME', exists: true, isClean: true, branch: 'main' }],
+          githubStatuses: [{ domainId: 'GAME', openPullRequests: [], openIssues: [] }],
+          linearIssues: {
+            issues: queue.map((q) => ({ ...q, id: q.ticketId, status: 'In Progress' })),
+            byDomain: { GAME: [] },
+          },
+          projectProfiles: [profile],
+        })
+      );
+      assert.match(briefing, /GAME_STUDIO_LOOP/);
+      assert.match(
+        briefing,
+        /`game-studio-loop` \(lightweight checkpoint on main; mandatory independent critic \+ workspace verify\)/
+      );
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+      fs.rmSync(tempWorkspace, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces mechanical Writer != Verifier lock on recordJobVerdict PASS and 3-way fresh-eyes in pipeline.mjs', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-verdict-lock-'));
+    const stateDir = path.join(tempDir, '.state');
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+
+    const writeJob = (job) => {
+      fs.writeFileSync(path.join(jobsDir, `${job.jobId}.json`), JSON.stringify(job, null, 2), 'utf8');
+    };
+
+    try {
+      const t0 = '2027-01-01T10:00:00.000Z';
+      const t1 = '2027-01-01T10:05:00.000Z';
+      const t2 = '2027-01-01T10:08:00.000Z';
+
+      writeJob({
+        jobId: 'job-impl-running',
+        status: 'RUNNING',
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        startedAt: t0,
+        completedAt: null,
+      });
+
+      writeJob({
+        jobId: 'job-impl-ok',
+        status: 'COMPLETED',
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        startedAt: t0,
+        completedAt: t1,
+      });
+
+      writeJob({
+        jobId: 'job-critic-too-early',
+        status: 'COMPLETED',
+        workerId: 'gameplay-critic',
+        domainId: 'GAME',
+        startedAt: t0,
+        completedAt: t0, // precedes t1!
+        response: 'VERDICT: PASS',
+      });
+
+      writeJob({
+        jobId: 'job-critic-rejected',
+        status: 'COMPLETED',
+        workerId: 'gameplay-critic',
+        domainId: 'GAME',
+        startedAt: t1,
+        completedAt: t2,
+        response: 'Found J-spam cheese\nVERDICT: REJECT',
+      });
+
+      writeJob({
+        jobId: 'job-other-impl',
+        status: 'COMPLETED',
+        workerId: 'neon-low-implementer',
+        domainId: 'GAME',
+        startedAt: t1,
+        completedAt: t2,
+        response: 'Looks fine',
+      });
+
+      writeJob({
+        jobId: 'job-critic-pass',
+        status: 'COMPLETED',
+        workerId: 'gameplay-critic',
+        domainId: 'GAME',
+        startedAt: t1,
+        completedAt: t2,
+        response: 'All 4 axes clean\nVERDICT: PASS',
+      });
+
+      // 1. Rejects non-COMPLETED job
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-running',
+            verdict: 'PASS',
+            notes: 'Trying to stamp running job',
+            verifiedByJobId: 'job-critic-pass',
+          }),
+        /must be 'COMPLETED'/
+      );
+
+      // 2. Rejects empty notes & claims
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-ok',
+            verdict: 'PASS',
+            notes: '   ',
+            claims: [],
+            verifiedByJobId: 'job-critic-pass',
+          }),
+        /non-empty --notes or --claims/
+      );
+
+      // 3. Rejects self-stamp without verifiedByJobId or operatorApproved
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-ok',
+            verdict: 'PASS',
+            notes: 'Build passed',
+          }),
+        /WRITER != VERIFIER LOCK/
+      );
+
+      // 4. Rejects missing verifier job
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-ok',
+            verdict: 'PASS',
+            notes: 'Verified',
+            verifiedByJobId: 'job-does-not-exist',
+          }),
+        /not found/
+      );
+
+      // 5. Rejects premature verifier completedAt < impl completedAt
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-ok',
+            verdict: 'PASS',
+            notes: 'Verified',
+            verifiedByJobId: 'job-critic-too-early',
+          }),
+        /precedes implementation job/
+      );
+
+      // 6. Rejects verifier with VERDICT: REJECT
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-ok',
+            verdict: 'PASS',
+            notes: 'Verified',
+            verifiedByJobId: 'job-critic-rejected',
+          }),
+        /did not pass/
+      );
+
+      // 7. Rejects another implementer acting as verifier
+      assert.throws(
+        () =>
+          recordJobVerdict({
+            stateDir,
+            jobId: 'job-impl-ok',
+            verdict: 'PASS',
+            notes: 'Verified by peer implementer',
+            verifiedByJobId: 'job-other-impl',
+          }),
+        /not an independent non-implementer/
+      );
+
+      // 8. Accepts valid independent gameplay-critic PASS with full provenance history
+      const stamped = recordJobVerdict({
+        stateDir,
+        jobId: 'job-impl-ok',
+        verdict: 'PASS',
+        notes: 'gameplay-critic verified 4 axes + npm test green',
+        claims: ['sync verified', 'j-spam blocked'],
+        verifiedByJobId: 'job-critic-pass',
+      });
+      assert.equal(stamped.verdict, 'PASS');
+      assert.equal(stamped.verifiedByJobId, 'job-critic-pass');
+      assert.equal(stamped.verdictSource, 'INDEPENDENT_JOB');
+      assert.equal(typeof stamped.verdictStampedAt, 'string');
+      assert.equal(Array.isArray(stamped.verdictHistory), true);
+      assert.equal(stamped.verdictHistory.length, 1);
+
+      // 9. Accepts explicit operatorApproved via CLI
+      const cliCode = await runCli([
+        'job',
+        '--id',
+        'job-impl-ok',
+        '--verdict',
+        'PASS',
+        '--operator-approved',
+        'Operator confirmed Stage 1 feel in live playtest',
+        '--notes',
+        'Operator approved checkpoint',
+        '--repo-root',
+        tempDir,
+      ]);
+      assert.equal(cliCode, 0);
+      const reloaded = JSON.parse(fs.readFileSync(path.join(jobsDir, 'job-impl-ok.json'), 'utf8'));
+      assert.equal(reloaded.verdictSource, 'OPERATOR');
+      assert.equal(reloaded.verdictHistory.length, 2);
+
+      // 10. pipeline.mjs enforces mandatory agentId and 3-way isolation (Stage 4 != Stage 5)
+      assert.throws(
+        () =>
+          advancePipelineStage({
+            stateDir,
+            ticketId: 'AGE-3WAY',
+            stageId: 'STAGE_3_IMPLEMENTATION',
+            status: 'COMPLETED',
+          }),
+        /requires a non-empty agentId/
+      );
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-3WAY',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        status: 'COMPLETED',
+        agentId: 'flash-implementer',
+      });
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-3WAY',
+        stageId: 'STAGE_4_REVIEW',
+        status: 'COMPLETED',
+        agentId: 'outcome-reviewer',
+      });
+      assert.throws(
+        () =>
+          advancePipelineStage({
+            stateDir,
+            ticketId: 'AGE-3WAY',
+            stageId: 'STAGE_5_VERIFICATION',
+            status: 'COMPLETED',
+            agentId: 'outcome-reviewer',
+          }),
+        /cannot match Reviewer agentId/
+      );
+      const stage5 = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-3WAY',
+        stageId: 'STAGE_5_VERIFICATION',
+        status: 'COMPLETED',
+        agentId: 'app-verifier',
+      });
+      assert.equal(stage5.currentStage, 'STAGE_6_RELEASE');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-injects compact [DOMAIN_INVARIANTS_CONTRACT] into dispatchWorkerJob with lessons path, ## 0. summary, verifyCommand, critics & priorArt', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-domain-contract-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.cpSync(path.join(realRepoRoot, 'lessons'), path.join(tempRepo, 'lessons'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.copyFileSync(
+      path.join(realRepoRoot, '.state', 'projects.json'),
+      path.join(stateDir, 'projects.json')
+    );
+
+    try {
+      const targetWs = 'D:/dev/yrelica/poc-25d-metroidvania/viewer-threejs';
+      const dryJob = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        prompt: 'Fix boss beat phase drift',
+        intent: 'Test auto-injected domain invariants contract',
+        requireIntent: true,
+        workspaceDir: targetWs,
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+
+      assert.equal(dryJob.domainId, 'GAME');
+      assert.equal(typeof dryJob.domainContract, 'string');
+      assert.match(dryJob.domainContract, /\[DOMAIN_INVARIANTS_CONTRACT domain="GAME" workspace="poc-25d-metroidvania"\]/);
+      assert.match(dryJob.domainContract, /lessons\/GAME\.md/);
+      assert.match(
+        dryJob.domainContract,
+        /VERIFY_COMMAND: npm --prefix viewer-threejs test && npm --prefix viewer-threejs run build/
+      );
+      assert.match(dryJob.domainContract, /REQUIRED_CRITICS: gameplay-critic, outcome-reviewer/);
+      assert.match(dryJob.domainContract, /PRIOR_ART:.*rhythm-relic-lab.*poc-combat-qa/);
+      assert.match(dryJob.domainContract, /ROOT_INVARIANTS:/);
+      assert.equal(dryJob.domainContract.length <= 2200, true);
+
+      // Verify injected into real spawn prompt args
+      let capturedPrompt = '';
+      const liveSimJob = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        prompt: 'Check prompt injection',
+        intent: 'Verify spawn prompt contains domain contract',
+        requireIntent: true,
+        workspaceDir: targetWs,
+        repoRoot: tempRepo,
+        stateDir,
+        spawnFn: (_cmd, args) => {
+          const pIdx = args.indexOf('--prompt');
+          capturedPrompt = args[pIdx + 1];
+          return {
+            status: 0,
+            stdout: JSON.stringify({ conversation_id: 'conv-dc-1', status: 'SUCCESS', usage: { total_tokens: 15 } }),
+          };
+        },
+      });
+      assert.equal(liveSimJob.status, 'COMPLETED');
+      assert.match(capturedPrompt, /\[DOMAIN_INVARIANTS_CONTRACT domain="GAME" workspace="poc-25d-metroidvania"\]/);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('triggers [RECURRENCE_TRIPWIRE] on 3rd consecutive unreviewed user-facing patch, resets after critic job, and honors --override-tripwire', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-tripwire-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const ws = 'D:/dev/yrelica/poc-25d-metroidvania/viewer-threejs';
+    const baseNow = Date.parse('2027-01-01T12:00:00.000Z');
+    const mockSuccess = () => ({
+      status: 0,
+      stdout: JSON.stringify({ conversation_id: 'conv-tw', status: 'SUCCESS', usage: { total_tokens: 10 } }),
+    });
+
+    try {
+      // Patch 1: beat sync fix
+      const j1 = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Fix beat sync clock drift round 1',
+        prompt: 'Fix audio clock beat sync bug in CombatEngine',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow,
+        spawnFn: mockSuccess,
+      });
+      assert.equal(j1.status, 'COMPLETED');
+
+      // Patch 2: beat sync fix again without critic
+      const j2 = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Fix beat sync clock drift round 2',
+        prompt: 'Fix broken BPM beat sync regression in CombatEngine',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 10 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+      assert.equal(j2.status, 'COMPLETED');
+
+      // Patch 3 (dryRun surfaces tripwireWarning)
+      const j3Dry = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Fix beat sync clock drift round 3',
+        prompt: 'Patch beat clock sync bug again',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 20 * 60 * 1000,
+        dryRun: true,
+      });
+      assert.match(j3Dry.tripwireWarning, /\[RECURRENCE_TRIPWIRE\]/);
+
+      // Patch 3 (live throws [RECURRENCE_TRIPWIRE])
+      assert.throws(
+        () =>
+          dispatchWorkerJob({
+            workerId: 'neon-medium-implementer',
+            domainId: 'GAME',
+            workspaceDir: ws,
+            intent: 'Fix beat sync clock drift round 3',
+            prompt: 'Patch beat clock sync bug again',
+            repoRoot: tempRepo,
+            stateDir,
+            nowFn: () => baseNow + 20 * 60 * 1000,
+            spawnFn: mockSuccess,
+          }),
+        /\[RECURRENCE_TRIPWIRE\]/
+      );
+
+      // Override allows dispatch and records tripwireOverride
+      const j3Override = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Fix beat sync with operator override',
+        prompt: 'Patch beat clock sync bug with operator approval',
+        overrideTripwire: 'Operator explicitly requested hotfix before audit',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 25 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+      assert.equal(j3Override.status, 'COMPLETED');
+      assert.equal(j3Override.tripwireOverride, 'Operator explicitly requested hotfix before audit');
+
+      // Dispatching an independent gameplay-critic clears the tripwire for the next patch
+      const criticJob = dispatchWorkerJob({
+        workerId: 'gameplay-critic',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Audit Stage 1 sync and combat',
+        prompt: 'Run 4-axis hostile gameplay critique',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 30 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+      assert.equal(criticJob.status, 'COMPLETED');
+
+      const postCriticPatch = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Apply gameplay-critic fix',
+        prompt: 'Fix beat sync issue found by gameplay-critic',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 35 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+      assert.equal(postCriticPatch.status, 'COMPLETED');
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('streams live async heartbeats in dispatchWorkerJobLive and salvages partial transcript telemetry on TIMED_OUT', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-heartbeat-'));
+    const stateDir = path.join(tempRepo, '.state');
+    const brainRoot = path.join(tempRepo, 'cli-brain');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const convId = 'conv-live-timeout-42';
+    const transcriptDir = path.join(brainRoot, convId, '.system_generated', 'logs');
+    const transcriptPath = path.join(transcriptDir, 'transcript.jsonl');
+
+    const pulseLines = [];
+    const pulseStream = { write: (line) => pulseLines.push(String(line)) };
+
+    try {
+      const mockAsyncSpawn = () => {
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => {
+          // Simulate process terminating after SIGTERM
+          setTimeout(() => child.emit('close', null, 'SIGTERM'), 10);
+          return true;
+        };
+
+        // Create new conversation directory and write transcript entries while the worker is "running"
+        setTimeout(() => {
+          fs.mkdirSync(transcriptDir, { recursive: true });
+          const lines = [
+            JSON.stringify({ type: 'TOOL_CALL', name: 'view_file', usage: { input_tokens: 500, total_tokens: 600 } }),
+            JSON.stringify({ type: 'TOOL_CALL', name: 'run_command' }),
+            JSON.stringify({ status: 'ERROR', tool_name: 'run_command', error: 'Timed out waiting on command' }),
+          ];
+          fs.writeFileSync(transcriptPath, `${lines.join('\n')}\n`, 'utf8');
+        }, 15);
+
+        return child;
+      };
+
+      const timedOutJob = await dispatchWorkerJobLive({
+        workerId: 'neon-low-researcher',
+        prompt: 'Long running research',
+        intent: 'Test async heartbeat and TIMED_OUT partial transcript salvage',
+        requireIntent: true,
+        repoRoot: tempRepo,
+        stateDir,
+        brainDirs: [brainRoot],
+        heartbeatIntervalMs: 30,
+        timeoutMs: 120,
+        pulseStream,
+        asyncSpawnFn: mockAsyncSpawn,
+      });
+
+      assert.equal(timedOutJob.status, 'TIMED_OUT');
+      assert.equal(timedOutJob.conversationId, convId);
+      assert.equal(timedOutJob.toolCallCount, 2);
+      assert.equal(timedOutJob.errorCount, 1);
+      assert.equal(timedOutJob.stepErrors.length, 1);
+      assert.equal(timedOutJob.heartbeatCount >= 1, true);
+      assert.equal(typeof timedOutJob.lastHeartbeatAt, 'string');
+      assert.equal(pulseLines.length >= 1, true);
+      assert.match(pulseLines[0], /\[PULSE \+\d+s\] job=.*worker=neon-low-researcher/);
+      assert.match(timedOutJob.notes, /Timed out after 120ms.*salvaged 2 tool calls/);
+
+      // Also verify sync ETIMEDOUT detection + salvage
+      const syncTimedOut = dispatchWorkerJob({
+        workerId: 'neon-low-researcher',
+        prompt: 'Sync timeout salvage test',
+        intent: 'Verify sync ETIMEDOUT records TIMED_OUT',
+        repoRoot: tempRepo,
+        stateDir,
+        brainDirs: [brainRoot],
+        timeoutMs: 500,
+        spawnFn: () => ({
+          status: null,
+          signal: 'SIGTERM',
+          error: Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+        }),
+      });
+      assert.equal(syncTimedOut.status, 'TIMED_OUT');
+      assert.equal(syncTimedOut.conversationId, convId);
+      assert.equal(syncTimedOut.toolCallCount, 2);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('fixes prop-sous-1798654056730-0: explicit --slug never appends fallback models, gemini-4-flash omits --effort, and unsupported efforts clamp cleanly', () => {
+    // 1. Explicit --slug on non-strict worker (flash-implementer) must ONLY include the requested candidate
+    const planXhigh = resolveDispatchPlan({
+      workerId: 'flash-implementer',
+      workerDef: WORKER_REGISTRY['flash-implementer'],
+      intent: 'Deep audit on neon xhigh',
+      requireIntent: true,
+      slug: 'gemini-4-neon-xhigh',
+    });
+    assert.deepEqual(planXhigh.candidateSlugs, [
+      { baseSlug: 'gemini-4-neon', effort: 'xhigh', slug: 'gemini-4-neon-xhigh' },
+    ]);
+
+    // 2. MODEL_BASE_EFFORTS['gemini-4-flash'] is empty [] and buildAgyDispatchArgs omits --effort
+    assert.deepEqual(MODEL_BASE_EFFORTS['gemini-4-flash'], []);
+    const flashArgs = buildAgyDispatchArgs({
+      workerId: 'flash-implementer',
+      effectivePrompt: 'Run quick task',
+      candidate: { baseSlug: 'gemini-4-flash', effort: 'xhigh', slug: 'gemini-4-flash' },
+      workspaceDir: realRepoRoot,
+    });
+    assert.equal(flashArgs.includes('--model'), true);
+    assert.equal(flashArgs[flashArgs.indexOf('--model') + 1], 'gemini-4-flash');
+    assert.equal(flashArgs.includes('--effort'), false);
+
+    // 3. Non-empty MODEL_BASE_EFFORTS clamps unsupported effort to highest supported
+    const carbonArgs = buildAgyDispatchArgs({
+      workerId: 'spec-architect',
+      effectivePrompt: 'Run carbon task',
+      candidate: { baseSlug: 'gemini-4-carbon', effort: 'xhigh', slug: 'gemini-4-carbon-xhigh' },
+      workspaceDir: realRepoRoot,
+    });
+    assert.equal(carbonArgs[carbonArgs.indexOf('--effort') + 1], 'high');
+
+    const gptArgs = buildAgyDispatchArgs({
+      workerId: 'flash-scanner',
+      effectivePrompt: 'Run gpt task',
+      candidate: { baseSlug: 'gpt-oss-120b', effort: 'high', slug: 'gpt-oss-120b-high' },
+      workspaceDir: realRepoRoot,
+    });
+    assert.equal(gptArgs[gptArgs.indexOf('--effort') + 1], 'medium');
+
+    // 4. Dry-run dispatch on non-strict worker with explicit xhigh slug contains ONLY that single candidate
+    const dryXhigh = dispatchWorkerJob({
+      workerId: 'flash-implementer',
+      prompt: 'Verify explicit xhigh dry-run',
+      intent: 'Ensure no fallback to gemini-4-flash',
+      requireIntent: true,
+      slug: 'gemini-4-neon-xhigh',
+      repoRoot: realRepoRoot,
+      stateDir: path.join(realRepoRoot, '.state'),
+      dryRun: true,
+    });
+    assert.equal(dryXhigh.status, 'DRY_RUN');
+    assert.deepEqual(
+      dryXhigh.candidateSlugs.map((c) => c.slug),
+      ['gemini-4-neon-xhigh']
+    );
+
+    // 5. Pending proposal prop-sous-1798654056730-0 is marked PROMOTED
+    const reportPath = path.join(
+      realRepoRoot,
+      '.state',
+      'reports',
+      'sous',
+      'report-1798654056729-3bd6fea3.json'
+    );
+    const reportJson = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    const prop = reportJson.proposals.find((p) => p.id === 'prop-sous-1798654056730-0');
+    assert.equal(prop?.state, 'PROMOTED');
+  });
+
+  it('registers read-only hostile gameplay-critic, ships rules/game-studio-loop.md, and eliminates governance drift across sous.md, global-gemini.md & rules/*', () => {
+    const gcDef = WORKER_REGISTRY['gameplay-critic'];
+    assert.ok(gcDef);
+    assert.equal(gcDef.pinnedSlug, 'gemini-4-neon-high');
+    assert.equal(gcDef.targetEffort, 'high');
+    assert.equal(gcDef.strictPin, true);
+    assert.equal(gcDef.rolePool, 'neon');
+    assert.deepEqual(gcDef.preloadSkills, ['outcome-review', 'game-hillclimb']);
+
+    const gcMd = fs.readFileSync(path.join(realRepoRoot, 'agents', 'gameplay-critic.md'), 'utf8');
+    assert.deepEqual(collectAgentMarkdownErrors('gameplay-critic', gcMd), []);
+    assert.equal(/^\s*-\s*(write_file|edit_file)\b/m.test(gcMd), false, 'gameplay-critic must be strictly read-only');
+    assert.equal(/^\s*-\s*run_command\b/m.test(gcMd), true);
+    assert.equal(/^\s*-\s*view_file\b/m.test(gcMd), true);
+    assert.match(gcMd, /t_heard/);
+    assert.match(gcMd, /J`-spam|J-spam/i);
+    assert.match(gcMd, />=\s*25s/);
+    assert.match(gcMd, /rhythm-relic-lab/);
+    assert.match(gcMd, /VERDICT:\s*PASS/);
+    assert.match(gcMd, /VERDICT:\s*REJECT/);
+
+    const gsRule = fs.readFileSync(path.join(realRepoRoot, 'rules', 'game-studio-loop.md'), 'utf8');
+    assert.match(gsRule, /GAME_STUDIO/);
+    assert.match(gsRule, /Track A/);
+    assert.match(gsRule, /Track B/);
+    assert.match(gsRule, /gameplay-critic/);
+    assert.match(gsRule, /--verified-by-job/);
+
+    // Reconciled browser-only invoke_subagent non-certification across all governance files
+    assert.equal(PINNED_AGENT_POLICY.allowOrchestratorBrowserSubagent, true);
+    assert.equal(PINNED_AGENT_POLICY.allowOrchestratorDelegationSubagent, false);
+    assert.equal(PINNED_AGENT_POLICY.browserSubagentCertifiesQuality, false);
+
+    const reconciledFiles = [
+      path.join(realRepoRoot, 'rules', 'pinned-subagent-discipline.md'),
+      path.join(realRepoRoot, 'rules', 'personal-os-governance.md'),
+      path.join(realRepoRoot, 'rules', 'tool-and-review-hygiene.md'),
+      path.join(realRepoRoot, 'config', 'global-gemini.md'),
+      path.join(realRepoRoot, 'agents', 'sous.md'),
+    ];
+    for (const f of reconciledFiles) {
+      const content = fs.readFileSync(f, 'utf8');
+      assert.match(
+        content,
+        /NEVER.*gameplay-critic|NEVER.*certification/i,
+        `${path.basename(f)} must explicitly state flash browser subagent never satisfies critic/verifier certification`
+      );
+    }
+
+    const sousMd = fs.readFileSync(path.join(realRepoRoot, 'agents', 'sous.md'), 'utf8');
+    const globalGemini = fs.readFileSync(path.join(realRepoRoot, 'config', 'global-gemini.md'), 'utf8');
+    assert.match(sousMd, /\| `gameplay-critic`/);
+    assert.match(globalGemini, /\| `gameplay-critic`/);
+    assert.match(sousMd, /GAME.*Onboarded.*GAME_STUDIO/);
+    assert.equal(sousMd.includes('GAME (Game Dev - Next to Onboard)'), false);
+
+    const hillclimbSkill = fs.readFileSync(path.join(realRepoRoot, 'skills', 'game-hillclimb', 'SKILL.md'), 'utf8');
+    assert.match(hillclimbSkill, /gameplay-critic/);
+  });
+
+  it('hardens recordJobVerdict (P1-1): strips Markdown emphasis, rejects PARTIAL/zero-verdict/last-REJECT, and allows rubric-quoting PASS', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-p1-1-verdict-'));
+    const stateDir = path.join(tempDir, '.state');
+    const jobsDir = path.join(stateDir, 'jobs');
+    fs.mkdirSync(jobsDir, { recursive: true });
+
+    const writeJob = (job) => {
+      fs.writeFileSync(path.join(jobsDir, `${job.jobId}.json`), JSON.stringify(job, null, 2), 'utf8');
+    };
+
+    try {
+      const t0 = '2027-01-01T10:00:00.000Z';
+      const t1 = '2027-01-01T10:05:00.000Z';
+      const t2 = '2027-01-01T10:08:00.000Z';
+
+      writeJob({
+        jobId: 'impl-1',
+        status: 'COMPLETED',
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        startedAt: t0,
+        completedAt: t1,
+      });
+
+      const badVerifiers = [
+        {
+          jobId: 'critic-md-bold-reject',
+          workerId: 'visual-critic',
+          verdict: null,
+          response: 'Found clipping.\nVERDICT: **REJECT**',
+        },
+        {
+          jobId: 'critic-backtick-reject',
+          workerId: 'gameplay-critic',
+          verdict: null,
+          response: 'Hitstop desync.\nVERDICT: `REJECT`',
+        },
+        {
+          jobId: 'critic-bold-key-reject',
+          workerId: 'outcome-reviewer',
+          verdict: 'PASS', // even if mistakenly stamped PASS on the review job itself!
+          response: '2 P1 blockers.\n**VERDICT**: REJECT',
+        },
+        {
+          jobId: 'critic-partial-verdict',
+          workerId: 'gameplay-critic',
+          verdict: 'PARTIAL',
+          response: 'Partial check\nVERDICT: PASS',
+        },
+        {
+          jobId: 'unrelated-zero-verdict',
+          workerId: 'maintainer',
+          domainId: 'OS',
+          verdict: null,
+          response: 'Completed routine hygiene check with zero verdict token.',
+        },
+      ];
+
+      for (const v of badVerifiers) {
+        writeJob({
+          status: 'COMPLETED',
+          domainId: 'GAME',
+          startedAt: t1,
+          completedAt: t2,
+          ...v,
+        });
+        assert.throws(
+          () =>
+            recordJobVerdict({
+              stateDir,
+              jobId: 'impl-1',
+              verdict: 'PASS',
+              notes: `Attempt bypass with ${v.jobId}`,
+              verifiedByJobId: v.jobId,
+            }),
+          /did not pass/,
+          `Expected ${v.jobId} to be rejected by recordJobVerdict`
+        );
+      }
+
+      // Passing critic that quotes VERDICT: REJECT in rubric earlier, then ends with Markdown VERDICT: **PASS**
+      writeJob({
+        jobId: 'critic-rubric-then-pass',
+        status: 'COMPLETED',
+        workerId: 'outcome-reviewer',
+        domainId: 'GAME',
+        startedAt: t1,
+        completedAt: t2,
+        verdict: null,
+        response:
+          'Rule: any P1 BLOCKER forces VERDICT: REJECT.\nAll checks clean (0 blockers).\n**VERDICT**: **PASS**',
+      });
+
+      const stamped = recordJobVerdict({
+        stateDir,
+        jobId: 'impl-1',
+        verdict: 'PASS',
+        notes: 'Rubric-quoting outcome-reviewer passed',
+        verifiedByJobId: 'critic-rubric-then-pass',
+      });
+      assert.equal(stamped.verdict, 'PASS');
+      assert.equal(stamped.verdictSource, 'INDEPENDENT_JOB');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('isolates discoverRecentTranscript and dispatchWorkerJobLive from pre-existing brain sessions (P1-2)', async () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-p1-2-brain-iso-'));
+    const stateDir = path.join(tempRepo, '.state');
+    const brainRoot = path.join(tempRepo, 'cli-brain');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const preExistingConvId = 'preexisting-parallel-worker-conv';
+    const preExistingDir = path.join(brainRoot, preExistingConvId, '.system_generated', 'logs');
+    fs.mkdirSync(preExistingDir, { recursive: true });
+    const preExistingTranscript = path.join(preExistingDir, 'transcript.jsonl');
+    fs.writeFileSync(
+      preExistingTranscript,
+      `${JSON.stringify({ type: 'TOOL_CALL', name: 'read_file' })}\n`,
+      'utf8'
+    );
+
+    const newWorkerConvId = 'brand-new-worker-conv-99';
+    const newWorkerDir = path.join(brainRoot, newWorkerConvId, '.system_generated', 'logs');
+    const newWorkerTranscript = path.join(newWorkerDir, 'transcript.jsonl');
+
+    try {
+      // 1. Direct discoverRecentTranscript honors excludeConversationIds
+      const skipped = discoverRecentTranscript({
+        startedAtMs: Date.now() - 5000,
+        brainDirs: [brainRoot],
+        excludeConversationIds: new Set([preExistingConvId]),
+      });
+      assert.equal(skipped, null);
+
+      // 2. Live dispatch snapshots pre-existing dirs before spawn so updates to preExistingConvId never hijack heartbeat/salvage
+      const pulseLines = [];
+      const pulseStream = { write: (line) => pulseLines.push(String(line)) };
+
+      const mockAsyncSpawn = () => {
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => {
+          setTimeout(() => child.emit('close', null, 'SIGTERM'), 10);
+          return true;
+        };
+
+        // Sibling worker touches its pre-existing transcript FIRST (before new worker writes)
+        setTimeout(() => {
+          fs.appendFileSync(
+            preExistingTranscript,
+            `${JSON.stringify({ type: 'TOOL_CALL', name: 'run_command' })}\n`,
+            'utf8'
+          );
+        }, 5);
+
+        // Actual spawned worker creates its brand-new conversation dir slightly later
+        setTimeout(() => {
+          fs.mkdirSync(newWorkerDir, { recursive: true });
+          const lines = [
+            JSON.stringify({ type: 'TOOL_CALL', name: 'read_file', usage: { input_tokens: 100, total_tokens: 150 } }),
+            JSON.stringify({ type: 'TOOL_CALL', name: 'edit_file' }),
+            JSON.stringify({ type: 'TOOL_CALL', name: 'run_command' }),
+          ];
+          fs.writeFileSync(newWorkerTranscript, `${lines.join('\n')}\n`, 'utf8');
+        }, 40);
+
+        return child;
+      };
+
+      const timedOutJob = await dispatchWorkerJobLive({
+        workerId: 'neon-low-researcher',
+        prompt: 'Isolated live worker',
+        intent: 'Verify pre-existing brain sessions cannot hijack live heartbeat or timeout salvage',
+        requireIntent: true,
+        repoRoot: tempRepo,
+        stateDir,
+        brainDirs: [brainRoot],
+        heartbeatIntervalMs: 25,
+        timeoutMs: 130,
+        pulseStream,
+        asyncSpawnFn: mockAsyncSpawn,
+      });
+
+      assert.equal(timedOutJob.status, 'TIMED_OUT');
+      assert.equal(timedOutJob.conversationId, newWorkerConvId);
+      assert.equal(timedOutJob.liveConversationId, newWorkerConvId);
+      assert.equal(timedOutJob.toolCallCount, 3);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces trimmed agentId and Stage-3 re-run 3-way fresh-eyes isolation in pipeline.mjs (P2-1)', () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-p2-1-pipeline-'));
+    const stateDir = path.join(tempDir, '.state');
+
+    try {
+      // 1. Whitespace-padded agentId is persisted trimmed and blocks unpadded match
+      const stage3 = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-P21',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        status: 'COMPLETED',
+        agentId: '  flash-implementer  ',
+      });
+      assert.equal(stage3.stages.STAGE_3_IMPLEMENTATION.agentId, 'flash-implementer');
+
+      assert.throws(
+        () =>
+          advancePipelineStage({
+            stateDir,
+            ticketId: 'AGE-P21',
+            stageId: 'STAGE_4_REVIEW',
+            status: 'COMPLETED',
+            agentId: 'flash-implementer',
+          }),
+        /cannot match Stage 3 Implementer agentId/
+      );
+
+      // 2. Advance Stage 4 with BOUNCED_TO_IMPLEMENTER, then attempt Stage 3 re-run as Reviewer -> must block
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-P21',
+        stageId: 'STAGE_4_REVIEW',
+        status: 'BOUNCED_TO_IMPLEMENTER',
+        agentId: '  outcome-reviewer  ',
+        bouncedReason: 'Needs P1 fix',
+      });
+
+      assert.throws(
+        () =>
+          advancePipelineStage({
+            stateDir,
+            ticketId: 'AGE-P21',
+            stageId: 'STAGE_3_IMPLEMENTATION',
+            status: 'COMPLETED',
+            agentId: 'outcome-reviewer',
+          }),
+        /cannot match Reviewer agentId/
+      );
+
+      // Re-running Stage 3 with original implementer succeeds
+      const rerunStage3 = advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-P21',
+        stageId: 'STAGE_3_IMPLEMENTATION',
+        status: 'COMPLETED',
+        agentId: 'flash-implementer',
+      });
+      assert.equal(rerunStage3.stages.STAGE_3_IMPLEMENTATION.agentId, 'flash-implementer');
+
+      // Advance Stage 5 as app-verifier, then attempt Stage 3 re-run as app-verifier -> must block
+      advancePipelineStage({
+        stateDir,
+        ticketId: 'AGE-P21',
+        stageId: 'STAGE_5_VERIFICATION',
+        status: 'COMPLETED',
+        agentId: 'app-verifier',
+      });
+
+      assert.throws(
+        () =>
+          advancePipelineStage({
+            stateDir,
+            ticketId: 'AGE-P21',
+            stageId: 'STAGE_3_IMPLEMENTATION',
+            status: 'COMPLETED',
+            agentId: ' app-verifier ',
+          }),
+        /cannot match Verifier agentId/
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects invalid CLI --timeout and --heartbeat-ms with exit code 1 in bin/mise.mjs (P2-2)', async () => {
+    const baseArgs = [
+      'dispatch',
+      '--dry-run',
+      '--worker',
+      'neon-low-researcher',
+      '--intent',
+      'Validate CLI numeric options',
+      '--prompt',
+      'ping',
+      '--repo-root',
+      realRepoRoot,
+    ];
+
+    const invalidCases = [
+      ['--timeout', 'notanumber'],
+      ['--timeout', '0'],
+      ['--timeout', '-500'],
+      ['--timeout', '12.5'],
+      ['--heartbeat-ms', 'notanumber'],
+      ['--heartbeat-ms', '0'],
+      ['--heartbeat-ms', '-10'],
+    ];
+
+    for (const extra of invalidCases) {
+      const code = await runCli([...baseArgs, ...extra]);
+      assert.equal(code, 1, `Expected exit 1 for ${extra.join(' ')}`);
+    }
+
+    const okCode = await runCli([...baseArgs, '--timeout', '60000', '--heartbeat-ms', '5000']);
+    assert.equal(okCode, 0);
+  });
+
+  it('hardens checkRecurrenceTripwire against researcher interleaving and honors verifiedByJobId / OPERATOR PASS resets (P2-3)', () => {
+    const tempRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'mise-p2-3-tripwire-'));
+    const stateDir = path.join(tempRepo, '.state');
+    fs.cpSync(path.join(realRepoRoot, 'agents'), path.join(tempRepo, 'agents'), { recursive: true });
+    fs.mkdirSync(stateDir, { recursive: true });
+
+    const ws = 'D:/dev/yrelica/poc-25d-metroidvania';
+    const baseNow = Date.parse('2027-01-01T14:00:00.000Z');
+    const mockSuccess = () => ({
+      status: 0,
+      stdout: JSON.stringify({ conversation_id: 'conv-tw-p23', status: 'SUCCESS', usage: { total_tokens: 10 } }),
+    });
+
+    try {
+      // Patch 1
+      dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Fix beat sync clock drift 1',
+        prompt: 'Fix audio clock beat sync bug',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow,
+        spawnFn: mockSuccess,
+      });
+
+      // Interleaved non-verifier helper (researcher) MUST NOT reset the unreviewed patch streak
+      dispatchWorkerJob({
+        workerId: 'neon-low-researcher',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Inspect timing math',
+        prompt: 'Read timing constants',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 5 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+
+      // Patch 2
+      const patch2 = dispatchWorkerJob({
+        workerId: 'neon-medium-implementer',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Fix beat sync clock drift 2',
+        prompt: 'Fix broken BPM beat sync regression',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 10 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+
+      // Interleaved researcher again after Patch 2 MUST STILL NOT reset the streak
+      dispatchWorkerJob({
+        workerId: 'neon-low-researcher',
+        domainId: 'GAME',
+        workspaceDir: ws,
+        intent: 'Check another file',
+        prompt: 'Read audio driver',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 12 * 60 * 1000,
+        spawnFn: mockSuccess,
+      });
+
+      // Patch 3 must trigger [RECURRENCE_TRIPWIRE]
+      const checkBeforeVerify = checkRecurrenceTripwire({
+        stateDir,
+        domainId: 'GAME',
+        workspaceDir: ws,
+        workerId: 'neon-medium-implementer',
+        intent: 'Fix beat sync clock drift 3',
+        prompt: 'Patch beat sync bug again',
+        nowMs: baseNow + 15 * 60 * 1000,
+        dryRun: true,
+      });
+      assert.equal(checkBeforeVerify.triggered, true);
+      assert.match(checkBeforeVerify.warning, /\[RECURRENCE_TRIPWIRE\]/);
+
+      // Now run a gameplay-critic at PARENT workspace (D:/dev/yrelica) and stamp patch2 PASS via --verified-by-job
+      const parentCritic = dispatchWorkerJob({
+        workerId: 'gameplay-critic',
+        domainId: 'GAME',
+        workspaceDir: 'D:/dev/yrelica',
+        intent: 'Audit Stage 1 from parent root',
+        prompt: 'Run 4-axis audit',
+        repoRoot: tempRepo,
+        stateDir,
+        nowFn: () => baseNow + 16 * 60 * 1000,
+        spawnFn: () => ({
+          status: 0,
+          stdout: JSON.stringify({
+            conversation_id: 'conv-critic-parent',
+            status: 'SUCCESS',
+            response: 'All checks pass.\nVERDICT: PASS',
+            usage: { total_tokens: 10 },
+          }),
+        }),
+      });
+      recordJobVerdict({
+        stateDir,
+        jobId: patch2.jobId,
+        verdict: 'PASS',
+        notes: 'Verified by parent-root gameplay-critic',
+        verifiedByJobId: parentCritic.jobId,
+      });
+
+      // Patch 3 must now be UNBLOCKED because patch2 carries verifiedByJobId + PASS
+      const checkAfterVerify = checkRecurrenceTripwire({
+        stateDir,
+        domainId: 'GAME',
+        workspaceDir: ws,
+        workerId: 'neon-medium-implementer',
+        intent: 'Fix beat sync clock drift 3',
+        prompt: 'Patch beat sync bug again',
+        nowMs: baseNow + 18 * 60 * 1000,
+        dryRun: true,
+      });
+      assert.equal(checkAfterVerify.triggered, false);
+    } finally {
+      fs.rmSync(tempRepo, { recursive: true, force: true });
+    }
   });
 });

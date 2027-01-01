@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import {
+  normalizeWorkflowLane,
+  resolveWorkspaceProfile,
+} from '../domain/registry.mjs';
+
+export { resolveWorkspaceProfile };
 
 function writeJsonAtomically(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -102,7 +108,8 @@ export function collectProjectProfile(
     repoSlug: merged.repoOwner && merged.repoName ? `${merged.repoOwner}/${merged.repoName}` : null,
     defaultModelTier: merged.defaultModelTier || 'pro',
     maxAutoLevel: merged.maxAutoLevel || 'L3',
-    workflowLane: String(merged.workflowLane || 'FUNNEL').toUpperCase() === 'DISCOVERY' ? 'DISCOVERY' : 'FUNNEL',
+    workflowLane: normalizeWorkflowLane(merged.workflowLane, 'FUNNEL'),
+    workspaces: Array.isArray(merged.workspaces) ? merged.workspaces : [],
     onboarded: exists,
     standardsFiles: configuredStandards,
     discoveredStandardsFiles: exists ? discoveredStandardsFiles : [],

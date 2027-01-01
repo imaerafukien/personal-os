@@ -1,19 +1,22 @@
 /**
- * @purpose Core execution engine and telemetry miner for headless agent dispatch, quota fallback loops, job manifests, and observational verdict hooks.
+ * @purpose Core execution engine and telemetry miner for headless agent dispatch, quota fallback loops, domain-invariants injection, recurrence tripwire, live heartbeat & timeout salvage, job manifests, and mechanical Writer != Verifier verdict locks.
  * @primitive Job, Telemetry, Verdict, Observability
- * @invariant Atomic manifest writes for RUNNING and COMPLETED/FAILED states; non-throwing safe telemetry fallbacks; incident reports never emit auto-promoted rule proposals.
- * @sideEffects Spawns agy.exe CLI processes, writes to .state/jobs/ and .state/jobs-ledger.json, records model cooldowns on 429 quota exhaustion, emits observational worker reports.
- * @whyNot Direct process execution with transcript JSONL log mining guarantees isolated turn tracking and exact token metrics compared to parent subagent turns.
+ * @invariant Atomic manifest writes for RUNNING, heartbeat updates, and COMPLETED/TIMED_OUT/FAILED states; non-throwing safe telemetry fallbacks; incident reports never emit auto-promoted rule proposals; user-facing implementation PASS verdicts require independent verifier job or operator approval.
+ * @sideEffects Spawns agy.exe CLI processes (sync or async), writes to .state/jobs/ and .state/jobs-ledger.json, records model cooldowns on 429 quota exhaustion, emits observational worker reports, writes heartbeat pulses to stderr.
+ * @whyNot Direct process execution with transcript JSONL log mining guarantees isolated turn tracking, live progress visibility, partial-transcript salvage on timeout, and exact token metrics compared to parent subagent turns.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
+  DOMAIN_REGISTRY,
+  MODEL_BASE_EFFORTS,
   getMergedWorkerRegistry,
   inferDomainFromPath,
+  resolveWorkspaceProfile,
 } from '../domain/registry.mjs';
 import {
   verifyDecisionRecord,
@@ -29,7 +32,333 @@ import {
   recordModelCooldown,
   extractQuotaFailureTelemetry,
 } from './model-resolver.mjs';
+import { loadProjectOverrides } from '../collectors/project-collector.mjs';
 import { writeWorkerReport } from '../collectors/report-collector.mjs';
+
+const INDEPENDENT_VERIFIER_WORKERS = Object.freeze(
+  new Set([
+    'outcome-reviewer',
+    'app-verifier',
+    'visual-critic',
+    'gameplay-critic',
+    'self-healer',
+    'maintainer',
+  ])
+);
+
+const IMPLEMENTATION_WORKER_RE = /(-implementer$|^game-dev-worker$|^pro-coder$)/i;
+const RECURRENCE_WINDOW_MS = 3 * 60 * 60 * 1000;
+const DEFECT_CLASS_KEYWORD_RE =
+  /\b(sync|clock|bpm|beat|hitstop|parry|poise|stair|ik|desync|timing|audio|rhythm|shader|collision|hitbox)\b/i;
+const FIX_INTENT_KEYWORD_RE =
+  /\b(fix|fixes|fixed|fixing|bug|broken|regression|patch|repair|re-?fix|hotfix)\b/i;
+
+/**
+ * @purpose Atomically writes JSON data to disk via a uniquely named temp file and rename.
+ * @sideEffects Writes temp file and renames over target path.
+ */
+function writeJsonAtomically(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const suffix = crypto.randomBytes(4).toString('hex');
+  const tempPath = `${filePath}.${Date.now()}.${suffix}.tmp`;
+  fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tempPath, filePath);
+}
+
+/**
+ * @purpose Normalizes a filesystem path into a canonical lowercased POSIX string for prefix and equality matching.
+ */
+function normalizeFsPath(p) {
+  if (!p || typeof p !== 'string' || !p.trim()) return '';
+  return path.resolve(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/**
+ * @purpose Determines whether a job or worker descriptor represents an implementation job subject to Writer != Verifier and Recurrence Tripwire locks.
+ */
+export function isImplementationJob(job) {
+  if (!job || typeof job !== 'object') return false;
+  if (job.stageId === 'STAGE_3_IMPLEMENTATION') return true;
+  return IMPLEMENTATION_WORKER_RE.test(String(job.workerId || ''));
+}
+
+/**
+ * @purpose Builds the exact agy CLI argument list for a candidate model, clamping unsupported efforts or omitting --effort entirely when MODEL_BASE_EFFORTS[baseSlug] is empty.
+ * @invariant Never passes an unsupported --effort value to agy CLI (prevents gemini-4-flash --effort xhigh crashes).
+ */
+export function buildAgyDispatchArgs({
+  workerId,
+  resumedConversationId = null,
+  effectivePrompt,
+  candidate,
+  workspaceDir,
+}) {
+  const args = ['--agent', workerId];
+  if (resumedConversationId) {
+    args.push('--conversation', resumedConversationId);
+  }
+  args.push('--prompt', effectivePrompt, '--model', candidate.baseSlug);
+
+  const supported = MODEL_BASE_EFFORTS[candidate.baseSlug];
+  if (Array.isArray(supported)) {
+    if (supported.length > 0) {
+      const effectiveEffort = supported.includes(candidate.effort)
+        ? candidate.effort
+        : supported[0];
+      args.push('--effort', effectiveEffort);
+    }
+    // When supported.length === 0 (e.g. gemini-4-flash), omit --effort completely.
+  } else if (candidate.effort) {
+    args.push('--effort', candidate.effort);
+  }
+
+  args.push(
+    '--add-dir',
+    workspaceDir,
+    '--output-format',
+    'json',
+    '--dangerously-skip-permissions'
+  );
+  return args;
+}
+
+/**
+ * @purpose Extracts the root-invariant bullet summary (section `## 0.`) from a domain lessons markdown file, capped to <= maxChars for low token overhead.
+ */
+function extractRootInvariantsSummary(markdown, maxChars = 1200) {
+  if (!markdown || typeof markdown !== 'string') return '';
+  const lines = markdown.split(/\r?\n/);
+  let startIdx = lines.findIndex((l) => /^##\s+0\b/i.test(l.trim()));
+  if (startIdx < 0) {
+    startIdx = lines.findIndex((l) => /^##\s+/.test(l.trim()));
+  }
+  if (startIdx < 0) return '';
+
+  const sectionLines = [lines[startIdx].trim()];
+  for (let i = startIdx + 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^##\s+/.test(trimmed)) break;
+    if (/^[-*]\s+/.test(trimmed)) {
+      sectionLines.push(trimmed);
+    }
+  }
+  if (sectionLines.length <= 1) return '';
+
+  let joined = sectionLines.join('\n');
+  if (joined.length > maxChars) {
+    joined = `${joined.slice(0, Math.max(0, maxChars - 3)).trimEnd()}...`;
+  }
+  return joined;
+}
+
+/**
+ * @purpose Builds a compact [DOMAIN_INVARIANTS_CONTRACT] prompt injection block from DOMAIN_REGISTRY, lessons/<DOMAIN>.md, and .state/projects.json sub-workspace profiles.
+ * @invariant Capped root-invariant summary (<= 1200 chars); returns empty string when neither lesson file nor sub-workspace contract metadata applies.
+ */
+export function buildDomainInvariantsContract({
+  domainId,
+  workspaceDir,
+  repoRoot = process.cwd(),
+  stateDir = null,
+} = {}) {
+  if (!domainId) return '';
+  const domainCfg = DOMAIN_REGISTRY[domainId] || null;
+  const projectOverrides = stateDir ? loadProjectOverrides(stateDir) : {};
+  const workspaceProfile = resolveWorkspaceProfile({
+    domainId,
+    workspaceDir,
+    projectOverrides,
+    stateDir,
+  });
+
+  const lessonRel = projectOverrides?.[domainId]?.lessonFile || domainCfg?.lessonFile || null;
+  const lessonAbsPath = lessonRel ? path.resolve(repoRoot, lessonRel).replace(/\\/g, '/') : null;
+  const lessonExists = Boolean(lessonAbsPath && fs.existsSync(lessonAbsPath));
+
+  const hasSubWorkspaceMeta = Boolean(
+    workspaceProfile &&
+      (workspaceProfile.matchedSubWorkspace ||
+        workspaceProfile.criticWorkers.length > 0 ||
+        workspaceProfile.priorArt.length > 0)
+  );
+
+  if (!lessonExists && !hasSubWorkspaceMeta) {
+    return '';
+  }
+
+  const parts = [
+    `[DOMAIN_INVARIANTS_CONTRACT domain="${domainId}" workspace="${workspaceProfile?.id || domainId.toLowerCase()}"]`,
+  ];
+  if (lessonExists) {
+    parts.push(
+      `MANDATORY: Read ${lessonAbsPath} (relevant sections) BEFORE editing any code in this domain.`
+    );
+  }
+  if (workspaceProfile?.verifyCommand) {
+    parts.push(`VERIFY_COMMAND: ${workspaceProfile.verifyCommand}`);
+  }
+  if (workspaceProfile?.criticWorkers?.length > 0) {
+    parts.push(`REQUIRED_CRITICS: ${workspaceProfile.criticWorkers.join(', ')}`);
+  }
+  if (workspaceProfile?.priorArt?.length > 0) {
+    parts.push(`PRIOR_ART: ${workspaceProfile.priorArt.join(', ')}`);
+  }
+  if (lessonExists) {
+    try {
+      const lessonRaw = fs.readFileSync(lessonAbsPath, 'utf8');
+      const rootSummary = extractRootInvariantsSummary(lessonRaw, 1200);
+      if (rootSummary) {
+        parts.push('ROOT_INVARIANTS:');
+        parts.push(rootSummary);
+      }
+    } catch {
+      // Non-throwing fallback if lesson file cannot be read
+    }
+  }
+  parts.push('[/DOMAIN_INVARIANTS_CONTRACT]');
+  return parts.join('\n');
+}
+
+/**
+ * @purpose Checks whether dispatching another user-facing implementation job violates the mechanical §0 Recurrence Tripwire (3rd consecutive unreviewed patch on same domain/workspace within 3 hours).
+ * @invariant Triggers only on userFacing implementation jobs when the 2 most recent matching jobs in the last 3h are both implementation jobs with zero intervening critic/reviewer jobs and either a prior non-COMPLETED/non-PASS outcome or >= 2 recurring defect-class fix signals.
+ */
+export function checkRecurrenceTripwire({
+  stateDir,
+  domainId,
+  workspaceDir,
+  workerId,
+  stageId = null,
+  intent = '',
+  prompt = '',
+  nowMs = Date.now(),
+  overrideTripwire = null,
+  dryRun = false,
+} = {}) {
+  const isUserFacing = Boolean(DOMAIN_REGISTRY[domainId]?.userFacing === true);
+  if (!stateDir || !isUserFacing || !isImplementationJob({ workerId, stageId })) {
+    return { triggered: false, overridden: false, warning: null };
+  }
+
+  const targetWs = normalizeFsPath(workspaceDir);
+  if (!targetWs) {
+    return { triggered: false, overridden: false, warning: null };
+  }
+
+  const ledgerJobs = listJobs({ stateDir, limit: 200 });
+  const cutoffMs = nowMs - RECURRENCE_WINDOW_MS;
+  const jobsDir = path.join(stateDir, 'jobs');
+
+  const loadFullJob = (entry) => {
+    if (!entry?.jobId) return entry;
+    const jobPath = path.join(jobsDir, `${entry.jobId}.json`);
+    if (fs.existsSync(jobPath)) {
+      try {
+        return { ...entry, ...JSON.parse(fs.readFileSync(jobPath, 'utf8')) };
+      } catch {
+        return entry;
+      }
+    }
+    return entry;
+  };
+
+  const matching = [];
+  for (const entry of ledgerJobs) {
+    if (!entry || entry.status === 'DRY_RUN') continue;
+    if (entry.domainId !== domainId) continue;
+    const ts = Date.parse(entry.startedAt || entry.completedAt || '');
+    if (!Number.isFinite(ts) || ts < cutoffMs || ts > nowMs + 60_000) continue;
+
+    let entryWs = entry.workspaceDir ? normalizeFsPath(entry.workspaceDir) : '';
+    let enriched = entry;
+    if (!entryWs) {
+      enriched = loadFullJob(entry);
+      entryWs = enriched.workspaceDir ? normalizeFsPath(enriched.workspaceDir) : '';
+    }
+    if (entryWs !== targetWs) continue;
+    matching.push({ ...enriched, _ts: ts });
+  }
+
+  matching.sort((a, b) => b._ts - a._ts);
+
+  // Walk newest-first: break (reset) on a COMPLETED independent verifier/critic job or an
+  // implementation job that already passed with independent verification / operator approval;
+  // ignore non-verifier, non-implementer helper jobs (e.g., *-researcher, flash-scanner, retrospect).
+  const unreviewedImplJobs = [];
+  for (const job of matching) {
+    if (job.status === 'COMPLETED' && INDEPENDENT_VERIFIER_WORKERS.has(job.workerId)) {
+      break;
+    }
+    if (!isImplementationJob(job)) {
+      continue;
+    }
+    const hydrated = typeof job.prompt === 'string' ? job : loadFullJob(job);
+    const isVerifiedPass =
+      hydrated.verdict === 'PASS' &&
+      (Boolean(hydrated.verifiedByJobId) || hydrated.verdictSource === 'OPERATOR');
+    if (isVerifiedPass) {
+      break;
+    }
+    unreviewedImplJobs.push(hydrated);
+    if (unreviewedImplJobs.length >= 2) {
+      break;
+    }
+  }
+
+  if (unreviewedImplJobs.length < 2) {
+    return { triggered: false, overridden: false, warning: null };
+  }
+
+  const recentTwo = unreviewedImplJobs.slice(0, 2);
+
+  const hasNonPassOrFailure = recentTwo.some(
+    (j) =>
+      (j.status !== 'COMPLETED' && j.status !== 'RUNNING') ||
+      ['FAIL', 'PARTIAL', 'BOUNCED'].includes(j.verdict)
+  );
+
+  const fullRecentTwo = recentTwo;
+  const corpusItems = [
+    `${intent || ''} ${prompt || ''}`,
+    `${fullRecentTwo[0]?.intent || ''} ${fullRecentTwo[0]?.prompt || ''}`,
+    `${fullRecentTwo[1]?.intent || ''} ${fullRecentTwo[1]?.prompt || ''}`,
+  ];
+  const recurringFixCount = corpusItems.filter(
+    (text) => DEFECT_CLASS_KEYWORD_RE.test(text) && FIX_INTENT_KEYWORD_RE.test(text)
+  ).length;
+
+  if (!hasNonPassOrFailure && recurringFixCount < 2) {
+    return { triggered: false, overridden: false, warning: null };
+  }
+
+  const priorIds = recentTwo.map((j) => j.jobId).join(', ');
+  const message =
+    `[RECURRENCE_TRIPWIRE] Halting 3rd consecutive unreviewed patch on ${domainId} (${workspaceDir}). ` +
+    `Recent unreviewed implementation jobs: [${priorIds}]. ` +
+    `Dispatch an independent critic/reviewer (gameplay-critic, visual-critic, outcome-reviewer, or app-verifier) first ` +
+    `or pass --override-tripwire "<operator-approved reason>".`;
+
+  const trimmedOverride =
+    typeof overrideTripwire === 'string' && overrideTripwire.trim() ? overrideTripwire.trim() : null;
+  if (trimmedOverride) {
+    return {
+      triggered: true,
+      overridden: true,
+      warning: message,
+      overrideReason: trimmedOverride,
+    };
+  }
+
+  if (!dryRun) {
+    throw new Error(message);
+  }
+
+  return {
+    triggered: true,
+    overridden: false,
+    warning: message,
+  };
+}
 
 /**
  * @purpose Emit a non-throwing observational worker report in .state/reports/<workerId>/ for job failures, cooldown fallbacks, or non-passing verdicts.
@@ -55,6 +384,10 @@ function emitJobReport({ stateDir, workerId, domainId, modelUsed, summary, jobId
   }
 }
 
+/**
+ * @purpose Updates .state/jobs-ledger.json atomically with a compact summary of a job's current state, telemetry, workspaceDir, and verdict metadata.
+ * @sideEffects Atomically writes .state/jobs-ledger.json capped at 500 newest entries.
+ */
 function updateJobsLedger(stateDir, job) {
   if (!stateDir) return;
   fs.mkdirSync(stateDir, { recursive: true });
@@ -74,6 +407,7 @@ function updateJobsLedger(stateDir, job) {
     workerId: job.workerId,
     ticketId: job.ticketId || null,
     domainId: job.domainId || 'OS',
+    workspaceDir: job.workspaceDir || null,
     stageId: job.stageId || null,
     decisionIds: Array.isArray(job.decisionIds) ? job.decisionIds : [],
     intent: job.intent || '',
@@ -91,6 +425,8 @@ function updateJobsLedger(stateDir, job) {
     toolCallCount: job.toolCallCount || 0,
     errorCount: job.errorCount || 0,
     verdict: job.verdict || null,
+    verifiedByJobId: job.verifiedByJobId || null,
+    verdictSource: job.verdictSource || null,
   };
   const idx = ledger.jobs.findIndex((j) => j.jobId === job.jobId);
   if (idx >= 0) ledger.jobs[idx] = { ...ledger.jobs[idx], ...summary };
@@ -101,28 +437,11 @@ function updateJobsLedger(stateDir, job) {
   }
 
   ledger.updatedAt = new Date().toISOString();
-  const tmpPath = `${ledgerPath}.tmp.${Date.now()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(ledger, null, 2), 'utf8');
-  fs.renameSync(tmpPath, ledgerPath);
+  writeJsonAtomically(ledgerPath, ledger);
 }
 
 /**
- * @purpose Mines an Antigravity conversation transcript JSONL log to extract tool invocation counts, tool breakdowns, step error counts, and error snippets.
- * @primitive Telemetry
- * @invariant Returns safe zero-count telemetry without throwing if transcript file or directory does not exist or is malformed.
- * @sideEffects Reads filesystem at <appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl.
- * @whyNot Chose direct JSONL streaming over agy CLI status polling because transcript JSONL provides raw, deterministic tool call names, individual step timings, and exact execution error strings.
- *
- * @param {string} conversationId - The Antigravity conversation UUID.
- * @param {object} [options]
- * @param {string} [options.appDataDir] - Root Antigravity app data directory (defaults to ~/.gemini/antigravity).
- * @param {string} [options.brainDir] - Explicit brain directory override if specified.
- * @returns {{
- *   toolCallCount: number,
- *   toolBreakdown: Record<string, number>,
- *   errorCount: number,
- *   stepErrors: Array<{ stepIndex: number, toolName: string, snippet: string }>
- * }}
+ * @purpose Resolves the filesystem path to an Antigravity conversation's transcript.jsonl across appDataDir, CLI brain, and Desktop brain roots.
  */
 function resolveTranscriptPath(conversationId, { appDataDir, brainDir } = {}) {
   if (!conversationId || typeof conversationId !== 'string') return null;
@@ -148,6 +467,139 @@ function resolveTranscriptPath(conversationId, { appDataDir, brainDir } = {}) {
   return path.join(rootDir, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
 }
 
+/**
+ * @purpose Resolves the headless CLI brain directory roots to scan for live transcripts (strictly ~/.gemini/antigravity-cli/brain by default so Desktop sous sessions are excluded).
+ */
+function resolveHeadlessBrainRoots({ appDataDir = null, brainDirs = null } = {}) {
+  if (Array.isArray(brainDirs) && brainDirs.length > 0) {
+    return brainDirs;
+  }
+  if (appDataDir) {
+    return [path.join(appDataDir, 'brain')];
+  }
+  return [path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain')];
+}
+
+/**
+ * @purpose Snapshots existing conversation directory names inside resolved headless brain roots before spawn so heartbeats and timeout salvage only bind to newly created conversations.
+ */
+function snapshotExistingConversationIds({ appDataDir = null, brainDirs = null } = {}) {
+  const existing = new Set();
+  const roots = resolveHeadlessBrainRoots({ appDataDir, brainDirs });
+  for (const root of roots) {
+    if (!root || !fs.existsSync(root)) continue;
+    try {
+      const entries = fs.readdirSync(root, { withFileTypes: true });
+      for (const ent of entries) {
+        if (ent.isDirectory()) {
+          existing.add(ent.name);
+        }
+      }
+    } catch {
+      // Non-throwing snapshot
+    }
+  }
+  return existing;
+}
+
+/**
+ * @purpose Scans headless Antigravity CLI brain directories for a live or recently modified transcript.jsonl created/updated since startedAtMs to power live heartbeats and TIMED_OUT partial-transcript salvage.
+ * @invariant Non-throwing safe scan; defaults strictly to ~/.gemini/antigravity-cli/brain (never scans Desktop brain unless explicitly passed), prefers conversationIdHint when provided, and skips excludeConversationIds when scanning for a new conversation.
+ */
+export function discoverRecentTranscript({
+  startedAtMs,
+  appDataDir = null,
+  brainDirs = null,
+  conversationIdHint = null,
+  excludeConversationIds = null,
+} = {}) {
+  const roots = resolveHeadlessBrainRoots({ appDataDir, brainDirs });
+  const excludedSet =
+    excludeConversationIds instanceof Set
+      ? excludeConversationIds
+      : Array.isArray(excludeConversationIds)
+        ? new Set(excludeConversationIds)
+        : null;
+
+  let best = null;
+  const minMtimeMs = Number.isFinite(startedAtMs) ? startedAtMs - 2000 : 0;
+
+  for (const root of roots) {
+    if (!root || !fs.existsSync(root)) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(root, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory()) continue;
+      const convId = ent.name;
+      if (conversationIdHint && convId !== conversationIdHint) continue;
+      if (!conversationIdHint && excludedSet && excludedSet.has(convId)) continue;
+      const transcriptPath = path.join(root, convId, '.system_generated', 'logs', 'transcript.jsonl');
+      if (!fs.existsSync(transcriptPath)) continue;
+      try {
+        const stat = fs.statSync(transcriptPath);
+        if (!conversationIdHint && stat.mtimeMs < minMtimeMs) continue;
+        if (!best || stat.mtimeMs > best.mtimeMs) {
+          best = {
+            conversationId: convId,
+            transcriptPath,
+            brainDir: path.join(root, convId),
+            mtimeMs: stat.mtimeMs,
+          };
+        }
+      } catch {
+        // ignore stat errors
+      }
+    }
+  }
+
+  if (!best) return null;
+
+  let liveStepCount = 0;
+  let latestTokens = null;
+  try {
+    const lines = fs
+      .readFileSync(best.transcriptPath, 'utf8')
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0);
+    liveStepCount = lines.length;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const parsed = JSON.parse(lines[i]);
+        const usage = parsed?.usage && typeof parsed.usage === 'object' ? parsed.usage : parsed;
+        if (
+          typeof usage?.total_tokens === 'number' ||
+          typeof usage?.input_tokens === 'number'
+        ) {
+          latestTokens = {
+            input_tokens: usage.input_tokens || 0,
+            output_tokens: usage.output_tokens || 0,
+            cache_read_tokens: usage.cache_read_tokens || 0,
+            total_tokens: usage.total_tokens ?? (usage.input_tokens || 0) + (usage.output_tokens || 0),
+          };
+          break;
+        }
+      } catch {
+        // ignore malformed trailing line
+      }
+    }
+  } catch {
+    // non-throwing read
+  }
+
+  return {
+    ...best,
+    liveStepCount,
+    latestTokens,
+  };
+}
+
+/**
+ * @purpose Extracts initial uncached and latest context token counts from a conversation transcript.
+ */
 function extractTranscriptContextMetrics(conversationId, { appDataDir, brainDir } = {}) {
   const metrics = { step1UncachedTokens: null, lastContextTokens: null };
   const transcriptPath = resolveTranscriptPath(conversationId, { appDataDir, brainDir });
@@ -178,6 +630,13 @@ function extractTranscriptContextMetrics(conversationId, { appDataDir, brainDir 
   return metrics;
 }
 
+/**
+ * @purpose Mines an Antigravity conversation transcript JSONL log to extract tool invocation counts, tool breakdowns, step error counts, and error snippets.
+ * @primitive Telemetry
+ * @invariant Returns safe zero-count telemetry without throwing if transcript file or directory does not exist or is malformed.
+ * @sideEffects Reads filesystem at <appDataDir>/brain/<conversationId>/.system_generated/logs/transcript.jsonl.
+ * @whyNot Chose direct JSONL streaming over agy CLI status polling because transcript JSONL provides raw, deterministic tool call names, individual step timings, and exact execution error strings.
+ */
 export function mineConversationTranscript(conversationId, { appDataDir, brainDir } = {}) {
   const result = { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
   if (!conversationId || typeof conversationId !== 'string') return result;
@@ -216,12 +675,22 @@ export function mineConversationTranscript(conversationId, { appDataDir, brainDi
         }
       }
 
-      const isError = step.status === 'ERROR' || step.type === 'ERROR' || Boolean(step.error) ||
-        (step.type === 'TOOL_RESULT' && /exit code [1-9]|error|failed/i.test(String(step.content || step.error || '')));
+      const isError =
+        step.status === 'ERROR' ||
+        step.type === 'ERROR' ||
+        Boolean(step.error) ||
+        (step.type === 'TOOL_RESULT' &&
+          /exit code [1-9]|error|failed/i.test(String(step.content || step.error || '')));
 
       if (isError) {
         result.errorCount++;
-        const snippet = String(step.error ? (typeof step.error === 'string' ? step.error : JSON.stringify(step.error)) : (step.content || step.message || step.result || 'Unknown error')).slice(0, 500);
+        const snippet = String(
+          step.error
+            ? typeof step.error === 'string'
+              ? step.error
+              : JSON.stringify(step.error)
+            : step.content || step.message || step.result || 'Unknown error'
+        ).slice(0, 500);
         const toolName = step.tool_name || step.name || (step.tool && step.tool.name) || 'unknown';
         result.stepErrors.push({
           stepIndex: typeof step.step_index === 'number' ? step.step_index : idx,
@@ -237,29 +706,9 @@ export function mineConversationTranscript(conversationId, { appDataDir, brainDi
 }
 
 /**
- * @purpose Dispatches a headless worker job via agy CLI using live resolved model candidates, captures output telemetry, executes automatic quota fallback loops on 429 exhaustion, mines conversation traces, and persists the job record.
- * @primitive Job
- * @invariant A job manifest is written with status 'RUNNING' prior to process spawning, and is updated to 'COMPLETED' or 'FAILED' atomically upon conclusion.
- * @sideEffects Spawns external CLI process (agy.exe), mutates .state/jobs/<jobId>.json, appends to .state/jobs-ledger.json, records model cooldowns on 429, and emits observational worker reports on fallback or error.
- * @whyNot Implemented in-process agy subprocess dispatch rather than subagent delegation because agy CLI with --output-format json guarantees exact token counts, duration metrics, and isolated process exit codes uncoupled from parent turn limits.
- *
- * @param {object} params
- * @param {string} params.workerId - The target worker ID from WORKER_REGISTRY.
- * @param {string} params.prompt - Instructions to pass to the worker.
- * @param {string} [params.ticketId] - Optional Linear ticket identifier (e.g. 'AGE-27').
- * @param {string} [params.domainId='OS'] - Domain key ('OS', 'EXP', 'GAME', 'JOB', 'BIZ').
- * @param {string} [params.stageId] - Funnel stage identifier ('STAGE_1_CONTEXT', etc.).
- * @param {string} [params.workspaceDir] - Working directory path passed to --add-dir.
- * @param {string} [params.repoRoot=process.cwd()] - Root of personal-os repository.
- * @param {string} [params.stateDir] - State directory for job manifests.
- * @param {string} [params.appDataDir] - Antigravity application data root.
- * @param {number} [params.timeoutMs=7200000] - Process execution timeout in milliseconds (default 2 hours).
- * @param {boolean} [params.dryRun=false] - If true, simulates dispatch without spawning agy.
- * @param {Function} [params.spawnFn] - Injected spawn function for deterministic unit testing.
- * @param {Function} [params.execFn] - Injected exec function for model discovery.
- * @returns {object} Completed or dry-run job manifest.
+ * @purpose Validates dispatch inputs, resolves model plan, verifies operator decisions, builds [DOMAIN_INVARIANTS_CONTRACT], evaluates Recurrence Tripwire, and creates the initial job manifest context.
  */
-export function dispatchWorkerJob({
+function prepareDispatchContext({
   workerId,
   prompt,
   intent = '',
@@ -269,6 +718,7 @@ export function dispatchWorkerJob({
   effort = null,
   resume = null,
   forceResume = false,
+  overrideTripwire = null,
   nowFn = Date.now,
   ticketId = null,
   domainId = null,
@@ -278,12 +728,8 @@ export function dispatchWorkerJob({
   workspaceDir = process.cwd(),
   repoRoot = process.cwd(),
   stateDir = path.join(repoRoot, '.state'),
-  appDataDir = null,
   claims = [],
-  timeoutMs = 7200000,
   dryRun = false,
-  spawnFn = null,
-  execFn = null,
 } = {}) {
   const workerRegistry = getMergedWorkerRegistry(stateDir);
   const workerDef = workerRegistry[workerId];
@@ -325,8 +771,7 @@ export function dispatchWorkerJob({
     forceResume,
     nowMs,
   });
-  const candidateSlugs = plan.candidateSlugs;
-  const requestedSlug = plan.requestedSlug;
+
   const jobId = `job-${nowMs}-${workerId}-${crypto.randomBytes(3).toString('hex')}`;
   const effectiveStageId = stageId || workerDef.stageId || null;
   const resolvedDomainId =
@@ -334,7 +779,9 @@ export function dispatchWorkerJob({
 
   const rawDecisionInput = Array.isArray(decisionIds)
     ? decisionIds
-    : (typeof decisionIds === 'string' ? decisionIds.split(',') : []);
+    : typeof decisionIds === 'string'
+      ? decisionIds.split(',')
+      : [];
   if (decisionId) {
     if (Array.isArray(decisionId)) rawDecisionInput.push(...decisionId);
     else if (typeof decisionId === 'string') rawDecisionInput.push(...decisionId.split(','));
@@ -351,6 +798,34 @@ export function dispatchWorkerJob({
   const decisionContractBlock =
     verifiedDecisionRecords.length > 0 ? formatOperatorDecisionContract(verifiedDecisionRecords) : '';
 
+  const domainContractBlock = buildDomainInvariantsContract({
+    domainId: resolvedDomainId,
+    workspaceDir,
+    repoRoot,
+    stateDir,
+  });
+
+  const tripwireResult = checkRecurrenceTripwire({
+    stateDir,
+    domainId: resolvedDomainId,
+    workspaceDir,
+    workerId,
+    stageId: effectiveStageId,
+    intent: plan.intent,
+    prompt,
+    nowMs,
+    overrideTripwire,
+    dryRun,
+  });
+
+  const hygieneBlock =
+    '[EXECUTION HYGIENE: For fast shell commands like git status, git diff, npm test, or npm run check-all, always pass WaitMsBeforeAsync: 10000 so commands complete synchronously instead of lingering as background tasks.]';
+  const promptBlocks = [prompt];
+  if (domainContractBlock) promptBlocks.push(domainContractBlock);
+  if (decisionContractBlock) promptBlocks.push(decisionContractBlock);
+  promptBlocks.push(hygieneBlock);
+  const effectivePrompt = promptBlocks.join('\n\n');
+
   const baseJob = {
     jobId,
     workerId,
@@ -360,16 +835,17 @@ export function dispatchWorkerJob({
     resumedFrom: plan.resumedFrom,
     resumedConversationId: plan.resumedConversationId,
     staleResumeWarning: plan.staleResumeWarning || null,
+    tripwireOverride: tripwireResult.overrideReason || null,
     ticketId,
     domainId: resolvedDomainId,
     stageId: effectiveStageId,
     decisionIds: normalizedDecisionIds,
     workspaceDir,
     requestedEffort: plan.requestedEffort,
-    requestedSlug,
-    executedSlug: requestedSlug,
+    requestedSlug: plan.requestedSlug,
+    executedSlug: plan.requestedSlug,
     fallbackTriggered: false,
-    fallbackChainTried: [requestedSlug],
+    fallbackChainTried: [plan.requestedSlug],
     startedAt: new Date(nowMs).toISOString(),
     completedAt: null,
     wallTimeMs: 0,
@@ -384,117 +860,61 @@ export function dispatchWorkerJob({
     toolBreakdown: {},
     errorCount: 0,
     stepErrors: [],
-    claims: Array.isArray(claims) ? claims : (claims ? [claims] : []),
+    claims: Array.isArray(claims) ? claims : claims ? [claims] : [],
     verdict: null,
     notes: '',
   };
 
-  if (plan.staleResumeWarning && !dryRun) {
-    console.warn(`[STALE RESUME] ${plan.staleResumeWarning}`);
-  }
+  return {
+    nowMs,
+    modelConfig,
+    plan,
+    jobId,
+    resolvedDomainId,
+    decisionContractBlock,
+    domainContractBlock,
+    tripwireResult,
+    effectivePrompt,
+    baseJob,
+  };
+}
 
-  if (dryRun) {
-    return {
-      ...baseJob,
-      status: 'DRY_RUN',
-      decisionContract: decisionContractBlock || null,
-      completedAt: new Date(nowFn()).toISOString(),
-      response: '[DRY RUN] Worker execution simulated',
-      notes: 'Dry run execution',
-    };
-  }
-
+/**
+ * @purpose Finalizes a completed, timed-out, or failed job manifest, salvaging partial transcript telemetry on TIMED_OUT and persisting atomically to .state/jobs/ and .state/jobs-ledger.json.
+ */
+function finalizeJobExecution({
+  ctx,
+  stateDir,
+  appDataDir,
+  brainDirs = null,
+  timeoutMs,
+  nowFn = Date.now,
+  fallbackChainTried,
+  fallbackTriggered,
+  executedCandidate,
+  agyRawOutput,
+  lastError,
+  timedOut = false,
+  heartbeatState = null,
+  excludeConversationIds = null,
+}) {
+  const { baseJob, plan, jobId, resolvedDomainId, nowMs } = ctx;
+  const workerId = baseJob.workerId;
   const jobsDir = path.join(stateDir, 'jobs');
-  fs.mkdirSync(jobsDir, { recursive: true });
-  const runningJob = { ...baseJob, status: 'RUNNING' };
-  fs.writeFileSync(path.join(jobsDir, `${jobId}.json`), JSON.stringify(runningJob, null, 2), 'utf8');
-  updateJobsLedger(stateDir, runningJob);
-
-  const fallbackChainTried = [];
-  let fallbackTriggered = false;
-  let executedCandidate = null;
-  let agyRawOutput = null;
-  let lastError = null;
-
-  for (const candidate of candidateSlugs) {
-    const cooldownInfo = isModelInCooldown(candidate.baseSlug, modelConfig.cooldownLedger);
-    if (cooldownInfo?.inCooldown && candidateSlugs.length > 1 && fallbackChainTried.length === 0) {
-      continue;
-    }
-    fallbackChainTried.push(candidate.slug);
-    if (fallbackChainTried.length > 1) fallbackTriggered = true;
-
-    try {
-      const hygieneBlock = '[EXECUTION HYGIENE: For fast shell commands like git status, git diff, npm test, or npm run check-all, always pass WaitMsBeforeAsync: 10000 so commands complete synchronously instead of lingering as background tasks.]';
-      const effectivePrompt = decisionContractBlock
-        ? `${prompt}\n\n${decisionContractBlock}\n\n${hygieneBlock}`
-        : `${prompt}\n\n${hygieneBlock}`;
-      const args = [
-        '--agent', workerId,
-        ...(plan.resumedConversationId ? ['--conversation', plan.resumedConversationId] : []),
-        '--prompt', effectivePrompt,
-        '--model', candidate.baseSlug,
-        '--effort', candidate.effort,
-        '--add-dir', workspaceDir,
-        '--output-format', 'json',
-        '--dangerously-skip-permissions',
-      ];
-      const spawnEnv = { ...process.env, MISE_HEADLESS_WORKER: '1' };
-      const result = spawnFn
-        ? spawnFn('agy.exe', args, { cwd: workspaceDir, timeout: timeoutMs, env: spawnEnv })
-        : spawnSync(process.platform === 'win32' ? 'agy.exe' : 'agy', args, {
-            cwd: workspaceDir,
-            timeout: timeoutMs,
-            encoding: 'utf8',
-            env: spawnEnv,
-          });
-
-      const stdoutText = (result && typeof result.stdout === 'string') ? result.stdout : (typeof result === 'string' ? result : '');
-      const stderrText = (result && typeof result.stderr === 'string') ? result.stderr : '';
-      const hasProcessError = Boolean(result?.error || result?.signal);
-      const exitCode = typeof result?.status === 'number' ? result.status : (result?.status === 'ERROR' || hasProcessError ? 1 : 0);
-
-      const errText = `${stderrText} ${result?.error?.message || ''} ${result?.signal ? `Process terminated by signal ${result.signal}` : ''} ${exitCode !== 0 ? stdoutText : ''}`;
-      const quotaTelemetry = extractQuotaFailureTelemetry(errText);
-
-      if (quotaTelemetry.isQuota || exitCode === 429) {
-        recordModelCooldown({
-          stateDir,
-          baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
-          duration: quotaTelemetry.retryAfterMs ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s` : '5h',
-          reason: quotaTelemetry.reason || 'Quota exhaustion',
-        });
-        continue;
-      }
-
-      if (exitCode !== 0 && !result?.conversation_id && result?.status !== 'SUCCESS') {
-        lastError = new Error(stderrText || stdoutText || `Process exited with code ${exitCode}`);
-        break;
-      }
-
-      executedCandidate = candidate;
-      agyRawOutput = result;
-      break;
-    } catch (err) {
-      const quotaTelemetry = extractQuotaFailureTelemetry(`${err.message} ${err.stderr || ''}`);
-      if (quotaTelemetry.isQuota) {
-        recordModelCooldown({
-          stateDir,
-          baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
-          duration: quotaTelemetry.retryAfterMs ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s` : '5h',
-          reason: quotaTelemetry.reason || 'Quota exhaustion',
-        });
-        continue;
-      }
-      lastError = err;
-      break;
-    }
-  }
-
   const completedAtMs = Number(nowFn());
   const completedAt = new Date(completedAtMs).toISOString();
   const isResumed = Boolean(plan.resumedConversationId);
   let wallTime = Math.max(0, completedAtMs - new Date(baseJob.startedAt).getTime());
+
+  const heartbeatFields = heartbeatState
+    ? {
+        lastHeartbeatAt: heartbeatState.lastHeartbeatAt || null,
+        heartbeatCount: heartbeatState.heartbeatCount || 0,
+        liveStepCount: heartbeatState.liveStepCount || 0,
+        liveConversationId: heartbeatState.liveConversationId || null,
+      }
+    : {};
+
   let finalJob;
 
   if (executedCandidate && agyRawOutput) {
@@ -502,13 +922,26 @@ export function dispatchWorkerJob({
     if (typeof agyRawOutput === 'object' && agyRawOutput !== null) {
       if (agyRawOutput.conversation_id || agyRawOutput.usage) parsed = agyRawOutput;
       else if (typeof agyRawOutput.stdout === 'string' && agyRawOutput.stdout.trim().startsWith('{')) {
-        try { parsed = JSON.parse(agyRawOutput.stdout); } catch { /* ignore */ }
+        try {
+          parsed = JSON.parse(agyRawOutput.stdout);
+        } catch {
+          /* ignore */
+        }
       }
     } else if (typeof agyRawOutput === 'string' && agyRawOutput.trim().startsWith('{')) {
-      try { parsed = JSON.parse(agyRawOutput); } catch { /* ignore */ }
+      try {
+        parsed = JSON.parse(agyRawOutput);
+      } catch {
+        /* ignore */
+      }
     }
 
-    const conversationId = parsed.conversation_id || parsed.conversationId || plan.resumedConversationId || null;
+    const conversationId =
+      parsed.conversation_id ||
+      parsed.conversationId ||
+      plan.resumedConversationId ||
+      heartbeatState?.liveConversationId ||
+      null;
     if (!isResumed && typeof parsed.duration_seconds === 'number') {
       wallTime = Math.round(parsed.duration_seconds * 1000);
     }
@@ -522,9 +955,10 @@ export function dispatchWorkerJob({
       total_tokens: rawTotalTokens,
     };
 
-    const parentCum = isResumed && plan.parentJob
-      ? (plan.parentJob.cumulativeTokens || plan.parentJob.tokens || null)
-      : null;
+    const parentCum =
+      isResumed && plan.parentJob
+        ? plan.parentJob.cumulativeTokens || plan.parentJob.tokens || null
+        : null;
 
     let deltaTokens;
     let cumulativeTokens;
@@ -555,7 +989,8 @@ export function dispatchWorkerJob({
     }
 
     const cacheDenom = deltaTokens.input_tokens + deltaTokens.cache_read_tokens;
-    const cacheHitRatio = cacheDenom > 0 ? Number((deltaTokens.cache_read_tokens / cacheDenom).toFixed(4)) : 0;
+    const cacheHitRatio =
+      cacheDenom > 0 ? Number((deltaTokens.cache_read_tokens / cacheDenom).toFixed(4)) : 0;
 
     const transcript = conversationId
       ? mineConversationTranscript(conversationId, { appDataDir })
@@ -564,15 +999,18 @@ export function dispatchWorkerJob({
       ? extractTranscriptContextMetrics(conversationId, { appDataDir })
       : { step1UncachedTokens: null, lastContextTokens: null };
 
-    const parentToolCalls = isResumed && plan.parentJob
-      ? (plan.parentJob.cumulativeToolCallCount ?? plan.parentJob.toolCallCount ?? 0)
-      : 0;
-    const deltaToolCalls = isResumed && transcript.toolCallCount >= parentToolCalls
-      ? transcript.toolCallCount - parentToolCalls
-      : transcript.toolCallCount;
+    const parentToolCalls =
+      isResumed && plan.parentJob
+        ? plan.parentJob.cumulativeToolCallCount ?? plan.parentJob.toolCallCount ?? 0
+        : 0;
+    const deltaToolCalls =
+      isResumed && transcript.toolCallCount >= parentToolCalls
+        ? transcript.toolCallCount - parentToolCalls
+        : transcript.toolCallCount;
 
     finalJob = {
       ...baseJob,
+      ...heartbeatFields,
       status: 'COMPLETED',
       executedSlug: executedCandidate.slug,
       fallbackTriggered,
@@ -584,10 +1022,15 @@ export function dispatchWorkerJob({
       deltaTokens,
       cumulativeTokens,
       cacheHitRatio,
-      step1UncachedTokens: ctxMetrics.step1UncachedTokens ?? (isResumed ? null : deltaTokens.input_tokens),
-      lastContextTokens: ctxMetrics.lastContextTokens ?? (deltaTokens.input_tokens + deltaTokens.cache_read_tokens),
+      step1UncachedTokens:
+        ctxMetrics.step1UncachedTokens ?? (isResumed ? null : deltaTokens.input_tokens),
+      lastContextTokens:
+        ctxMetrics.lastContextTokens ?? deltaTokens.input_tokens + deltaTokens.cache_read_tokens,
       conversationId,
-      response: parsed.response || parsed.output || (typeof agyRawOutput.stdout === 'string' ? agyRawOutput.stdout : ''),
+      response:
+        parsed.response ||
+        parsed.output ||
+        (typeof agyRawOutput.stdout === 'string' ? agyRawOutput.stdout : ''),
       toolCallCount: deltaToolCalls,
       cumulativeToolCallCount: transcript.toolCallCount,
       toolBreakdown: transcript.toolBreakdown,
@@ -605,11 +1048,56 @@ export function dispatchWorkerJob({
         jobId,
       });
     }
+  } else if (timedOut) {
+    const discovered = discoverRecentTranscript({
+      startedAtMs: nowMs,
+      appDataDir,
+      brainDirs,
+      conversationIdHint: heartbeatState?.liveConversationId || plan.resumedConversationId || null,
+      excludeConversationIds,
+    });
+    const salvagedConvId =
+      discovered?.conversationId ||
+      heartbeatState?.liveConversationId ||
+      plan.resumedConversationId ||
+      null;
+    const salvagedTranscript = salvagedConvId
+      ? mineConversationTranscript(salvagedConvId, {
+          appDataDir,
+          brainDir: discovered?.brainDir,
+        })
+      : { toolCallCount: 0, toolBreakdown: {}, errorCount: 0, stepErrors: [] };
+
+    finalJob = {
+      ...baseJob,
+      ...heartbeatFields,
+      status: 'TIMED_OUT',
+      executedSlug: fallbackChainTried[fallbackChainTried.length - 1] || baseJob.requestedSlug,
+      fallbackTriggered,
+      fallbackChainTried,
+      completedAt,
+      wallTimeMs: wallTime,
+      conversationId: salvagedConvId,
+      toolCallCount: salvagedTranscript.toolCallCount,
+      toolBreakdown: salvagedTranscript.toolBreakdown,
+      errorCount: salvagedTranscript.errorCount,
+      stepErrors: salvagedTranscript.stepErrors,
+      notes: `Timed out after ${timeoutMs}ms (salvaged ${salvagedTranscript.toolCallCount} tool calls) — split scope or pass --timeout <ms>`,
+    };
+    emitJobReport({
+      stateDir,
+      workerId,
+      domainId: resolvedDomainId,
+      modelUsed: finalJob.executedSlug,
+      summary: `Job timed out for worker ${workerId}: ${finalJob.notes}`,
+      jobId,
+    });
   } else {
     finalJob = {
       ...baseJob,
+      ...heartbeatFields,
       status: 'FAILED',
-      executedSlug: fallbackChainTried[fallbackChainTried.length - 1] || requestedSlug,
+      executedSlug: fallbackChainTried[fallbackChainTried.length - 1] || baseJob.requestedSlug,
       fallbackTriggered,
       fallbackChainTried,
       completedAt,
@@ -626,27 +1114,575 @@ export function dispatchWorkerJob({
     });
   }
 
-  fs.writeFileSync(path.join(jobsDir, `${jobId}.json`), JSON.stringify(finalJob, null, 2), 'utf8');
+  writeJsonAtomically(path.join(jobsDir, `${jobId}.json`), finalJob);
   updateJobsLedger(stateDir, finalJob);
   return finalJob;
 }
 
 /**
- * @purpose Updates a recorded job with a post-execution verdict (PASS, FAIL, PARTIAL, BOUNCED), optional verification claims, and review notes, automatically emitting an observational worker report if non-passing.
- * @primitive Verdict
- * @invariant Verdict must be one of 'PASS', 'FAIL', 'PARTIAL', 'BOUNCED'. Job must exist in stateDir.
- * @sideEffects Updates .state/jobs/<jobId>.json and .state/jobs-ledger.json; emits an observational report (proposals: []) via writeWorkerReport if verdict !== 'PASS'.
- * @whyNot Separating post-job verdicts from raw execution completion ensures that reviewing agents (outcome-reviewer, app-verifier) or operators can stamp quality gates independently of whether the LLM process completed without crashing.
- *
- * @param {object} options
- * @param {string} options.stateDir - State directory.
- * @param {string} options.jobId - Target job ID.
- * @param {'PASS'|'FAIL'|'PARTIAL'|'BOUNCED'} options.verdict - Verdict string.
- * @param {string} [options.notes=''] - Explanatory notes.
- * @param {string|string[]} [options.claims=[]] - Verified claims.
- * @returns {object} Updated job manifest.
+ * @purpose Dispatches a headless worker job synchronously (used by dry-run and deterministic unit tests with injected spawnFn), enforcing domain-invariants injection, Recurrence Tripwire, effort clamping, quota fallback, and TIMED_OUT partial-transcript salvage.
+ * @primitive Job
+ * @invariant A job manifest is written with status 'RUNNING' prior to process spawning, and is updated to 'COMPLETED', 'TIMED_OUT', or 'FAILED' atomically upon conclusion.
+ * @sideEffects Spawns external CLI process (agy.exe), mutates .state/jobs/<jobId>.json, appends to .state/jobs-ledger.json, records model cooldowns on 429, and emits observational worker reports on fallback or error.
  */
-export function recordJobVerdict({ stateDir, jobId, verdict, notes = '', claims = [] }) {
+export function dispatchWorkerJob({
+  workerId,
+  prompt,
+  intent = '',
+  requireIntent = false,
+  slug = null,
+  model = null,
+  effort = null,
+  resume = null,
+  forceResume = false,
+  overrideTripwire = null,
+  nowFn = Date.now,
+  ticketId = null,
+  domainId = null,
+  stageId = null,
+  decisionIds = [],
+  decisionId = null,
+  workspaceDir = process.cwd(),
+  repoRoot = process.cwd(),
+  stateDir = path.join(repoRoot, '.state'),
+  appDataDir = null,
+  brainDirs = null,
+  claims = [],
+  timeoutMs = 7200000,
+  dryRun = false,
+  spawnFn = null,
+  execFn = null,
+} = {}) {
+  const ctx = prepareDispatchContext({
+    workerId,
+    prompt,
+    intent,
+    requireIntent,
+    slug,
+    model,
+    effort,
+    resume,
+    forceResume,
+    overrideTripwire,
+    nowFn,
+    ticketId,
+    domainId,
+    stageId,
+    decisionIds,
+    decisionId,
+    workspaceDir,
+    repoRoot,
+    stateDir,
+    claims,
+    dryRun,
+  });
+
+  if (ctx.plan.staleResumeWarning && !dryRun) {
+    console.warn(`[STALE RESUME] ${ctx.plan.staleResumeWarning}`);
+  }
+
+  if (dryRun) {
+    return {
+      ...ctx.baseJob,
+      status: 'DRY_RUN',
+      decisionContract: ctx.decisionContractBlock || null,
+      domainContract: ctx.domainContractBlock || null,
+      tripwireWarning: ctx.tripwireResult.warning || null,
+      candidateSlugs: ctx.plan.candidateSlugs,
+      completedAt: new Date(nowFn()).toISOString(),
+      response: '[DRY RUN] Worker execution simulated',
+      notes: 'Dry run execution',
+    };
+  }
+
+  const jobsDir = path.join(stateDir, 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const runningJob = { ...ctx.baseJob, status: 'RUNNING' };
+  writeJsonAtomically(path.join(jobsDir, `${ctx.jobId}.json`), runningJob);
+  updateJobsLedger(stateDir, runningJob);
+
+  const fallbackChainTried = [];
+  let fallbackTriggered = false;
+  let executedCandidate = null;
+  let agyRawOutput = null;
+  let lastError = null;
+  let timedOut = false;
+
+  for (const candidate of ctx.plan.candidateSlugs) {
+    const cooldownInfo = isModelInCooldown(candidate.baseSlug, ctx.modelConfig.cooldownLedger);
+    if (cooldownInfo?.inCooldown && ctx.plan.candidateSlugs.length > 1 && fallbackChainTried.length === 0) {
+      continue;
+    }
+    fallbackChainTried.push(candidate.slug);
+    if (fallbackChainTried.length > 1) fallbackTriggered = true;
+
+    try {
+      const args = buildAgyDispatchArgs({
+        workerId,
+        resumedConversationId: ctx.plan.resumedConversationId,
+        effectivePrompt: ctx.effectivePrompt,
+        candidate,
+        workspaceDir,
+      });
+      const spawnEnv = { ...process.env, MISE_HEADLESS_WORKER: '1' };
+      const attemptStartMs = Number(nowFn());
+      const result = spawnFn
+        ? spawnFn('agy.exe', args, { cwd: workspaceDir, timeout: timeoutMs, env: spawnEnv })
+        : spawnSync(process.platform === 'win32' ? 'agy.exe' : 'agy', args, {
+            cwd: workspaceDir,
+            timeout: timeoutMs,
+            encoding: 'utf8',
+            env: spawnEnv,
+          });
+
+      const attemptElapsedMs = Math.max(0, Number(nowFn()) - attemptStartMs);
+      const isTimeoutSignal =
+        result?.timedOut === true ||
+        result?.error?.code === 'ETIMEDOUT' ||
+        (result?.signal === 'SIGTERM' && attemptElapsedMs >= Math.max(0, timeoutMs - 5000));
+
+      if (isTimeoutSignal) {
+        timedOut = true;
+        lastError = new Error(`Timed out after ${timeoutMs}ms`);
+        break;
+      }
+
+      const stdoutText =
+        result && typeof result.stdout === 'string'
+          ? result.stdout
+          : typeof result === 'string'
+            ? result
+            : '';
+      const stderrText = result && typeof result.stderr === 'string' ? result.stderr : '';
+      const hasProcessError = Boolean(result?.error || result?.signal);
+      const exitCode =
+        typeof result?.status === 'number'
+          ? result.status
+          : result?.status === 'ERROR' || hasProcessError
+            ? 1
+            : 0;
+
+      const errText = `${stderrText} ${result?.error?.message || ''} ${result?.signal ? `Process terminated by signal ${result.signal}` : ''} ${exitCode !== 0 ? stdoutText : ''}`;
+      const quotaTelemetry = extractQuotaFailureTelemetry(errText);
+
+      if (quotaTelemetry.isQuota || exitCode === 429) {
+        recordModelCooldown({
+          stateDir,
+          baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
+          duration: quotaTelemetry.retryAfterMs
+            ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s`
+            : '5h',
+          reason: quotaTelemetry.reason || 'Quota exhaustion',
+        });
+        continue;
+      }
+
+      if (exitCode !== 0 && !result?.conversation_id && result?.status !== 'SUCCESS') {
+        lastError = new Error(stderrText || stdoutText || `Process exited with code ${exitCode}`);
+        break;
+      }
+
+      executedCandidate = candidate;
+      agyRawOutput = result;
+      break;
+    } catch (err) {
+      if (err?.code === 'ETIMEDOUT') {
+        timedOut = true;
+        lastError = err;
+        break;
+      }
+      const quotaTelemetry = extractQuotaFailureTelemetry(`${err.message} ${err.stderr || ''}`);
+      if (quotaTelemetry.isQuota) {
+        recordModelCooldown({
+          stateDir,
+          baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
+          duration: quotaTelemetry.retryAfterMs
+            ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s`
+            : '5h',
+          reason: quotaTelemetry.reason || 'Quota exhaustion',
+        });
+        continue;
+      }
+      lastError = err;
+      break;
+    }
+  }
+
+  return finalizeJobExecution({
+    ctx,
+    stateDir,
+    appDataDir,
+    brainDirs,
+    timeoutMs,
+    nowFn,
+    fallbackChainTried,
+    fallbackTriggered,
+    executedCandidate,
+    agyRawOutput,
+    lastError,
+    timedOut,
+  });
+}
+
+/**
+ * @purpose Runs a single async child_process.spawn attempt with periodic live heartbeat/pulse updates and explicit timeout enforcement.
+ * @sideEffects Spawns child process, atomically updates .state/jobs/<jobId>.json on each heartbeat, and writes [PULSE] lines to pulseStream.
+ */
+function runAsyncSpawnWithHeartbeat({
+  cmd,
+  args,
+  cwd,
+  env,
+  timeoutMs,
+  heartbeatIntervalMs,
+  asyncSpawnFn,
+  jobPath,
+  runningJob,
+  workerId,
+  candidateSlug,
+  startedAtMs,
+  appDataDir,
+  brainDirs,
+  conversationIdHint,
+  excludeConversationIds = null,
+  pulseStream,
+  nowFn,
+}) {
+  return new Promise((resolve) => {
+    const spawner = asyncSpawnFn || spawn;
+    const child = spawner(cmd, args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const heartbeatState = {
+      lastHeartbeatAt: null,
+      heartbeatCount: 0,
+      liveStepCount: 0,
+      liveConversationId: conversationIdHint || null,
+      liveTokens: null,
+    };
+
+    if (child.stdout && typeof child.stdout.on === 'function') {
+      child.stdout.on('data', (chunk) => {
+        stdout += String(chunk);
+      });
+    }
+    if (child.stderr && typeof child.stderr.on === 'function') {
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk);
+      });
+    }
+
+    const emitHeartbeat = () => {
+      try {
+        const discovered = discoverRecentTranscript({
+          startedAtMs,
+          appDataDir,
+          brainDirs,
+          conversationIdHint: heartbeatState.liveConversationId || conversationIdHint || null,
+          excludeConversationIds,
+        });
+        heartbeatState.heartbeatCount += 1;
+        heartbeatState.lastHeartbeatAt = new Date(Number(nowFn())).toISOString();
+        if (discovered) {
+          heartbeatState.liveStepCount = discovered.liveStepCount;
+          heartbeatState.liveConversationId = discovered.conversationId;
+          heartbeatState.liveTokens = discovered.latestTokens;
+        }
+        writeJsonAtomically(jobPath, {
+          ...runningJob,
+          lastHeartbeatAt: heartbeatState.lastHeartbeatAt,
+          heartbeatCount: heartbeatState.heartbeatCount,
+          liveStepCount: heartbeatState.liveStepCount,
+          liveConversationId: heartbeatState.liveConversationId,
+          ...(heartbeatState.liveTokens ? { liveTokens: heartbeatState.liveTokens } : {}),
+        });
+        const elapsedSec = Math.max(0, Math.round((Number(nowFn()) - startedAtMs) / 1000));
+        if (pulseStream && typeof pulseStream.write === 'function') {
+          pulseStream.write(
+            `[PULSE +${elapsedSec}s] job=${runningJob.jobId} worker=${workerId} slug=${candidateSlug} steps=${heartbeatState.liveStepCount}\n`
+          );
+        }
+      } catch {
+        // Non-throwing heartbeat update
+      }
+    };
+
+    const effectiveHeartbeatMs =
+      typeof heartbeatIntervalMs === 'number' && heartbeatIntervalMs > 0
+        ? heartbeatIntervalMs
+        : 20000;
+    const heartbeatTimer = setInterval(emitHeartbeat, effectiveHeartbeatMs);
+
+    let timeoutTimer = null;
+    if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // ignore kill errors
+        }
+      }, timeoutMs);
+    }
+
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(heartbeatTimer);
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      resolve({ ...payload, stdout, stderr, timedOut, heartbeatState });
+    };
+
+    child.on('error', (error) => {
+      finish({ status: 1, signal: null, error });
+    });
+
+    child.on('close', (code, signal) => {
+      finish({
+        status: typeof code === 'number' ? code : signal ? 1 : 0,
+        signal: signal || null,
+        error: null,
+      });
+    });
+  });
+}
+
+/**
+ * @purpose Dispatches a headless worker job asynchronously via child_process.spawn with live heartbeat/pulse stderr telemetry, atomic RUNNING manifest heartbeat updates, and TIMED_OUT partial-transcript salvage.
+ * @primitive Job, Observability
+ * @invariant Never silently blocks for hours without pulse output; always clears timers on close/error; salvages transcript conversationId, toolCallCount, and stepErrors on TIMED_OUT.
+ * @sideEffects Spawns async agy process, updates .state/jobs/<jobId>.json and .state/jobs-ledger.json, writes [PULSE] lines to stderr.
+ */
+export async function dispatchWorkerJobLive({
+  workerId,
+  prompt,
+  intent = '',
+  requireIntent = false,
+  slug = null,
+  model = null,
+  effort = null,
+  resume = null,
+  forceResume = false,
+  overrideTripwire = null,
+  nowFn = Date.now,
+  ticketId = null,
+  domainId = null,
+  stageId = null,
+  decisionIds = [],
+  decisionId = null,
+  workspaceDir = process.cwd(),
+  repoRoot = process.cwd(),
+  stateDir = path.join(repoRoot, '.state'),
+  appDataDir = null,
+  brainDirs = null,
+  claims = [],
+  timeoutMs = 7200000,
+  heartbeatIntervalMs = 20000,
+  pulseStream = process.stderr,
+  dryRun = false,
+  asyncSpawnFn = null,
+} = {}) {
+  const ctx = prepareDispatchContext({
+    workerId,
+    prompt,
+    intent,
+    requireIntent,
+    slug,
+    model,
+    effort,
+    resume,
+    forceResume,
+    overrideTripwire,
+    nowFn,
+    ticketId,
+    domainId,
+    stageId,
+    decisionIds,
+    decisionId,
+    workspaceDir,
+    repoRoot,
+    stateDir,
+    claims,
+    dryRun,
+  });
+
+  if (ctx.plan.staleResumeWarning && !dryRun) {
+    console.warn(`[STALE RESUME] ${ctx.plan.staleResumeWarning}`);
+  }
+
+  if (dryRun) {
+    return {
+      ...ctx.baseJob,
+      status: 'DRY_RUN',
+      decisionContract: ctx.decisionContractBlock || null,
+      domainContract: ctx.domainContractBlock || null,
+      tripwireWarning: ctx.tripwireResult.warning || null,
+      candidateSlugs: ctx.plan.candidateSlugs,
+      completedAt: new Date(nowFn()).toISOString(),
+      response: '[DRY RUN] Worker execution simulated',
+      notes: 'Dry run execution',
+    };
+  }
+
+  const jobsDir = path.join(stateDir, 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true });
+  const jobPath = path.join(jobsDir, `${ctx.jobId}.json`);
+  const runningJob = {
+    ...ctx.baseJob,
+    status: 'RUNNING',
+    lastHeartbeatAt: null,
+    heartbeatCount: 0,
+    liveStepCount: 0,
+    liveConversationId: ctx.plan.resumedConversationId || null,
+  };
+  writeJsonAtomically(jobPath, runningJob);
+  updateJobsLedger(stateDir, runningJob);
+
+  const fallbackChainTried = [];
+  let fallbackTriggered = false;
+  let executedCandidate = null;
+  let agyRawOutput = null;
+  let lastError = null;
+  let timedOut = false;
+  let latestHeartbeatState = null;
+  let latestExcludeConversationIds = null;
+
+  const cmd = process.platform === 'win32' ? 'agy.exe' : 'agy';
+  const spawnEnv = { ...process.env, MISE_HEADLESS_WORKER: '1' };
+
+  for (const candidate of ctx.plan.candidateSlugs) {
+    const cooldownInfo = isModelInCooldown(candidate.baseSlug, ctx.modelConfig.cooldownLedger);
+    if (cooldownInfo?.inCooldown && ctx.plan.candidateSlugs.length > 1 && fallbackChainTried.length === 0) {
+      continue;
+    }
+    fallbackChainTried.push(candidate.slug);
+    if (fallbackChainTried.length > 1) fallbackTriggered = true;
+
+    const args = buildAgyDispatchArgs({
+      workerId,
+      resumedConversationId: ctx.plan.resumedConversationId,
+      effectivePrompt: ctx.effectivePrompt,
+      candidate,
+      workspaceDir,
+    });
+
+    const preExistingConversationIds = ctx.plan.resumedConversationId
+      ? null
+      : snapshotExistingConversationIds({ appDataDir, brainDirs });
+    latestExcludeConversationIds = preExistingConversationIds;
+
+    const result = await runAsyncSpawnWithHeartbeat({
+      cmd,
+      args,
+      cwd: workspaceDir,
+      env: spawnEnv,
+      timeoutMs,
+      heartbeatIntervalMs,
+      asyncSpawnFn,
+      jobPath,
+      runningJob,
+      workerId,
+      candidateSlug: candidate.slug,
+      startedAtMs: ctx.nowMs,
+      appDataDir,
+      brainDirs,
+      conversationIdHint: ctx.plan.resumedConversationId || null,
+      excludeConversationIds: preExistingConversationIds,
+      pulseStream,
+      nowFn,
+    });
+
+    latestHeartbeatState = result.heartbeatState;
+
+    if (result.timedOut) {
+      timedOut = true;
+      lastError = new Error(`Timed out after ${timeoutMs}ms`);
+      break;
+    }
+
+    const stdoutText = result.stdout || '';
+    const stderrText = result.stderr || '';
+    const hasProcessError = Boolean(result.error || result.signal);
+    const exitCode = typeof result.status === 'number' ? result.status : hasProcessError ? 1 : 0;
+
+    const errText = `${stderrText} ${result.error?.message || ''} ${result.signal ? `Process terminated by signal ${result.signal}` : ''} ${exitCode !== 0 ? stdoutText : ''}`;
+    const quotaTelemetry = extractQuotaFailureTelemetry(errText);
+
+    if (quotaTelemetry.isQuota || exitCode === 429) {
+      recordModelCooldown({
+        stateDir,
+        baseSlug: quotaTelemetry.baseSlug || candidate.baseSlug,
+        duration: quotaTelemetry.retryAfterMs
+          ? `${Math.round(quotaTelemetry.retryAfterMs / 1000)}s`
+          : '5h',
+        reason: quotaTelemetry.reason || 'Quota exhaustion',
+      });
+      continue;
+    }
+
+    if (exitCode !== 0) {
+      lastError = new Error(stderrText || stdoutText || `Process exited with code ${exitCode}`);
+      break;
+    }
+
+    executedCandidate = candidate;
+    agyRawOutput = result;
+    break;
+  }
+
+  return finalizeJobExecution({
+    ctx,
+    stateDir,
+    appDataDir,
+    brainDirs,
+    timeoutMs,
+    nowFn,
+    fallbackChainTried,
+    fallbackTriggered,
+    executedCandidate,
+    agyRawOutput,
+    lastError,
+    timedOut,
+    heartbeatState: latestHeartbeatState,
+    excludeConversationIds: latestExcludeConversationIds,
+  });
+}
+
+/**
+ * @purpose Extracts the final VERDICT token (PASS, FAIL, or REJECT) from a verifier job response after stripping Markdown emphasis characters (*, `, _).
+ * @invariant Evaluates the last VERDICT match so rubric quotes earlier in a report never override the final verdict; returns null if no VERDICT line exists.
+ */
+function extractLastResponseVerdict(response) {
+  if (typeof response !== 'string' || !response) return null;
+  const cleaned = response.replace(/[*`_]/g, '');
+  const matches = [...cleaned.matchAll(/\bVERDICT\s*:\s*(PASS|FAIL|REJECT)\b/gi)];
+  if (matches.length === 0) return null;
+  return matches[matches.length - 1][1].toUpperCase();
+}
+
+/**
+ * @purpose Updates a recorded job with a post-execution verdict (PASS, FAIL, PARTIAL, BOUNCED), enforcing the mechanical Writer != Verifier lock on user-facing implementation jobs and preserving verdictHistory audit provenance.
+ * @primitive Verdict
+ * @invariant Verdict must be one of 'PASS', 'FAIL', 'PARTIAL', 'BOUNCED'. PASS on userFacing implementation jobs requires status === 'COMPLETED', non-empty notes or claims, AND either an independent completed verifier job (verifiedByJobId with completedAt >= job.completedAt and non-failing verdict) or explicit operatorApproved string.
+ * @sideEffects Updates .state/jobs/<jobId>.json and .state/jobs-ledger.json; emits an observational report (proposals: []) via writeWorkerReport if verdict !== 'PASS'.
+ * @whyNot Separating post-job verdicts from raw execution completion and enforcing verifiedByJobId prevents sous from prematurely self-stamping PASS before independent verification runs.
+ */
+export function recordJobVerdict({
+  stateDir,
+  jobId,
+  verdict,
+  notes = '',
+  claims = [],
+  verifiedByJobId = null,
+  operatorApproved = null,
+}) {
   const VALID_VERDICTS = ['PASS', 'FAIL', 'PARTIAL', 'BOUNCED'];
   if (!VALID_VERDICTS.includes(verdict)) {
     throw new Error(`Invalid verdict '${verdict}'. Allowed: ${VALID_VERDICTS.join(', ')}`);
@@ -657,11 +1693,119 @@ export function recordJobVerdict({ stateDir, jobId, verdict, notes = '', claims 
   if (!fs.existsSync(jobPath)) throw new Error(`Job manifest not found for ${jobId} at ${jobPath}`);
 
   const job = JSON.parse(fs.readFileSync(jobPath, 'utf8'));
+  const normalizedClaims = (Array.isArray(claims) ? claims : claims ? [claims] : [])
+    .map((c) => String(c).trim())
+    .filter(Boolean);
+  const trimmedNotes = typeof notes === 'string' ? notes.trim() : '';
+  const trimmedVerifiedBy =
+    typeof verifiedByJobId === 'string' && verifiedByJobId.trim() ? verifiedByJobId.trim() : null;
+  const trimmedOperatorApproved =
+    typeof operatorApproved === 'string' && operatorApproved.trim()
+      ? operatorApproved.trim()
+      : null;
+
+  const isUserFacing = Boolean(DOMAIN_REGISTRY[job.domainId]?.userFacing === true);
+  const requiresIndependentLock =
+    verdict === 'PASS' && isUserFacing && isImplementationJob(job);
+
+  if (requiresIndependentLock) {
+    if (job.status !== 'COMPLETED') {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Cannot stamp PASS on job '${jobId}': status is '${job.status}' (must be 'COMPLETED').`
+      );
+    }
+    if (!trimmedNotes && normalizedClaims.length === 0) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Cannot stamp PASS on user-facing implementation job '${jobId}' without non-empty --notes or --claims.`
+      );
+    }
+    if (!trimmedVerifiedBy && !trimmedOperatorApproved) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Cannot stamp PASS on user-facing implementation job '${jobId}' (${job.domainId} / ${job.workerId}) without --verified-by-job <verifierJobId> or --operator-approved "<quote/ref>".`
+      );
+    }
+  }
+
+  if (trimmedVerifiedBy) {
+    const verifierPath = path.join(stateDir, 'jobs', `${trimmedVerifiedBy}.json`);
+    if (!fs.existsSync(verifierPath)) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job manifest '${trimmedVerifiedBy}' not found at ${verifierPath}.`
+      );
+    }
+    const verifierJob = JSON.parse(fs.readFileSync(verifierPath, 'utf8'));
+    if (verifierJob.status !== 'COMPLETED') {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job '${trimmedVerifiedBy}' status is '${verifierJob.status}' (must be 'COMPLETED').`
+      );
+    }
+    if (verifierJob.workerId === job.workerId) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job '${trimmedVerifiedBy}' workerId '${verifierJob.workerId}' cannot match implementation workerId '${job.workerId}'.`
+      );
+    }
+    if (!INDEPENDENT_VERIFIER_WORKERS.has(verifierJob.workerId)) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job '${trimmedVerifiedBy}' worker '${verifierJob.workerId}' is not an independent non-implementer reviewer/critic/verifier (${[...INDEPENDENT_VERIFIER_WORKERS].join(', ')}).`
+      );
+    }
+    const implCompletedMs = Date.parse(job.completedAt || job.startedAt || '');
+    const verifierCompletedMs = Date.parse(verifierJob.completedAt || '');
+    if (!Number.isFinite(verifierCompletedMs)) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job '${trimmedVerifiedBy}' is missing a valid completedAt timestamp.`
+      );
+    }
+    if (Number.isFinite(implCompletedMs) && verifierCompletedMs < implCompletedMs) {
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job '${trimmedVerifiedBy}' completedAt (${verifierJob.completedAt}) precedes implementation job '${jobId}' completedAt (${job.completedAt || job.startedAt}).`
+      );
+    }
+    const lastResponseVerdict = extractLastResponseVerdict(verifierJob.response);
+    const hasFailedJobVerdict = ['FAIL', 'BOUNCED', 'PARTIAL'].includes(verifierJob.verdict);
+    const hasRejectedResponse =
+      lastResponseVerdict === 'FAIL' || lastResponseVerdict === 'REJECT';
+    const hasPositivePassEvidence =
+      lastResponseVerdict === 'PASS' || verifierJob.verdict === 'PASS';
+
+    if (hasFailedJobVerdict || hasRejectedResponse || !hasPositivePassEvidence) {
+      const effectiveVerdict = hasRejectedResponse
+        ? lastResponseVerdict
+        : verifierJob.verdict || 'NONE';
+      throw new Error(
+        `[WRITER != VERIFIER LOCK] Verifier job '${trimmedVerifiedBy}' did not pass (verdict=${effectiveVerdict}; requires explicit VERDICT: PASS or verifierJob.verdict === 'PASS').`
+      );
+    }
+  }
+
+  const stampedAt = new Date().toISOString();
+  const verdictSource = trimmedVerifiedBy
+    ? 'INDEPENDENT_JOB'
+    : trimmedOperatorApproved
+      ? 'OPERATOR'
+      : 'DIRECT';
+
   job.verdict = verdict;
   job.notes = notes;
-  job.claims = Array.isArray(claims) ? claims : [claims];
+  job.claims = normalizedClaims;
+  job.verifiedByJobId = trimmedVerifiedBy;
+  job.operatorApproved = trimmedOperatorApproved;
+  job.verdictSource = verdictSource;
+  job.verdictStampedAt = stampedAt;
+  if (!Array.isArray(job.verdictHistory)) {
+    job.verdictHistory = [];
+  }
+  job.verdictHistory.push({
+    verdict,
+    notes,
+    claims: [...normalizedClaims],
+    verifiedByJobId: trimmedVerifiedBy,
+    operatorApproved: trimmedOperatorApproved,
+    verdictSource,
+    stampedAt,
+  });
 
-  fs.writeFileSync(jobPath, JSON.stringify(job, null, 2), 'utf8');
+  writeJsonAtomically(jobPath, job);
   updateJobsLedger(stateDir, job);
 
   if (verdict !== 'PASS') {
@@ -684,13 +1828,6 @@ export function recordJobVerdict({ stateDir, jobId, verdict, notes = '', claims 
  * @invariant Returns empty array without error if jobs ledger does not exist.
  * @sideEffects Reads .state/jobs-ledger.json or scans .state/jobs/*.json.
  * @whyNot Reads ledger index first to avoid scanning thousands of individual JSON manifests on disk.
- *
- * @param {object} [options]
- * @param {string} [options.stateDir] - State directory.
- * @param {string} [options.workerId] - Filter by worker ID.
- * @param {string} [options.ticketId] - Filter by ticket ID.
- * @param {number} [options.limit=50] - Maximum records to return.
- * @returns {Array<object>} Filtered job summary array sorted newest to oldest.
  */
 export function listJobs({ stateDir, workerId, ticketId, limit = 50 } = {}) {
   if (!stateDir) return [];
@@ -737,10 +1874,6 @@ export function listJobs({ stateDir, workerId, ticketId, limit = 50 } = {}) {
  * @invariant Returns zeroed statistics structure if no jobs exist.
  * @sideEffects Reads .state/jobs-ledger.json.
  * @whyNot Provides constant-time dashboard metrics for station snapshots and operator status checks.
- *
- * @param {object} [options]
- * @param {string} [options.stateDir] - State directory.
- * @returns {object} Aggregated stats metrics.
  */
 export function computeJobStats({ stateDir } = {}) {
   const stats = {

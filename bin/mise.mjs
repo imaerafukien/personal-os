@@ -56,6 +56,7 @@ import {
   listPinnedAgents,
   validateAgentRegistry,
   dispatchWorkerJob,
+  dispatchWorkerJobLive,
   recordJobVerdict,
   listJobs,
   computeJobStats,
@@ -180,6 +181,10 @@ const VALUE_FLAGS = new Set([
   'global-config-dir',
   'global-gemini-path',
   'bloodshot-dir',
+  'verified-by-job',
+  'operator-approved',
+  'override-tripwire',
+  'heartbeat-ms',
 ]);
 
 export function parseArgs(args) {
@@ -525,7 +530,7 @@ export async function runCli(args = process.argv.slice(2)) {
       (parsed.values.ticket ? parsed.values.ticket.toUpperCase() : null);
     if (!domainId) {
       console.error(
-        'Usage: mise onboard --domain <EXP|GAME|JOB|BIZ> [--path <dir>] [--repo <slug>] [--verify <cmd>] [--model <flash|pro|carbon>] [--autonomy <L1|L2|L3|L4>] [--lane <funnel|discovery>] [--standards <f1,f2>] [--dry-run]'
+        'Usage: mise onboard --domain <EXP|GAME|JOB|BIZ> [--path <dir>] [--repo <slug>] [--verify <cmd>] [--model <flash|pro|carbon>] [--autonomy <L1|L2|L3|L4>] [--lane <funnel|game_studio|discovery>] [--standards <f1,f2>] [--dry-run]'
       );
       return 1;
     }
@@ -534,10 +539,10 @@ export async function runCli(args = process.argv.slice(2)) {
     const override = {};
 
     if (parsed.values.lane) {
-      const normalizedLane = String(parsed.values.lane).trim().toUpperCase();
-      if (normalizedLane !== 'FUNNEL' && normalizedLane !== 'DISCOVERY') {
+      const normalizedLane = String(parsed.values.lane).trim().toUpperCase().replace(/-/g, '_');
+      if (normalizedLane !== 'FUNNEL' && normalizedLane !== 'DISCOVERY' && normalizedLane !== 'GAME_STUDIO') {
         console.error(
-          `Error: Invalid workflow lane '${parsed.values.lane}'. Allowed lanes: funnel, discovery.`
+          `Error: Invalid workflow lane '${parsed.values.lane}'. Allowed lanes: funnel, game_studio, discovery.`
         );
         return 1;
       }
@@ -1558,6 +1563,8 @@ export async function runCli(args = process.argv.slice(2)) {
       console.log('  --domain <OS|EXP|GAME|...>     Target domain (inferred from --cwd, fallback OS)');
       console.log('  --stage <STAGE_X>              Funnel stage identifier');
       console.log('  --decision <id[,id2]>          Verified decision ID(s) to inject as [OPERATOR_DECISION_CONTRACT]');
+      console.log('  --override-tripwire "<reason>" Override §0 Recurrence Tripwire with operator-approved reason');
+      console.log('  --heartbeat-ms <ms>            Live pulse interval in ms (default 20000)');
       console.log('  --dry-run [--json]             Validate intent & resolved model/effort without spawning agy');
       return 0;
     }
@@ -1632,13 +1639,39 @@ export async function runCli(args = process.argv.slice(2)) {
     const claims = parsed.values.claims
       ? (parsed.values.claims.includes(';') ? parsed.values.claims.split(';') : parsed.values.claims.split(',')).map((s) => s.trim()).filter(Boolean)
       : [];
-    const timeoutMs = parsed.values.timeout ? parseInt(parsed.values.timeout, 10) : 7200000;
+    let timeoutMs = 7200000;
+    if (parsed.values.timeout !== undefined || parsed.flags.timeout) {
+      const rawTimeout =
+        parsed.values.timeout === undefined ? '' : String(parsed.values.timeout).trim();
+      if (!/^\d+$/.test(rawTimeout) || Number(rawTimeout) <= 0) {
+        console.error(
+          `Error: --timeout must be a positive integer in milliseconds (received '${parsed.values.timeout ?? ''}'). Example: --timeout 1800000`
+        );
+        return 1;
+      }
+      timeoutMs = Number(rawTimeout);
+    }
+    let heartbeatIntervalMs = 20000;
+    if (parsed.values['heartbeat-ms'] !== undefined || parsed.flags['heartbeat-ms']) {
+      const rawHeartbeat =
+        parsed.values['heartbeat-ms'] === undefined
+          ? ''
+          : String(parsed.values['heartbeat-ms']).trim();
+      if (!/^\d+$/.test(rawHeartbeat) || Number(rawHeartbeat) <= 0) {
+        console.error(
+          `Error: --heartbeat-ms must be a positive integer in milliseconds (received '${parsed.values['heartbeat-ms'] ?? ''}'). Example: --heartbeat-ms 20000`
+        );
+        return 1;
+      }
+      heartbeatIntervalMs = Number(rawHeartbeat);
+    }
+    const overrideTripwire = parsed.values['override-tripwire'] || null;
     const dryRun = Boolean(parsed.flags['dry-run']);
     const isJson = Boolean(parsed.flags.json);
 
     let job;
     try {
-      job = dispatchWorkerJob({
+      const dispatchOptions = {
         workerId,
         prompt,
         intent,
@@ -1648,6 +1681,7 @@ export async function runCli(args = process.argv.slice(2)) {
         effort,
         resume,
         forceResume,
+        overrideTripwire,
         ticketId,
         domainId,
         stageId,
@@ -1657,8 +1691,12 @@ export async function runCli(args = process.argv.slice(2)) {
         stateDir,
         claims,
         timeoutMs,
+        heartbeatIntervalMs,
         dryRun,
-      });
+      };
+      job = dryRun
+        ? dispatchWorkerJob(dispatchOptions)
+        : await dispatchWorkerJobLive(dispatchOptions);
     } catch (err) {
       console.error(`Error: ${err.message}`);
       return 1;
@@ -1718,18 +1756,30 @@ export async function runCli(args = process.argv.slice(2)) {
     if (jobId) {
       if (parsed.values.verdict) {
         const notes = parsed.values.notes || '';
-        const claims = parsed.values.claims ? parsed.values.claims.split(',') : [];
-        const updated = recordJobVerdict({
-          stateDir,
-          jobId,
-          verdict: parsed.values.verdict,
-          notes,
-          claims,
-        });
+        const claims = parsed.values.claims
+          ? parsed.values.claims.split(',').map((s) => s.trim()).filter(Boolean)
+          : [];
+        const verifiedByJobId = parsed.values['verified-by-job'] || null;
+        const operatorApproved = parsed.values['operator-approved'] || null;
+        let updated;
+        try {
+          updated = recordJobVerdict({
+            stateDir,
+            jobId,
+            verdict: parsed.values.verdict,
+            notes,
+            claims,
+            verifiedByJobId,
+            operatorApproved,
+          });
+        } catch (err) {
+          console.error(`Error: ${err.message}`);
+          return 1;
+        }
         if (isJson) {
           console.log(JSON.stringify(updated, null, 2));
         } else {
-          console.log(`Recorded verdict ${parsed.values.verdict} for job ${jobId}.`);
+          console.log(`Recorded verdict ${parsed.values.verdict} for job ${jobId} (source: ${updated.verdictSource}).`);
         }
         return 0;
       }
