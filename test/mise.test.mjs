@@ -8613,6 +8613,7 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
       stateDir: realStateDir,
     });
     assert.equal(poc25dRoot.id, 'poc-25d-metroidvania');
+    assert.equal(poc25dRoot.role, 'archived-poc-experiment');
     assert.equal(
       poc25dRoot.verifyCommand,
       'npm --prefix viewer-threejs test && npm --prefix viewer-threejs run build'
@@ -8674,8 +8675,13 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
       stateDir: realStateDir,
     });
     assert.equal(refCore.id, 'rhythm-relic-lab');
-    assert.equal(refCore.role, 'reference-core');
-    assert.equal(refCore.verifyCommand, 'npm test');
+    assert.equal(refCore.role, 'primary-playable-base');
+    assert.equal(refCore.verifyCommand, 'npm test && npm run build');
+    assert.deepEqual(refCore.criticWorkers, ['gameplay-critic', 'outcome-reviewer']);
+    assert.equal(
+      refCore.goldReferenceVideo,
+      'C:/Users/marve/.antigravity/projects/personal-os/.state/calibration/game/gold_nov2026_lab.mp4'
+    );
     assert.equal(
       inferDomainFromPath('C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab', {
         stateDir: realStateDir,
@@ -9038,6 +9044,26 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
       assert.match(dryJob.domainContract, /ROOT_INVARIANTS:/);
       assert.equal(dryJob.domainContract.length <= 2200, true);
 
+      // Verify rhythm-relic-lab primary-playable-base injects GOLD_REFERENCE_VIDEO + npm test && npm run build
+      const labDryJob = dispatchWorkerJob({
+        workerId: 'gameplay-critic',
+        prompt: 'Audit rhythm-relic-lab build',
+        intent: 'Verify rhythm-relic-lab goldReferenceVideo contract injection',
+        requireIntent: true,
+        workspaceDir: 'C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab',
+        repoRoot: tempRepo,
+        stateDir,
+        dryRun: true,
+      });
+      assert.equal(labDryJob.domainId, 'GAME');
+      assert.match(labDryJob.domainContract, /\[DOMAIN_INVARIANTS_CONTRACT domain="GAME" workspace="rhythm-relic-lab"\]/);
+      assert.match(labDryJob.domainContract, /VERIFY_COMMAND: npm test && npm run build/);
+      assert.match(labDryJob.domainContract, /REQUIRED_CRITICS: gameplay-critic, outcome-reviewer/);
+      assert.match(
+        labDryJob.domainContract,
+        /GOLD_REFERENCE_VIDEO: C:\/Users\/marve\/\.antigravity\/projects\/personal-os\/\.state\/calibration\/game\/gold_nov2026_lab\.mp4/
+      );
+
       // Verify injected into real spawn prompt args
       let capturedPrompt = '';
       const liveSimJob = dispatchWorkerJob({
@@ -9363,6 +9389,19 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
     assert.match(gcMd, /rhythm-relic-lab/);
     assert.match(gcMd, /VERDICT:\s*PASS/);
     assert.match(gcMd, /VERDICT:\s*REJECT/);
+    assert.match(gcMd, /Axis 5/);
+    assert.match(gcMd, /MISSING_LIVE_VIDEO_AUDIO_EVIDENCE/);
+    assert.match(gcMd, /Blind Media Calibration Mode/);
+    assert.match(gcMd, /gold_nov2026_lab\.mp4/);
+    assert.match(gcMd, /Figure-Ground Contrast/i);
+    assert.match(gcMd, /Telegraph & Impact Non-Obstruction/i);
+    assert.match(gcMd, /Music Energy & Combat SFX Cohesion/i);
+    assert.match(gcMd, /HUD Clutter Budget/i);
+    assert.equal(
+      /whenever media captures exist,\s*OR/i.test(gcMd),
+      false,
+      'gameplay-critic must close the headless PCM escape hatch'
+    );
 
     const gsRule = fs.readFileSync(path.join(realRepoRoot, 'rules', 'game-studio-loop.md'), 'utf8');
     assert.match(gsRule, /GAME_STUDIO/);
@@ -9370,6 +9409,9 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
     assert.match(gsRule, /Track B/);
     assert.match(gsRule, /gameplay-critic/);
     assert.match(gsRule, /--verified-by-job/);
+    assert.match(gsRule, /gold_nov2026_lab\.mp4/);
+    assert.match(gsRule, /reject_2027_01_02_poc25d\.mp4/);
+    assert.match(gsRule, /Blind Calibration Eval/i);
 
     // Reconciled browser-only invoke_subagent non-certification across all governance files
     assert.equal(PINNED_AGENT_POLICY.allowOrchestratorBrowserSubagent, true);
@@ -9401,6 +9443,14 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
 
     const hillclimbSkill = fs.readFileSync(path.join(realRepoRoot, 'skills', 'game-hillclimb', 'SKILL.md'), 'utf8');
     assert.match(hillclimbSkill, /gameplay-critic/);
+    assert.match(hillclimbSkill, /gold_nov2026_lab\.mp4/);
+    assert.match(hillclimbSkill, /reject_2027_01_02_poc25d\.mp4/);
+    assert.match(hillclimbSkill, /Blind Calibration Eval/i);
+
+    const gameLesson = fs.readFileSync(path.join(realRepoRoot, 'lessons', 'GAME.md'), 'utf8');
+    assert.match(gameLesson, /dec-1798825318-531ae1/);
+    assert.match(gameLesson, /gold_nov2026_lab\.mp4/);
+    assert.match(gameLesson, /primary-playable-base/);
   });
 
   it('hardens recordJobVerdict (P1-1): strips Markdown emphasis, rejects PARTIAL/zero-verdict/last-REJECT, and allows rubric-quoting PASS', () => {

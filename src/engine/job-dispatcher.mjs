@@ -203,6 +203,9 @@ export function buildDomainInvariantsContract({
   if (workspaceProfile?.priorArt?.length > 0) {
     parts.push(`PRIOR_ART: ${workspaceProfile.priorArt.join(', ')}`);
   }
+  if (workspaceProfile?.goldReferenceVideo) {
+    parts.push(`GOLD_REFERENCE_VIDEO: ${workspaceProfile.goldReferenceVideo}`);
+  }
   if (lessonExists) {
     try {
       const lessonRaw = fs.readFileSync(lessonAbsPath, 'utf8');

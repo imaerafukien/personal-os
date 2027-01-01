@@ -2,7 +2,7 @@
 
 `personal-os` provides three explicit workflow lanes:
 1. **`FUNNEL`** (Production Web/Service Delivery — e.g. `EXP`, `BIZ`): Full 6-stage specs, Linear topic branches, PR ceremony, `outcome-reviewer`, `app-verifier`, and `L4` release gate.
-2. **`GAME_STUDIO`** (Default for **`GAME` / All of Yrelica**: `D:/dev/yrelica` Godot core + `poc-25d-metroidvania` + `poc-combat-qa` + sibling Yrelica PoCs): **Lightweight Checkpoint Commits on `main`** — zero 6-stage prose specs and zero Linear topic-branch/PR ceremony, paired with a **mandatory independent critic/reviewer + workspace `verifyCommand` gate** before stamping `mise job --verdict PASS`, asking the operator to playtest, or creating a checkpoint commit.
+2. **`GAME_STUDIO`** (Default for **`GAME` / All of Yrelica**: `rhythm-relic-lab` primary playable base + `D:/dev/yrelica` Godot core + `poc-combat-qa` + sibling Yrelica PoCs): **Lightweight Checkpoint Commits on `main`** — zero 6-stage prose specs and zero Linear topic-branch/PR ceremony, paired with a **mandatory independent critic/reviewer + live video+audio capture + workspace `verifyCommand` gate** before stamping `mise job --verdict PASS`, asking the operator to playtest, or creating a checkpoint commit.
 3. **`DISCOVERY`** (Throwaway One-Off Spikes Only): Kept available for ephemeral non-Yrelica exploration spikes; still bans inline repo edits by `sous`.
 
 ```mermaid
@@ -23,7 +23,7 @@ flowchart TD
 
 | Dimension | `GAME_STUDIO` Contract |
 |---|---|
-| **Scope** | All of Yrelica (`godot-core`, `poc-25d-metroidvania`, `poc-combat-qa`, `poc-rhythm-combat`, `poc-anime-physics`, plus `rhythm-relic-lab` reference core) |
+| **Scope** | All of Yrelica (`rhythm-relic-lab` primary playable base, `godot-core`, `poc-combat-qa`, `poc-rhythm-combat`, `poc-anime-physics`, plus archived `poc-25d-metroidvania` experiment) |
 | **Spec & Branch Ceremony** | **None** (`requiresSpecCeremony: false`, `requiresLinearBranch: false`, `commitCeremony: 'lightweight-checkpoint-main'`) |
 | **Execution Path** | Zero inline source edits by `sous` (`allowInlineImplementation: false`). Dispatch pinned workers (`game-dev-worker`, `neon-medium-implementer`, `neon-low-implementer`, `neon-high-implementer`) via `mise dispatch --prompt-file <path>` |
 | **Mandatory Independent Gate** | `requiresReviews: true`, `verificationGate: 'independent-critic-and-workspace-verify'`. Every Track B checkpoint requires independent `gameplay-critic`, `visual-critic`, or `outcome-reviewer` (`VERDICT: PASS`) + green sub-workspace `verifyCommand` BEFORE `mise job --verdict PASS` or operator playtest/commit |
@@ -41,6 +41,10 @@ flowchart TD
      1. The matched sub-workspace `verifyCommand` (from `.state/projects.json` `workspaces[]`) passes green.
      2. An independent read-only critic (`gameplay-critic` for gameplay/rhythm/combat/PoCs, `visual-critic` for 3D anatomy/animation/rig/arena visuals, `outcome-reviewer` for code/spec parity) completes with `VERDICT: PASS` (`0 BLOCKER`s).
      3. The implementation job is stamped via `node bin/mise.mjs job --id <implJobId> --verdict PASS --verified-by-job <criticJobId> --notes "<evidence summary>"`.
+   - **Live Video+Audio Gate & Calibrated Critic Law**:
+     - Headless unit tests (`npm test`, `blood test`, `run_fairness_qa.mjs`) are **necessary but NEVER sufficient** to pass `gameplay-critic`.
+     - Every `GAME` playable build checkpoint MUST supply a real rendered browser/engine video+audio clip (`>= 10s` of active movement + combat + audio) for `gameplay-critic` to inspect directly via `read_file({ VideoOptions: { ContentLayers: ['frames', 'audio'], FPS: 3..6, MediaResolution: 'medium' } })` against `.state/calibration/game/gold_nov2026_lab.mp4`. Missing live video+audio capture forces automatic `VERDICT: REJECT` (`MISSING_LIVE_VIDEO_AUDIO_EVIDENCE`).
+     - **Blind Calibration Eval Law**: Whenever `gameplay-critic`'s rubric changes, run a **Blind Calibration Eval** using neutral filenames against `.state/calibration/game/reject_2027_01_02_poc25d.mp4` (must output `VERDICT: REJECT`) and `.state/calibration/game/gold_nov2026_lab.mp4` (must output `VERDICT: PASS`) so the critic's judgment remains empirically calibrated to the operator's craft bar.
    - **Browser Subagent Exclusion**: Antigravity's built-in `flash` `browser` subagent (`invoke_subagent({ TypeName: browser, ... })`) is strictly for interactive web actuation / smoke checks (HTTP 200, console errors, OAuth/download flows) and **NEVER** satisfies independent `gameplay-critic`, `visual-critic`, or `app-verifier` certification.
 3. **Atomic Single-Block Focus & Hard Circuit Breakers**:
    - Target **1 focused atomic behavior/case** per dispatch (ban mega-batching).

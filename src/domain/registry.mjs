@@ -896,6 +896,7 @@ export function resolveWorkspaceProfile({
               verifyCommand: ws.verifyCommand || merged.verifyCommand || null,
               criticWorkers: Array.isArray(ws.criticWorkers) ? [...ws.criticWorkers] : [],
               priorArt: Array.isArray(ws.priorArt) ? [...ws.priorArt] : [],
+              goldReferenceVideo: ws.goldReferenceVideo || merged.goldReferenceVideo || null,
               matchedSubWorkspace: true,
             };
           }
@@ -920,6 +921,7 @@ export function resolveWorkspaceProfile({
     verifyCommand: merged.verifyCommand || null,
     criticWorkers: [],
     priorArt: [],
+    goldReferenceVideo: merged.goldReferenceVideo || null,
     matchedSubWorkspace: false,
   };
 }
