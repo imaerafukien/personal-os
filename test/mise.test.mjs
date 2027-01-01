@@ -8688,9 +8688,31 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
     assert.equal(refCore.verifyCommand, 'npm test && npm run build');
     assert.deepEqual(refCore.criticWorkers, ['gameplay-critic', 'outcome-reviewer']);
     assert.equal(
-      refCore.goldReferenceVideo,
-      'C:/Users/marve/.antigravity/projects/personal-os/.state/calibration/game/gold_nov2026_lab.mp4'
+      refCore.timingFloorReferenceVideo,
+      'C:/Users/marve/.antigravity/projects/personal-os/.state/calibration/game/floor_nov2026_lab_timing_only.mp4'
     );
+    assert.match(
+      refCore.shippedQualityBenchmark,
+      /Hollow Knight.*Nine Sols.*Hi-Fi Rush.*>=\s*7\.0\/10/
+    );
+    // Backward compatibility when a legacy workspace still specifies goldReferenceVideo
+    const legacyRef = resolveWorkspaceProfile({
+      domainId: 'GAME',
+      workspaceDir: 'D:/dev/legacy-game-ws',
+      projectOverrides: {
+        GAME: {
+          workspaces: [
+            {
+              id: 'legacy-ws',
+              path: 'D:/dev/legacy-game-ws',
+              goldReferenceVideo: 'D:/dev/legacy-game-ws/ref.mp4',
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(legacyRef.timingFloorReferenceVideo, 'D:/dev/legacy-game-ws/ref.mp4');
+    assert.equal(legacyRef.goldReferenceVideo, 'D:/dev/legacy-game-ws/ref.mp4');
     assert.equal(
       inferDomainFromPath('C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab', {
         stateDir: realStateDir,
@@ -9053,11 +9075,11 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
       assert.match(dryJob.domainContract, /ROOT_INVARIANTS:/);
       assert.equal(dryJob.domainContract.length <= 2200, true);
 
-      // Verify rhythm-relic-lab primary-playable-base injects GOLD_REFERENCE_VIDEO + npm test && npm run build
+      // Verify rhythm-relic-lab primary-playable-base injects TIMING_FLOOR_REFERENCE + SHIPPED_QUALITY_BENCHMARK + npm test && npm run build
       const labDryJob = dispatchWorkerJob({
         workerId: 'gameplay-critic',
         prompt: 'Audit rhythm-relic-lab build',
-        intent: 'Verify rhythm-relic-lab goldReferenceVideo contract injection',
+        intent: 'Verify rhythm-relic-lab timingFloorReferenceVideo and shippedQualityBenchmark contract injection',
         requireIntent: true,
         workspaceDir: 'C:/Users/marve/.gemini/antigravity/scratch/rhythm-relic-lab',
         repoRoot: tempRepo,
@@ -9070,7 +9092,11 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
       assert.match(labDryJob.domainContract, /REQUIRED_CRITICS: gameplay-critic, outcome-reviewer/);
       assert.match(
         labDryJob.domainContract,
-        /GOLD_REFERENCE_VIDEO: C:\/Users\/marve\/\.antigravity\/projects\/personal-os\/\.state\/calibration\/game\/gold_nov2026_lab\.mp4/
+        /TIMING_FLOOR_REFERENCE: C:\/Users\/marve\/\.antigravity\/projects\/personal-os\/\.state\/calibration\/game\/floor_nov2026_lab_timing_only\.mp4/
+      );
+      assert.match(
+        labDryJob.domainContract,
+        /SHIPPED_QUALITY_BENCHMARK: Hollow Knight \/ Nine Sols \/ Hi-Fi Rush \/ Katana ZERO/
       );
 
       // Verify injected into real spawn prompt args
@@ -9401,7 +9427,12 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
     assert.match(gcMd, /Axis 5/);
     assert.match(gcMd, /MISSING_LIVE_VIDEO_AUDIO_EVIDENCE/);
     assert.match(gcMd, /Blind Media Calibration Mode/);
-    assert.match(gcMd, /gold_nov2026_lab\.mp4/);
+    assert.match(gcMd, /floor_nov2026_lab_timing_only\.mp4/);
+    assert.match(gcMd, /Shipped-Game Quality Score/i);
+    assert.match(gcMd, /Hollow Knight.*Nine Sols.*Hi-Fi Rush/i);
+    assert.match(gcMd, /MODE:\s*TIMING_FLOOR_CHECK/);
+    assert.match(gcMd, /GRAYBOX — NOT SHIPPED QUALITY/);
+    assert.equal(/gold_nov2026_lab\.mp4/.test(gcMd), false, 'gameplay-critic must not cite gold_nov2026_lab.mp4');
     assert.match(gcMd, /Figure-Ground Contrast/i);
     assert.match(gcMd, /Telegraph & Impact Non-Obstruction/i);
     assert.match(gcMd, /Music Energy & Combat SFX Cohesion/i);
@@ -9418,9 +9449,11 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
     assert.match(gsRule, /Track B/);
     assert.match(gsRule, /gameplay-critic/);
     assert.match(gsRule, /--verified-by-job/);
-    assert.match(gsRule, /gold_nov2026_lab\.mp4/);
+    assert.match(gsRule, /floor_nov2026_lab_timing_only\.mp4/);
     assert.match(gsRule, /reject_2027_01_02_poc25d\.mp4/);
     assert.match(gsRule, /Blind Calibration Eval/i);
+    assert.match(gsRule, /MODE:\s*TIMING_FLOOR_CHECK/);
+    assert.equal(/gold_nov2026_lab\.mp4/.test(gsRule), false);
 
     // Reconciled browser-only invoke_subagent non-certification across all governance files
     assert.equal(PINNED_AGENT_POLICY.allowOrchestratorBrowserSubagent, true);
@@ -9452,14 +9485,18 @@ describe('Priority 1 OS: GAME_STUDIO Lane, Mechanical Locks, Live Heartbeat, gam
 
     const hillclimbSkill = fs.readFileSync(path.join(realRepoRoot, 'skills', 'game-hillclimb', 'SKILL.md'), 'utf8');
     assert.match(hillclimbSkill, /gameplay-critic/);
-    assert.match(hillclimbSkill, /gold_nov2026_lab\.mp4/);
+    assert.match(hillclimbSkill, /floor_nov2026_lab_timing_only\.mp4/);
     assert.match(hillclimbSkill, /reject_2027_01_02_poc25d\.mp4/);
     assert.match(hillclimbSkill, /Blind Calibration Eval/i);
+    assert.match(hillclimbSkill, /MODE:\s*TIMING_FLOOR_CHECK/);
+    assert.equal(/gold_nov2026_lab\.mp4/.test(hillclimbSkill), false);
 
     const gameLesson = fs.readFileSync(path.join(realRepoRoot, 'lessons', 'GAME.md'), 'utf8');
     assert.match(gameLesson, /dec-1798825318-531ae1/);
-    assert.match(gameLesson, /gold_nov2026_lab\.mp4/);
+    assert.match(gameLesson, /floor_nov2026_lab_timing_only\.mp4/);
     assert.match(gameLesson, /primary-playable-base/);
+    assert.match(gameLesson, /No-Curve-Grading Shipped-Game Standard/i);
+    assert.equal(/gold_nov2026_lab\.mp4/.test(gameLesson), false);
   });
 
   it('hardens recordJobVerdict (P1-1): strips Markdown emphasis, rejects PARTIAL/zero-verdict/last-REJECT, and allows rubric-quoting PASS', () => {

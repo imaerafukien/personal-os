@@ -208,8 +208,13 @@ export function buildDomainInvariantsContract({
   if (workspaceProfile?.priorArt?.length > 0) {
     parts.push(`PRIOR_ART: ${workspaceProfile.priorArt.join(', ')}`);
   }
-  if (workspaceProfile?.goldReferenceVideo) {
-    parts.push(`GOLD_REFERENCE_VIDEO: ${workspaceProfile.goldReferenceVideo}`);
+  const timingFloorRef =
+    workspaceProfile?.timingFloorReferenceVideo || workspaceProfile?.goldReferenceVideo || null;
+  if (timingFloorRef) {
+    parts.push(`TIMING_FLOOR_REFERENCE: ${timingFloorRef}`);
+  }
+  if (workspaceProfile?.shippedQualityBenchmark) {
+    parts.push(`SHIPPED_QUALITY_BENCHMARK: ${workspaceProfile.shippedQualityBenchmark}`);
   }
   if (lessonExists) {
     try {

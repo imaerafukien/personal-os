@@ -896,6 +896,14 @@ export function resolveWorkspaceProfile({
               verifyCommand: ws.verifyCommand || merged.verifyCommand || null,
               criticWorkers: Array.isArray(ws.criticWorkers) ? [...ws.criticWorkers] : [],
               priorArt: Array.isArray(ws.priorArt) ? [...ws.priorArt] : [],
+              timingFloorReferenceVideo:
+                ws.timingFloorReferenceVideo ||
+                merged.timingFloorReferenceVideo ||
+                ws.goldReferenceVideo ||
+                merged.goldReferenceVideo ||
+                null,
+              shippedQualityBenchmark:
+                ws.shippedQualityBenchmark || merged.shippedQualityBenchmark || null,
               goldReferenceVideo: ws.goldReferenceVideo || merged.goldReferenceVideo || null,
               matchedSubWorkspace: true,
             };
@@ -921,6 +929,9 @@ export function resolveWorkspaceProfile({
     verifyCommand: merged.verifyCommand || null,
     criticWorkers: [],
     priorArt: [],
+    timingFloorReferenceVideo:
+      merged.timingFloorReferenceVideo || merged.goldReferenceVideo || null,
+    shippedQualityBenchmark: merged.shippedQualityBenchmark || null,
     goldReferenceVideo: merged.goldReferenceVideo || null,
     matchedSubWorkspace: false,
   };
